@@ -9,6 +9,7 @@ import { serveProfile } from '../../pi-server/src/profile-server.mjs';
 import { RpcWorker } from '../../pi-server/src/rpc-worker.mjs';
 import { SessionClient } from '../../pi-server/src/client.mjs';
 import { RubatoPiBridge, THREAD_REQUEST_PASSES } from '../src/bridge.mjs';
+import { RubatoRpcConnection } from '../src/rpc-connection.mjs';
 import { compactOutlineEntry, outlineEntry } from '../../pi-server/src/session-worker.mjs';
 import { CATALOGUE_REUSE_MS, catalogueConfigStamp, companionCut, companionEntry, handleAutoCompactRequest, handleCacheWarmingRequest, rewindPlan, stepRewindPlan, textGenerationCandidates, userStartedSession } from '../src/bridge.mjs';
 import { errorDetail, EventProjection, sessionMessageId, windowFromModels } from '../src/events.mjs';
@@ -2055,6 +2056,31 @@ test('the room names a message by id even in an outlined listing, which keeps no
     // A prompt from before the engine kept ids: its words, or in an outline the app prompt taken in next.
     assert.equal(find(branch, 'app-1', '루 설정붕괴야 지금'), 'old-same');
   }
+});
+
+test('a truncated get_entries prefix never becomes the start of an ordinary or companion rewind', async () => {
+  const at = Date.UTC(2026, 0, 1, 12);
+  const user = (id, parentId, timestamp) => ({ id, parentId, type: 'message', timestamp: new Date(timestamp).toISOString(),
+    message: { role: 'user', rubatoAppMessageId: 'app-' + id, timestamp } });
+  const first = user('middle', 'omitted', at);
+  const answer = { id: 'reply', parentId: 'middle', type: 'message', message: { role: 'assistant', timestamp: at + 1000 } };
+  const tail = user('last', 'reply', at + 60_000);
+  const listing = { entries: [first, answer, tail], leafId: tail.id, rubatoOutlined: true, rubatoTruncated: true };
+  const sent = [];
+  const command = async (record) => { sent.push(record); return record.type === 'get_entries' ? listing : {}; };
+  const bridge = new RubatoPiBridge({ descriptorPath: '/missing', instanceId: 'fixture' });
+  bridge.withSession = async (_thread, _session, use) => use({ command });
+  const rewind = (id, timestamp, failed = false) => bridge.rewindBeforeMessage({ threadId: 'room', sessionId: 'session',
+    messageId: 'app-' + id, createdAt: new Date(timestamp).toISOString(), failed });
+  const rpc = new RubatoRpcConnection(bridge, { threadId: 'thread' });
+  rpc.command = command;
+  await assert.rejects(rpc.request({ type: 'fork', entryId: first.id }), /available history/);
+  for (const failed of [false, true]) await assert.rejects(rewind('omitted', at - 60_000, failed), /available history/);
+  assert.ok(sent.every(({ type }) => type === 'get_entries'), 'an uncertain cut never stops or rewinds the engine');
+  assert.deepEqual(await rewind('middle', at), { entryId: 'middle' }, 'exact companion id still wins at the boundary');
+  assert.deepEqual(await rewind('absent', at + 30_000, true), { entryId: 'last' }, 'recent failed prompts retain their fallback');
+  await rpc.request({ type: 'fork', entryId: tail.id });
+  assert.equal(sent.at(-1).keep.length, 1, 'an ordinary rewind with a visible previous reply works');
 });
 
 test('a typed message whose turn failed before the engine took it in cuts before the next thing the engine took in', () => {
