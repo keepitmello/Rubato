@@ -34,6 +34,8 @@
     "apps/desktop/src/window/DesktopApplicationMenu.ts": "3701cf304bac90d33aadd367aa2cd575eddff6beaeb7bf29f2cb67022692ab3b",
     "apps/desktop/src/window/DesktopTray.ts": "b7ffe864f542255951b164d073124c540cf1e17bebc3102e4328cfc7b7abb1b5",
     "apps/desktop/src/window/DesktopWindow.ts": "d040790e1d7a5b37403bad0b477eb1901dba5f6bef755c1a94d8af3ad27abd71",
+    "apps/desktop/src/wsl/DesktopWslEnvironment.test.ts": "590435b6634c091203132db59f1f9648a79b59678dcd842c91ce75a67d227c87",
+    "apps/desktop/src/wsl/DesktopWslEnvironment.ts": "cb7dcf6d393054656395cd5de74de27015d4aa7bab20facd92d04ce1b0e044ac",
     "apps/mobile/app.config.test.ts": "65c4087f864737cf7bb0ed63ea8481cd6a5cffbae41328cb3c9f661264421da0",
     "apps/mobile/app.config.ts": "81280d2172cd47d44dac6e0e7dde4a6a1722c1f85b30edcd6da2187d88803a6c",
     "apps/mobile/assets/widget/T3Mark.svg": "ae716f54013c25034e5d1bcac38e70e948e9653d3bfe493d4fbfc1080b3c7351",
