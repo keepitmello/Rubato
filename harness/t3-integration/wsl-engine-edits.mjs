@@ -14,31 +14,81 @@ export const wslEngineEdits = {
     ['  const archiveHash = hasArchive\n    ? yield* fileSystem.readFileString(archiveHashPath).pipe(\n',
       '  const archiveHash = environment.isPackaged\n    ? yield* fileSystem.readFileString(archiveHashPath).pipe(\n',
       'replace'],
-    ['  // Rechecked on every start: each step below runs wsl.exe, which prompts to install a missing WSL.\n',
-      `  const rubatoArchive = yield* Effect.promise(() =>
-    resolveRubatoWslArchive({
-      isPackaged: environment.isPackaged,
-      hasArchive,
-      archivePath,
-      archiveHash,
-      resourcesPath: environment.resourcesPath,
-      version: serverPackageJson.version,
-      env,
-    }),
-  );
-`],
-    ['  const preflight = wslAvailable\n',
-      `  const preflight = wslAvailable && rubatoArchive.error !== null
-    ? ({
-        _tag: "Failed",
-        reason: \`Could not download the Rubato WSL runtime: \${rubatoArchive.error}\`,
-        fatal: false,
-      } as const)
-    : wslAvailable
-`, 'replace'],
+    ['      fatal: !failure.timedOut,\n', '      fatal: !failure.timedOut && !failure.retryable,\n', 'replace'],
     ['                windowsPath: archivePath,\n',
-      '                windowsPath: rubatoArchive.path,\n',
-      'replace'],
+      `                windowsPath: archivePath,
+                ...(!hasArchive ? { resolveForInstall: () => resolveRubatoWslArchive({
+                  isPackaged: environment.isPackaged, hasArchive, archivePath, archiveHash,
+                  resourcesPath: environment.resourcesPath, version: serverPackageJson.version, env,
+                }) } : {}),
+`, 'replace'],
+  ],
+  'apps/desktop/src/wsl/DesktopWslEnvironment.ts': [
+    [`export interface WslRuntimeArchive {
+`, `export interface WslRuntimeArchive {
+  /** Only remote archives need resolving, and only when this distro needs to install one. */
+  readonly resolveForInstall?: () => Promise<{ readonly path: string; readonly error: string | null }>;
+`, "replace"],
+    [`export interface WslRuntimeFailure {
+`, `export interface WslRuntimeFailure {
+  readonly retryable?: boolean;
+`, "replace"],
+    [`  archiveSha256: string,
+  t3Home: string | null,
+): string => {`, `  archiveSha256: string,
+  t3Home: string | null,
+  mode: "install" | "check" = "install",
+): string => {`, "replace"],
+    [`  if (linuxArchivePath === null) {
+`, `  // A check must not allocate a staging directory on a miss.
+  if (mode === "check") return readyCheck.join("\\n");
+`],
+    [`  linuxArchivePath: string | null,
+): Effect.fn.Return<WslRuntimeInstallOutcome`, `  linuxArchivePath: string | null,
+  mode: "install" | "check" = "install",
+): Effect.fn.Return<WslRuntimeInstallOutcome`, "replace"],
+    ["    buildWslRuntimeInstallScript(linuxArchivePath, archive.runtimeId, archive.sha256, t3Home),", "    buildWslRuntimeInstallScript(linuxArchivePath, archive.runtimeId, archive.sha256, t3Home, mode),", "replace"],
+    [`  const linuxArchivePath = yield* windowsToWslPath(distro, archive.windowsPath).pipe(
+`, `  let windowsPath = archive.windowsPath;
+  if (archive.resolveForInstall) {
+    const ready = yield* runWslRuntimeInstall(distro, archive, t3Home, null, "check");
+    if (!ready.ok || parseWslRuntimeRoot(ready.stdout) !== null) {
+      return toPrepareWslRuntimeResult(ready);
+    }
+    const resolved = yield* Effect.promise(archive.resolveForInstall);
+    if (resolved.error !== null) {
+      return { ok: false, reason: \`Could not download the Rubato WSL runtime: \${resolved.error}\`, retryable: true };
+    }
+    windowsPath = resolved.path;
+  }
+  const linuxArchivePath = yield* windowsToWslPath(distro, windowsPath).pipe(
+`, "replace"],
+    [`      archive,
+      t3Home,
+      fileSystem.stream(archive.windowsPath),`, `      { ...archive, windowsPath },
+      t3Home,
+      fileSystem.stream(windowsPath),`, "replace"],
+  ],
+  'apps/desktop/src/wsl/DesktopWslEnvironment.test.ts': [
+    [`  const probeFixture = (fixture: ReturnType<typeof createFixture>) =>
+`, `  it("checks a distro before requesting the downloadable archive, without staging on a miss", () => {
+    const fixture = createFixture();
+    const check = () => runShell([
+      \`export HOME=\${sh(\`\${fixture.work}/home\`)}\`,
+      buildWslRuntimeInstallScript(null, fixture.runtimeId, fixture.archiveSha, null, "check"),
+    ].join("\\n"));
+    const missing = check();
+    expect(missing.status, missing.stderr).toBe(0);
+    expect(missing.stdout).toBe("");
+    expect(runShell(\`find \${sh(fixture.runtimeParent)} -maxdepth 1 -name '*.tmp.*'\`).stdout).toBe("");
+    expect(fixture.install().status).toBe(0);
+    expect(runShell(\`rm \${sh(fixture.archivePath)}\`).status).toBe(0);
+    const ready = check();
+    expect(ready.status, ready.stderr).toBe(0);
+    expect(parseWslRuntimeRoot(ready.stdout)).toBe(fixture.runtimeRoot);
+  });
+
+`],
   ],
   'apps/desktop/src/backend/DesktopBackendConfiguration.test.ts': [
     ["              layerEnvironment(baseDir, {\n                appPath: baseDir,\n                platform: \"win32\",\n                resourcesPath: baseDir,",
