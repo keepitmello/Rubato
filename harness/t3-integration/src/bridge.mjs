@@ -441,6 +441,7 @@ export class RubatoPiBridge {
     // threadId -> the session's updatedAt the thread was last brought up to. `streamGaps(threadId)`,
     // bound by the T3 server, answers when the thread had no stream ([{ from, to }] in ms).
     this.backfilled = new Map();
+    this.backfillBindings = new Map();
     this.settledThrough = new Map();
     // threadId -> the session state a companion's room was last compared up to, kept on disk so the
     // first pass after a restart reads the conversation only from there: read whole, Segno's (249 MB,
@@ -1249,14 +1250,27 @@ export class RubatoPiBridge {
       catch (error) { if (error?.code !== 'ENOENT') return; names = []; }
       // With nothing saved, only companion conversations are looked at, and this pass never opens
       // the engine connection for them: the inventory opens it within seconds of startup.
-      if (!names.length && !this.inventoryClient?.client.connected) return;
+      if (!names.length && !this.inventoryClient?.client.connected) { this.backfillBindings.clear(); return; }
       const rows = new Map((await this.viaInventory((client) => client.list())).map((row) => [row.sessionId, row]));
       const threads = new Map();
+      // The saved fold can contain a whole agent board; this five-second pass only needs its
+      // session id. Re-read after an atomic replacement or an in-place edit, not on every tick.
+      const nextBindings = new Map();
       for (const name of names) {
-        let sessionId;
-        try { sessionId = JSON.parse(readFileSync(path.join(this.sessionStateDir, name), 'utf8'))?.sessionId; } catch { continue; }
-        threads.set(decodeURIComponent(name.slice(0, -'.json'.length)), sessionId);
+        const file = path.join(this.sessionStateDir, name);
+        let binding = this.backfillBindings.get(name);
+        try {
+          const { dev, ino, size, mtimeNs, ctimeNs } = statSync(file, { bigint: true });
+          if (!binding || binding.dev !== dev || binding.ino !== ino || binding.size !== size ||
+              binding.mtimeNs !== mtimeNs || binding.ctimeNs !== ctimeNs) {
+            const sessionId = JSON.parse(readFileSync(file, 'utf8'))?.sessionId;
+            binding = { dev, ino, size, mtimeNs, ctimeNs, sessionId };
+          }
+        } catch { continue; } // Disappeared or not yet readable: retry on the next pass.
+        nextBindings.set(name, binding);
+        threads.set(decodeURIComponent(name.slice(0, -'.json'.length)), binding.sessionId);
       }
+      this.backfillBindings = nextBindings;
       // A companion's conversation the control tower made has a thread from the inventory and no stream until
       // the person writes to it, so no saved state names it: Segno's replies to a new conversation
       // reached nothing (2026-11-01). Its thread has the inventory's id (RubatoPiSessions.ts importedPiThreadId).

@@ -4,7 +4,7 @@
 // message at 14:42Z did not bring them back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { RubatoPiBridge } from '../src/bridge.mjs';
@@ -412,4 +412,45 @@ test('after a restart a companion\'s first pass reads its conversation from wher
   assert.ok(await until(() => second.asked.length >= 1));
   assert.deepEqual(second.asked[0], { since: at(30) - COMPANION_WINDOW_MS }, 'from a margin before the saved comparison');
   assert.ok(!second.asked.includes(undefined), 'never whole');
+});
+
+test('detached polling only parses changed folds and follows replacement, removal and retry', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rubato-backfill-bindings-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bridge = new RubatoPiBridge({ instanceId: 'fixture', sessionStateDir: dir, backfillMs: 60_000 });
+  t.after(() => bridge.close());
+  bridge.viaInventory = async call => call({ list: async () => [] });
+  let seen;
+  bridge.settleLost = async (_rows, threads) => { seen = Object.fromEntries(threads); };
+  const first = path.join(dir, 'T1.json'), second = path.join(dir, 'T2.json');
+  const save = (file, id) => writeFileSync(file, JSON.stringify({ sessionId: 'fixture-' + id }));
+  save(first, 'aa'); save(second, 'bb');
+  const parse = JSON.parse;
+  let reads = 0;
+  t.mock.method(JSON, 'parse', (text, ...rest) => {
+    if (typeof text === 'string' && text.includes('fixture-')) reads++;
+    return parse(text, ...rest);
+  });
+  await bridge.backfillDetached();
+  assert.deepEqual(seen, { T1: 'fixture-aa', T2: 'fixture-bb' });
+  assert.equal(reads, 2);
+  await bridge.backfillDetached();
+  assert.equal(reads, 2, 'no unchanged fold is read and parsed again');
+
+  // Same-length id, same timestamp, fresh inode, just like writeState's rename.
+  const stamp = new Date('2026-01-01T12:00:00Z');
+  utimesSync(first, stamp, stamp);
+  await bridge.backfillDetached();
+  const before = reads;
+  save(first + '.tmp', 'cc'); utimesSync(first + '.tmp', stamp, stamp); renameSync(first + '.tmp', first);
+  rmSync(second);
+  await bridge.backfillDetached();
+  assert.deepEqual(seen, { T1: 'fixture-cc' });
+  assert.equal(reads, before + 1);
+  writeFileSync(first, '{bad');
+  await bridge.backfillDetached();
+  assert.deepEqual(seen, {}, 'a failed read must not reuse the previous id');
+  save(first, 'restored'); save(second, 'new');
+  await bridge.backfillDetached();
+  assert.deepEqual(seen, { T1: 'fixture-restored', T2: 'fixture-new' });
 });
