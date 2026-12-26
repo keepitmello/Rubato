@@ -18,3 +18,18 @@ export function toggleProjectVisibility(previous: readonly string[], keys: reado
   }
   return [...next];
 }
+
+/** Copy the published index at most once for a companion's whole launch history. */
+export function mergeCompanionOrigins(
+  previous: ReadonlyMap<string, string> | undefined,
+  companionId: string,
+  ids: readonly string[],
+): ReadonlyMap<string, string> | undefined {
+  let next: Map<string, string> | undefined;
+  for (const id of ids) {
+    if ((next ?? previous)?.get(id) === companionId) continue;
+    next ??= new Map(previous);
+    next.set(id, companionId);
+  }
+  return next ?? previous;
+}

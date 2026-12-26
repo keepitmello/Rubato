@@ -27,7 +27,7 @@ import { postRubato } from "../companions/rubatoHttp";
 import { startRoomPoll } from "../companions/roomPoll";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
-import { projectKey, toggleProjectVisibility, visibleProjects } from "./threadListVisibilityModel";
+import { mergeCompanionOrigins, projectKey, toggleProjectVisibility, visibleProjects } from "./threadListVisibilityModel";
 
 const NO_PROJECTS: readonly string[] = [];
 const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en);
@@ -142,12 +142,10 @@ function useCompanionLaunchSessions(visible: boolean) {
         }
         if (companionId) {
           const currentOrigins = (nextOrigins ?? workSnapshot.origins).get(environmentId);
-          for (const id of ids) {
-            if (currentOrigins?.get(id) === companionId) continue;
+          const updatedOrigins = mergeCompanionOrigins(currentOrigins, companionId, ids);
+          if (updatedOrigins !== currentOrigins && updatedOrigins) {
             if (!nextOrigins) nextOrigins = new Map(workSnapshot.origins);
-            const envMap = new Map(nextOrigins.get(environmentId) ?? []);
-            envMap.set(id, companionId);
-            nextOrigins.set(environmentId, envMap);
+            nextOrigins.set(environmentId, updatedOrigins);
           }
         }
       }
