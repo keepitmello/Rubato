@@ -596,7 +596,7 @@ export async function refresh(db, {
       if (!changed(key, stamp)) return;
       const entries = load();
       if (entries) replace(key, stamp, info, entries, { effectiveTools: Boolean(tools) });
-    }, tools);
+    }, tools, sessionId);
     let removed = false;
     for (const [key, prev] of old.entries()) {
       if (isScoped && !matchesScope(prev.parsedInfo)) continue;
