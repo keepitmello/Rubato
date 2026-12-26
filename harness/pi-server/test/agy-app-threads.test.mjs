@@ -503,3 +503,38 @@ for (const failure of ['missing table', 'corrupt database', 'missing timeline ta
     assert.deepEqual(results.map(r => r.sessionId), ['native']);
   });
 }
+
+test('a session-specific search visits only that app thread and preserves the rest of the index', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rb-specific-app-search-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const sessionsDir = path.join(root, 'sessions');
+  mkdirSync(sessionsDir);
+  const dbPath = path.join(root, 'statev2.sqlite');
+  makeFixtureDb(dbPath, root);
+  const db = new DatabaseSync(dbPath);
+  t.after(() => db.close());
+  db.exec(`
+    INSERT INTO orchestration_v2_projection_threads
+      VALUES ('other','proj-1','Recording session','antigravity','fixture',NULL,'2026-01-01','2026-01-01',NULL,NULL,'{}');
+    INSERT INTO orchestration_v2_projection_messages
+      VALUES ('note','other',NULL,'user',0,'2026-01-01','2026-01-01','{"text":"Review the recording"}');
+  `);
+  const store = createAppThreadStore({ dbPath });
+  const visited = [];
+  const appThreads = { ...store, indexThreads(visit, ...args) {
+    return store.indexThreads((source, load) => { visited.push(source.id); return visit(source, load); }, ...args);
+  } };
+  const { createInspector } = await import('../src/session-inspect.mjs');
+  const { search } = createInspector({ agentDir: root, sessionsDir, cwds: () => [], appThreads });
+  assert.deepEqual((await search({ query: 'recording' })).results.map(r => r.sessionId), ['other']);
+  assert.deepEqual(visited.splice(0).sort(), ['other', 'thread-agy-1']);
+  assert.deepEqual((await search({ query: 'PKCE', sessionId: 'thread-agy-1' })).results.map(r => r.sessionId), ['thread-agy-1']);
+  assert.deepEqual(visited.splice(0), ['thread-agy-1']);
+  const index = new DatabaseSync(path.join(root, 'server', 'session-search.sqlite'));
+  t.after(() => index.close());
+  assert.ok(index.prepare('SELECT 1 FROM sources WHERE key=?').get('app:other'));
+  db.exec("UPDATE orchestration_v2_projection_threads SET deleted_at='2026-01-03' WHERE thread_id='thread-agy-1'");
+  assert.deepEqual((await search({ query: 'PKCE', sessionId: 'thread-agy-1' })).results, []);
+  assert.deepEqual(visited, []);
+  assert.deepEqual(index.prepare('SELECT id FROM sources').all().map(row => row.id), ['other']);
+});

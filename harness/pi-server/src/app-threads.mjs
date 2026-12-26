@@ -829,7 +829,7 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
 
     // Search includes archives. Unlike list(), the warm path needs neither run state nor
     // message bodies. The final message row also catches appends before the thread clock ticks.
-    async indexThreads(visit, tools) {
+    async indexThreads(visit, tools, sessionId) {
       const file = resolveDb();
       if (!file) return;
       const { DatabaseSync } = await import('node:sqlite');
@@ -849,7 +849,8 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
             AND (pt.driver IS NOT NULL OR NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_provider_threads prior
               WHERE prior.thread_id=t.thread_id AND prior.driver=?))
-        `).all(RUBATO_DRIVER, RUBATO_DRIVER, RUBATO_DRIVER);
+            ${sessionId === undefined ? '' : 'AND t.thread_id=?'}
+        `).all(RUBATO_DRIVER, RUBATO_DRIVER, RUBATO_DRIVER, ...(sessionId === undefined ? [] : [sessionId]));
       } catch {
         try { db?.close(); } catch {}
         return; // Optional app store unavailable. Do not serve its stale hits.
