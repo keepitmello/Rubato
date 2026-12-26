@@ -138,9 +138,13 @@ function lexical(db, terms, tools, eligible, limits, exactOnly, size, scoped = f
   const partial = clues.length >= 3 && clues.some(t => t.rare);
   const total = clues.reduce((sum, t) => sum + t.weight, 0);
   const expr = partial ? clues.map(t => t.match).join(' OR ') : terms.map(t => t.match).join(' AND ');
+  // A scoped search uses the same global term weights, but unrelated hits
+  // need neither a BM25 score nor a copy of their full message in JavaScript.
+  const scope = scoped ? ' AND e.source IN (SELECT value FROM json_each(?))' : '';
+  const params = scoped ? [JSON.stringify([...eligible.keys()])] : [];
   const rows = db.prepare(`SELECT e.source, e.original, e.metadata, ${tools ? 'e.toolText' : "''"} AS extra,
     -bm25(messages, 5, 1, 0.6) AS score FROM messages m JOIN entries e ON e.rowid=m.rowid
-    WHERE messages MATCH ?`).iterate(filter(expr, tools));
+    WHERE messages MATCH ?${scope}`).iterate(filter(expr, tools), ...params);
   for (const row of rows) {
     const info = eligible.get(row.source);
     if (!info) continue;
