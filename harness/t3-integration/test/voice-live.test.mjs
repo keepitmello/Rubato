@@ -167,3 +167,20 @@ test('live mint caps ElevenLabs keyterms at 100 (<=50 chars) and OpenAI keywords
   });
   assert.equal(openaiSeen[0].body.session.audio.input.transcription.keywords.length, OPENAI_LIVE_MAX_KEYWORDS);
 });
+
+test('liveProvider macos falls back cleanly to auto cloud tokens for browser/mobile composer dictation', async () => {
+  const seen = [];
+  const minted = await mintLiveTranscription({
+    provider: 'macos',
+    supportedProviders: ['elevenlabs', 'openai'],
+    gatewayUrl: 'https://gateway.example',
+    fetchImpl: async (url, options) => {
+      seen.push({ url, body: JSON.parse(options.body) });
+      return Response.json({ provider: 'elevenlabs', clientSecret: 'gw-el-tok', model: ELEVENLABS_LIVE_MODEL });
+    },
+  });
+  assert.equal(minted.provider, 'elevenlabs');
+  assert.equal(minted.clientSecret, 'gw-el-tok');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].body.provider, undefined, 'macos must not be forwarded as a cloud gateway provider');
+});

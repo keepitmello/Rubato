@@ -39,6 +39,7 @@ describe("voiceSettingsApi", () => {
     expect(voiceProviderLabel("auto")).toBe("Auto");
     expect(voiceProviderLabel("elevenlabs")).toBe("ElevenLabs");
     expect(voiceProviderLabel("openai")).toBe("OpenAI");
+    expect(voiceProviderLabel("macos")).toBe("macOS (On-Device)");
 
     expect(
       voiceStatusBadge({ mode: "gateway", ready: true, apiKey: { source: null, preview: null } }),
@@ -65,6 +66,9 @@ describe("voiceSettingsApi", () => {
     expect(
       voiceStatusDescription({ mode: "custom-key", effectiveLiveProvider: "elevenlabs" }),
     ).toContain("ElevenLabs");
+    expect(
+      voiceStatusDescription({ mode: "gateway", effectiveLiveProvider: "macos" }),
+    ).toContain("macOS on-device");
 
     expect(voiceKeySummary(undefined)).toBe("Not set");
     expect(voiceKeySummary({ source: "settings", preview: "sk-…1234" })).toBe("Saved · sk-…1234");

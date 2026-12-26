@@ -131,9 +131,9 @@ export function voiceElevenLabsApiKey(config, env = process.env) {
   return readElevenLabsConfigFile(env);
 }
 
-const VALID_LIVE_PROVIDERS = new Set(['auto', 'elevenlabs', 'openai']);
+const VALID_LIVE_PROVIDERS = new Set(['auto', 'elevenlabs', 'openai', 'macos']);
 
-/** 실시간 받아쓰기 제공사 선호: auto(ElevenLabs 우선, OpenAI 폴백) | elevenlabs | openai. */
+/** 실시간 받아쓰기·통화 전사 제공사 선호: auto(ElevenLabs 우선, OpenAI 폴백) | elevenlabs | openai | macos(macOS 온디바이스 통화 전사). */
 export function voiceLiveProvider(config) {
   const raw = typeof config?.liveProvider === 'string' ? config.liveProvider.trim().toLowerCase() : '';
   return VALID_LIVE_PROVIDERS.has(raw) ? raw : 'auto';
@@ -192,7 +192,7 @@ export function updateVoiceConfig(configPath, {
   else if (liveProvider !== undefined) {
     const normalized = typeof liveProvider === 'string' ? liveProvider.trim().toLowerCase() : '';
     if (!VALID_LIVE_PROVIDERS.has(normalized)) {
-      throw new VoiceSettingsError('invalid-live-provider', 'Choose auto, elevenlabs, or openai.', 'liveProvider');
+      throw new VoiceSettingsError('invalid-live-provider', 'Choose auto, elevenlabs, openai, or macos.', 'liveProvider');
     }
     next.liveProvider = normalized;
   }
@@ -224,13 +224,16 @@ export function voiceSettingsStatus(configPath, env = process.env) {
   const liveProvider = voiceLiveProvider(config);
   const hasAnyKey = key !== null || elKey !== null;
   const usingGateway = !hasAnyKey && gatewayUrl !== null;
-  const effectiveLiveProvider = liveProvider === 'openai'
-    ? 'openai'
-    : (elKey !== null || usingGateway)
-      ? 'elevenlabs'
-      : key !== null
-        ? 'openai'
-        : 'elevenlabs';
+  const macosSpeechSupported = process.platform === 'darwin';
+  const effectiveLiveProvider = liveProvider === 'macos' && macosSpeechSupported
+    ? 'macos'
+    : liveProvider === 'openai'
+      ? 'openai'
+      : (elKey !== null || usingGateway)
+        ? 'elevenlabs'
+        : key !== null
+          ? 'openai'
+          : 'elevenlabs';
   return {
     configPath,
     configError: error,
@@ -241,6 +244,7 @@ export function voiceSettingsStatus(configPath, env = process.env) {
     defaultModel: DEFAULT_VOICE_MODEL,
     liveProvider,
     effectiveLiveProvider,
+    macosSpeech: { supported: macosSpeechSupported },
     apiKey: {
       source: savedKey ? 'settings' : key ? 'environment' : null,
       preview: maskSecret(key),
