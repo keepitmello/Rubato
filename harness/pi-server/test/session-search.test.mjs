@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { createInspector } from '../src/session-inspect.mjs';
@@ -883,4 +883,30 @@ test('an explicit workspace finds its project term before a global search warms 
   assert.equal(warm.length, 6);
   assert.deepEqual(cold.sort(), warm.sort());
   assert.deepEqual(await ids('error', { cwd: project }), []);
+});
+
+test('scoped lexical queries return only in-scope message bodies from SQLite', async t => {
+  const { root, add, ids } = fixture(t);
+  const project = path.join(root, 'project');
+  for (let i = 0; i < 20; i++) {
+    add('s' + i, '', i < 8 ? 'Inspect the recording pipeline' : 'Adjust the microphone', i < 2 ? project : root);
+  }
+  await ids('warm_index');
+  // Count scored messages crossing into JS, not milliseconds on the CI machine.
+  const iterate = StatementSync.prototype.iterate;
+  let candidates = 0;
+  t.mock.method(StatementSync.prototype, 'iterate', function* (...args) {
+    for (const row of iterate.apply(this, args)) {
+      if ('original' in row && 'score' in row) candidates++;
+      yield row;
+    }
+  });
+  assert.deepEqual(await ids('pipeline', { sessionId: 's0' }), ['s0']);
+  assert.equal(candidates, 1);
+  candidates = 0;
+  assert.deepEqual((await ids('pipeline', { cwd: project })).sort(), ['s0', 's1']);
+  assert.equal(candidates, 2);
+  candidates = 0;
+  assert.equal((await ids('pipeline')).length, 8);
+  assert.equal(candidates, 8);
 });
