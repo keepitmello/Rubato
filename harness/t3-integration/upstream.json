@@ -154,6 +154,7 @@
     "apps/mobile/src/native/SelectableMarkdownText.types.ts": "ad2aa52c05370a8510441f30de46028154db122eef9a2375615a8aec95e741b0",
     "apps/mobile/src/native/T3ComposerEditor.ios.tsx": "d95e4d1604001314afaf87f82a1af91b7001855624779e4404158909c2a90894",
     "apps/mobile/src/native/T3ComposerEditor.types.ts": "585233170ef4704ff967c3b1b4a91204d7fdea8681cfde7700998731c375cc7d",
+    "apps/mobile/src/native/createV5StackNavigator.ios.tsx": "4f42d9eb1e422d38c4b7cd237416fdaef3938da2b5883dbdb0788a1e966b0bbc",
     "apps/mobile/src/persistence/mobile-preferences.ts": "6929c9258c1bddd8d8bf1c7a60699cde23afb693b5f9794f36b4064907319b63",
     "apps/mobile/src/reactCompilerCoverage.test.ts": "6527f3e4f83b886a4976f994f3f069c8c8fe99d9bbcc2056115483accdff0a36",
     "apps/mobile/src/state/use-thread-composer-state.ts": "2d0d184c2b3b4b387c5d09082640967e70b67b001ab9b7d3b8cc883820904e43",

@@ -116,6 +116,12 @@ test('returning to Threads from another tab on iPhone stays on the list with the
   );
   assert.ok(!nav.includes('returnsToChat'), 'compact iPhone tabs never auto-reopen a dismissed thread');
   assert.match(nav, /options\.columns && \(tab === "threads"/);
+  const stack = mobileEdits['apps/mobile/src/native/createV5StackNavigator.ios.tsx'].reduce(
+    (text, [anchor, addition, mode]) => mode === 'replace' ? text.replace(anchor, addition) : text.replace(anchor, addition + anchor),
+    execFileSync('git', ['-C', process.env.T3_SOURCE, 'show', `${pin.upstreamCommit}:apps/mobile/src/native/createV5StackNavigator.ios.tsx`], {encoding: 'utf8'}),
+  );
+  assert.match(stack, /if \(!tabActive && nativePopSource\.current !== null\) setNativePopSource\(null\)/);
+  assert.match(stack, /props\.navigation\.dispatch\(action\);\n\s+\} else \{\n\s+setNativePopSource\(null\);/);
 });
 
 test('thread composer uses Rubato live words and dictation strip without upstream pill or editor collision', {skip: !process.env.T3_SOURCE}, async () => {

@@ -12,11 +12,47 @@
 //   AdaptiveWorkspaceLayout.tsx   keep Threads tab on its list when returning from another tab on iPhone
 //                                 (prevents auto-reopening a dismissed thread key, which hid the tab bar
 //                                 and deadlocked the Home stack)
+//   createV5StackNavigator.ios.tsx release the shared native-Back pop hold when a tab slot hides or
+//                                 Home finishes appearing after a tab reset already dropped the card
 //
-// Cost per upstream bump: 16 anchors in 5 files, all here.
-export const mobileNavbarOverlays = [];
+// Cost per upstream bump: 18 anchors in 5 files, all here.
+export const mobileNavbarOverlays = [
+  "apps/mobile/src/native/rubatoV5StackTabPop.test.tsx",
+];
 
 export const mobileNavbarEdits = {
+  "apps/mobile/src/native/createV5StackNavigator.ios.tsx": [
+    [
+      "      if (nativePopSource.current !== null) onNativePopChange?.(null);\n" +
+        "    },\n" +
+        "    [onNativePopChange],\n" +
+        "  );",
+      "      if (nativePopSource.current !== null) onNativePopChange?.(null);\n" +
+        "    },\n" +
+        "    [onNativePopChange],\n" +
+        "  );\n" +
+        "  const tabActive = tabActivity?.active ?? true;\n" +
+        "  // Rubato: a hidden tab slot must not keep holding the shared thread-selection gate across tabs.\n" +
+        "  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the shared pop hold when another tab takes focus\n" +
+        "  useEffect(() => {\n" +
+        "    if (!tabActive && nativePopSource.current !== null) setNativePopSource(null);\n" +
+        "  }, [tabActive, setNativePopSource]);",
+      "replace",
+    ],
+    [
+      "                    setNativePopSource(null);\n" +
+        "                    props.navigation.dispatch(action);\n" +
+        "                  }\n" +
+        "                }",
+      "                    setNativePopSource(null);\n" +
+        "                    props.navigation.dispatch(action);\n" +
+        "                  } else {\n" +
+        "                    setNativePopSource(null);\n" +
+        "                  }\n" +
+        "                }",
+      "replace",
+    ],
+  ],
   "apps/mobile/src/features/layout/workspace/useSystemWorkspaceTabBar.ts": [
     ["  // The compact glass picker reserves the trailing edge for a separate compose button.\n  return (\n    Platform.OS === \"ios\" &&\n    deviceType !== \"pad\" &&",
       "  // The compact glass picker reserves the trailing edge for a separate compose button.\n  // Rubato: the iPhone keeps UIKit's tab bar (WorkspaceNativeTabs), as before v0.1.11.\n  return (\n    Platform.OS === \"ios\" &&\n    deviceType !== \"pad\" &&\n    deviceType !== \"phone\" &&", 'replace'],
