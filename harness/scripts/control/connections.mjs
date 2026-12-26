@@ -59,10 +59,11 @@ const voice = {
     const status = voiceSettingsStatus(voicePath(ctx), ctx.env);
     return {
       values: { ...pick(status, ['configError', 'ready', 'mode', 'model', 'defaultModel', 'liveProvider',
-        'effectiveLiveProvider', 'languages', 'languagesSaved', 'defaultLanguages']),
+        'effectiveLiveProvider', 'macosSpeech', 'languages', 'languagesSaved', 'defaultLanguages']),
         openaiSource: status.apiKey.source, elevenlabsSource: status.elevenlabsApiKey.source,
         shortcutConfigured: Boolean(status.shortcutToken) },
-      choices: { liveProvider: ['auto', 'elevenlabs', 'openai'].filter(liveProvider => voiceLiveProvider({ liveProvider }) === liveProvider),
+      choices: { liveProvider: ['auto', 'elevenlabs', 'openai', ...(status.macosSpeech?.supported ? ['macos'] : [])]
+          .filter(liveProvider => voiceLiveProvider({ liveProvider }) === liveProvider),
         model: 'Transcription model id without spaces', languages: 'Language codes such as ko,en; null restores system languages' },
     };
   },

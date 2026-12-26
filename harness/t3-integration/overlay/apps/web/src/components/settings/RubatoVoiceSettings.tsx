@@ -164,18 +164,24 @@ export function RubatoVoiceSettingsSection() {
             id="rubato-voice-status"
             title="Dictation"
             description={
-              status.mode === "gateway"
-                ? "Built-in Rubato voice (no API key needed). Speak into the microphone beside the composer to turn speech into text."
-                : status.effectiveLiveProvider === "openai"
-                  ? "Live dictation uses OpenAI on this Mac."
-                  : "Live dictation uses ElevenLabs on this Mac."
+              status.effectiveLiveProvider === "macos"
+                ? "Companion calls use macOS on-device speech recognition. Composer dictation uses Auto."
+                : status.mode === "gateway"
+                  ? "Built-in Rubato voice (no API key needed). Speak into the microphone beside the composer to turn speech into text."
+                  : status.effectiveLiveProvider === "openai"
+                    ? "Live dictation uses OpenAI on this Mac."
+                    : "Live dictation uses ElevenLabs on this Mac."
             }
             status={statusBadge}
           />
           <SettingsRow
             id="rubato-voice-live-provider"
             title="Live dictation provider"
-            description="Auto uses ElevenLabs Scribe v3 Live first and falls back to OpenAI if unavailable."
+            description={
+              status.macosSpeech?.supported
+                ? "Auto uses ElevenLabs Scribe v3 Live first and falls back to OpenAI. macOS runs on-device for calls (composer dictation falls back to Auto)."
+                : "Auto uses ElevenLabs Scribe v3 Live first and falls back to OpenAI if unavailable."
+            }
             control={
               <div className="flex gap-1">
                 {(
@@ -183,6 +189,7 @@ export function RubatoVoiceSettingsSection() {
                     ["auto", "Auto"],
                     ["elevenlabs", "ElevenLabs"],
                     ["openai", "OpenAI"],
+                    ...(status.macosSpeech?.supported ? ([["macos", "macOS"]] as const) : []),
                   ] as const
                 ).map(([value, label]) => {
                   const active = (status.liveProvider ?? "auto") === value;

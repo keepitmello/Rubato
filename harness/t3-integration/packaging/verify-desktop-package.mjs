@@ -9,7 +9,7 @@ import { access, lstat, mkdtemp, open, readdir, readFile, rm, stat } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CALL_VENDOR, callAssets } from "./call-runtime.mjs";
+import { CALL_VENDOR, callBundledBinaries } from "./call-runtime.mjs";
 import { RUBATO_APP_ID, RUBATO_PRODUCT_NAME, RUBATO_PUBLISH_CONFIG } from "./electron-builder.rubato.mjs";
 import { findStrippedImportTargets, parseTarget, readEngineReceiptProtectedPaths, shouldStripPath } from "./stage-rubato-bundle.mjs";
 import { validateCandidateStage } from "../../pi-runtime/features/rubato-components/validate-stage.mjs";
@@ -543,7 +543,7 @@ export async function verifyDesktopPackage({
     checks.push(`engine/pi receipt integrity complete (${engineReceiptFiles.size} sealed files present)`);
   }
 
-  for (const { binary } of callAssets[parsed.key]) {
+  for (const { binary } of callBundledBinaries(parsed.key)) {
     const rel = `${CALL_VENDOR}/${binary}`;
     const info = await lstat(path.join(rubatoDir, rel)).catch(() => null);
     if (!info?.isFile() || !info.size) errors.push(`Missing or empty call runtime: ${rel}`);
