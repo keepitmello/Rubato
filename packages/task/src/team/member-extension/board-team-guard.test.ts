@@ -71,6 +71,10 @@ describe("member board team guard", () => {
     expect(Value.Check(TeamTaskUpdateParams, claim)).toBe(true)
     expect(Value.Check(TeamTaskUpdateParams, { ...claim, metadata: "text" })).toBe(false)
     expect((await runTeamTaskUpdate(service, claim)).details.kind).toBe("updated")
+    // A claim reserves the work. Record a handoff while it is still claimed, not started.
+    expect((await runTeamTaskUpdate(service, { ...claim, metadata: { handoff: "ready" } })).details)
+      .toMatchObject({ kind: "updated", task: { status: "claimed", metadata: { ...input.metadata, ...claim.metadata, handoff: "ready" } } })
+    expect((await runTeamTaskUpdate(service, { ...claim, owner: "bob" })).details.kind).toBe("already_claimed")
     await runTeamTaskUpdate(service, { ...ref, status: "in_progress" })
     const patch = { ...ref, status: "in_progress" as const, metadata: { reason: "review" } }
     expect((await runTeamTaskUpdate(service, patch)).details.kind).toBe("updated")
