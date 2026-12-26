@@ -31,6 +31,48 @@ test('the server and the desktop app meet in the same folder', async (t) => {
   assert.equal(remoteRestartDirectory({ USERPROFILE: 'C:\\Users\\wy' }), desktop.remoteRestartDirectory({ USERPROFILE: 'C:\\Users\\wy' }));
 });
 
+test("an update requested after desktop startup is taken without waiting for a polling interval", async (t) => {
+  const f = await packaged(t);
+  let notified;
+  const taken = new Promise((resolve) => { notified = resolve; });
+  let updates = 0;
+  const app = desktop.watchRemoteRestart({
+    directory: f.directory, intervalMs: 60_000,
+    restart: async () => { throw new Error('expected an update'); },
+    update: async () => { updates++; notified(); return { accepted: true }; },
+  });
+  t.after(() => app.stop());
+  await app.ready;
+  await f.service.handle('update-app');
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('no directory notification')), 4_000);
+    taken.then(() => { clearTimeout(timeout); resolve(); });
+  });
+  assert.equal(updates, 1);
+  assert.equal((await f.service.handle('update-status')).result.kind, 'update');
+});
+
+test('the safety poll reconciles a restart even when no file changes as the old process exits', async (t) => {
+  const f = await packaged(t);
+  await mkdir(f.directory, { recursive: true });
+  const file = path.join(f.directory, 'result.json');
+  await writeFile(file, JSON.stringify({ token: 'prior', kind: 'restart', pid: 1234, status: 'running' }));
+  let oldAlive = true;
+  const app = desktop.watchRemoteRestart({
+    directory: f.directory, pid: 5678, alive: () => oldAlive, intervalMs: 25,
+    restart: async () => { throw new Error('no new request'); },
+  });
+  t.after(() => app.stop());
+  await app.ready;
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).status, 'running');
+  oldAlive = false;
+  const deadline = Date.now() + 4_000;
+  while (JSON.parse(await readFile(file, 'utf8')).status === 'running' && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).status, 'succeeded');
+});
+
 test("a phone's restart reaches the packaged app, and the next app reports it done", async (t) => {
   const f = await packaged(t);
   const started = await f.service.handle('restart-app');
