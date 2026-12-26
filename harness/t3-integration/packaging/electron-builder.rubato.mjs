@@ -205,6 +205,8 @@ export function createRubatoBuilderConfig({
   };
 
   if (parsed.platform === "darwin") {
+    // Stabilize immutable dependency timestamps before signing and archiving.
+    config.afterPack = path.join(packagingDir, "mac-dependency-timestamps.cjs");
     const macIcon = path.join(assetsDir, "Rubato.icns");
     const entitlements = path.join(packagingDir, "entitlements.mac.plist");
     config.mac = {
