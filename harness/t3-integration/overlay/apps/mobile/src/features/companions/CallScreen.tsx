@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { useAppActive } from "../../lib/appState";
 import { callActions, type CurrentCall } from "./callStore";
 import type { CallRecord } from "./callTypes";
 import { CompanionAvatar } from "./CompanionAvatar";
@@ -85,18 +86,27 @@ function RoundButton(props: {
   );
 }
 
+/** Only the elapsed label ticks; a background audio call has no clock to repaint. */
+function CallElapsed({ connectedAt }: { readonly connectedAt: number | null }) {
+  const active = useAppActive();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!active || connectedAt === null) return;
+    // Resuming a background audio call must show its current duration before the next tick.
+    const update = () => setNow(Date.now());
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [active, connectedAt]);
+  return connectedAt === null ? copy.connecting : callLength(now - connectedAt);
+}
+
 /** The call while its screen is put away: the companion's face, the time and a green phone, tap to go back. */
 export function CallPill(props: { readonly current: CurrentCall; readonly companion: CompanionEntry | null }) {
   const { current } = props;
   const insets = useSafeAreaInsets();
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
   const art = props.companion?.art ?? null;
   const title = props.companion?.title ?? current.call.title ?? current.call.companion;
-  const time = current.connectedAt === null ? copy.connecting : callLength(now - current.connectedAt);
   return (
     <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 1000 }]}>
       <View pointerEvents="box-none" style={{ position: "absolute", top: insets.top + 52, right: insets.right + 12 }}>
@@ -117,7 +127,7 @@ export function CallPill(props: { readonly current: CurrentCall; readonly compan
             <CompanionAvatar companionId={props.companion?.id} art={art} title={title} size={32} />
             <SymbolView name={{ ios: "phone.fill" as never, android: "smartphone" }} size={13} tintColor={ANSWER_GREEN} />
             <Text className="text-[15px]" style={{ color: ANSWER_GREEN, fontVariant: ["tabular-nums"] }}>
-              {time}
+              <CallElapsed connectedAt={current.connectedAt} />
             </Text>
           </Pressable>
         </GlassSurface>
@@ -129,18 +139,9 @@ export function CallPill(props: { readonly current: CurrentCall; readonly compan
 export function CallScreen(props: { readonly current: CurrentCall; readonly companion: CompanionEntry | null }) {
   const { current } = props;
   const insets = useSafeAreaInsets();
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
   const short = useWindowDimensions().height - insets.top - insets.bottom < 560;
   const art = props.companion?.art ?? null;
   const title = props.companion?.title ?? current.call.title ?? current.call.companion;
-  const status =
-    current.connectedAt === null
-      ? copy.connecting
-      : `${callLength(now - current.connectedAt)} · ${copy[current.state === "connecting" ? "listening" : current.state]}`;
   const theirs = [...current.lines].reverse().find((line) => line.who === "companion");
   const mine = [...current.lines].reverse().find((line) => line.who === "me");
   return (
@@ -171,7 +172,8 @@ export function CallScreen(props: { readonly current: CurrentCall; readonly comp
           {title}
         </Text>
         <Text className="mt-1 text-[16px]" style={{ color: "rgba(255,255,255,0.75)", fontVariant: ["tabular-nums"] }}>
-          {status}
+          <CallElapsed connectedAt={current.connectedAt} />
+          {current.connectedAt !== null ? ` · ${copy[current.state === "connecting" ? "listening" : current.state]}` : null}
         </Text>
         <View className="w-full flex-1 justify-center gap-3">
           {theirs ? (
