@@ -12,6 +12,8 @@ const BUSY_RUNS = new Set(['preparing', 'queued', 'starting', 'running']);
 const ABORTED_RUNS = new Set(['interrupted', 'cancelled']);
 const LIVE_SESSIONS = new Set(['ready', 'running', 'starting']);
 
+const threadStatus = (waiting, busy, provider) => waiting ? 'waiting' : busy ? 'running' : provider ? 'idle' : 'stored';
+
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : text);
 export const textOf = (content) => typeof content === 'string' ? content
   : Array.isArray(content) ? content.filter((part) => part?.type === 'text').map((part) => part.text ?? '').join('\n') : '';
@@ -256,10 +258,14 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
     return row;
   }
 
+  function threadCwd(row, payload) {
+    const worktree = typeof payload.worktreePath === 'string' && payload.worktreePath.trim() ? payload.worktreePath.trim() : '';
+    return worktree || (typeof row.project_cwd === 'string' ? row.project_cwd : '');
+  }
+
   function buildThreadSummary(db, row) {
     const payload = parseJson(row.payload_json) ?? {};
-    const worktree = typeof payload.worktreePath === 'string' && payload.worktreePath.trim() ? payload.worktreePath.trim() : '';
-    const cwd = worktree || (typeof row.project_cwd === 'string' ? row.project_cwd : '');
+    const cwd = threadCwd(row, payload);
     const runs = db.prepare(`
       SELECT run_id, ordinal, status, completed_at, payload_json
       FROM orchestration_v2_projection_runs
@@ -288,25 +294,14 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
       WHERE thread_id = ?
     `).get(row.thread_id);
 
-    let status = 'stored';
-    let live = false;
-    if (pending.length > 0 || hasWaitingRun) {
-      status = 'waiting';
-      live = true;
-    } else if (hasBusyRun) {
-      status = 'running';
-      live = true;
-    } else if (liveProvider?.ok) {
-      status = 'idle';
-      live = true;
-    }
+    const status = threadStatus(pending.length || hasWaitingRun, hasBusyRun, liveProvider?.ok);
 
     return {
       sessionId: row.thread_id,
       title: row.title ?? '',
       cwd,
       status,
-      live,
+      live: status !== 'stored',
       archived: row.archived_at !== null && row.archived_at !== undefined,
       listed: isListedLineage(payload),
       updatedAt: ms(row.updated_at),
@@ -633,28 +628,42 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
             AND t.thread_id NOT LIKE 'import:%'
           ORDER BY t.updated_at DESC
         `).all();
+        // A directory row needs live status and a count, not every previous turn's payload.
+        // Reuse the statements and run them only for visible rows that match the requested folder/name.
+        const priorPi = db.prepare(`
+          SELECT 1 AS ok FROM orchestration_v2_projection_provider_threads
+          WHERE thread_id = ? AND driver = ? LIMIT 1
+        `);
+        const facts = db.prepare(`
+          SELECT
+            EXISTS(SELECT 1 FROM orchestration_v2_projection_runtime_requests
+              WHERE thread_id = $id AND status = 'pending') AS pending,
+            EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
+              WHERE thread_id = $id AND status = 'waiting') AS waiting,
+            EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
+              WHERE thread_id = $id AND status IN (${[...BUSY_RUNS].map(s => `'${s}'`).join(',')})) AS busy,
+            EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_sessions
+              WHERE thread_id = $id AND status IN (${[...LIVE_SESSIONS].map(s => `'${s}'`).join(',')})) AS provider,
+            (SELECT COUNT(*) FROM orchestration_v2_projection_messages WHERE thread_id = $id) AS messageCount
+        `);
         const items = [];
         for (const row of rows) {
           if (row.active_driver === RUBATO_DRIVER || row.default_provider === RUBATO_DRIVER) continue;
-          if (!row.active_driver) {
-            const piThread = db.prepare(`
-              SELECT 1 AS ok FROM orchestration_v2_projection_provider_threads
-              WHERE thread_id = ? AND driver = ? LIMIT 1
-            `).get(row.thread_id, RUBATO_DRIVER);
-            if (piThread?.ok) continue;
-          }
-          const summary = buildThreadSummary(db, row);
-          if (!summary.listed) continue;
-          if (cwds && !cwds.has(summary.cwd)) continue;
-          if (needle && ![summary.title, summary.cwd, summary.sessionId].some((v) => String(v ?? '').toLowerCase().includes(needle))) continue;
+          const payload = parseJson(row.payload_json) ?? {};
+          const cwd = threadCwd(row, payload);
+          if (!isListedLineage(payload) || (cwds && !cwds.has(cwd))) continue;
+          if (needle && ![row.title, cwd, row.thread_id].some(v => String(v ?? '').toLowerCase().includes(needle))) continue;
+          if (!row.active_driver && priorPi.get(row.thread_id, RUBATO_DRIVER)) continue;
+          const state = facts.get({ id: row.thread_id });
+          const status = threadStatus(state.pending || state.waiting, state.busy, state.provider);
           items.push({
-            sessionId: summary.sessionId,
-            title: summary.title,
-            cwd: summary.cwd,
-            status: summary.status,
-            live: summary.live,
-            updatedAt: summary.updatedAt,
-            messageCount: summary.messageCount,
+            sessionId: row.thread_id,
+            title: row.title ?? '',
+            cwd,
+            status,
+            live: status !== 'stored',
+            updatedAt: ms(row.updated_at),
+            messageCount: state.messageCount,
             cache: { state: 'unknown' },
             contextTokens: null,
           });
