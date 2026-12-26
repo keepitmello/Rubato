@@ -56,15 +56,6 @@ jobs:
           echo "t3_pin=$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')" >> "$GITHUB_OUTPUT"
           echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore pnpm store
-        id: cache-pnpm
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ steps.meta.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-${{ steps.meta.outputs.t3_pin }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
-
       - name: Restore npm and Electron caches
         id: cache-electron
         uses: actions/cache/restore@v4
@@ -90,17 +81,24 @@ jobs:
             ios-cocoapods-rn-${{ steps.meta.outputs.t3_pin }}-
             ios-cocoapods-
 
+      - name: Check or restore pnpm store
+        id: cache-pnpm
+        uses: ./.github/actions/warm-pnpm-store
+        with:
+          path: ${{ steps.meta.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-${{ steps.meta.outputs.t3_pin }}
+          restore-on-hit: ${{ (github.event_name != 'workflow_dispatch' || inputs.warm_ios_pods) && steps.cache-pods.outputs.cache-hit != 'true' }}
+
       - name: Warm T3 pnpm, runtime npm, and CocoaPods/RN caches
-        if: ${{ steps.cache-pnpm.outputs.cache-hit != 'true' || steps.cache-electron.outputs.cache-hit != 'true' || steps.cache-pods.outputs.cache-hit != 'true' }}
+        if: ${{ steps.cache-pnpm.outputs.cache-hit != 'true' || steps.cache-electron.outputs.cache-hit != 'true' || ((github.event_name != 'workflow_dispatch' || inputs.warm_ios_pods) && steps.cache-pods.outputs.cache-hit != 'true') }}
         shell: bash
         run: |
-          T3_DIR="${RUNNER_TEMP}/t3-warm"
-          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_DIR}"
-          git -C "${T3_DIR}" fetch --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
-          git -C "${T3_DIR}" checkout --detach "${{ steps.meta.outputs.t3_pin }}"
-          node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
-
-          if [[ "${{ steps.cache-pnpm.outputs.cache-hit }}" != "true" || "${{ steps.cache-pods.outputs.cache-hit }}" != "true" ]]; then
+          if [[ "${{ steps.cache-pnpm.outputs.cache-hit != 'true' || ((github.event_name != 'workflow_dispatch' || inputs.warm_ios_pods) && steps.cache-pods.outputs.cache-hit != 'true') }}" == "true" ]]; then
+            T3_DIR="${RUNNER_TEMP}/t3-warm"
+            git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_DIR}"
+            git -C "${T3_DIR}" fetch --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
+            git -C "${T3_DIR}" checkout --detach "${{ steps.meta.outputs.t3_pin }}"
+            node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
             pnpm --dir "${T3_DIR}" install --frozen-lockfile --prefer-offline
             pnpm store prune || true
           fi
@@ -172,14 +170,12 @@ jobs:
           echo "t3_pin=$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')" >> "$GITHUB_OUTPUT"
           echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore pnpm store
+      - name: Check or restore pnpm store
         id: cache-pnpm
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/warm-pnpm-store
         with:
           path: ${{ steps.meta.outputs.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-${{ steps.meta.outputs.t3_pin }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
 
       - name: Restore npm and Electron caches
         id: cache-electron
@@ -193,8 +189,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-npm-electron-
 
-      - name: Warm Windows pnpm and npm caches
-        if: ${{ steps.cache-pnpm.outputs.cache-hit != 'true' || steps.cache-electron.outputs.cache-hit != 'true' }}
+      - name: Warm Windows pnpm store
+        if: ${{ steps.cache-pnpm.outputs.cache-hit != 'true' }}
         shell: bash
         run: |
           T3_DIR="${RUNNER_TEMP}/t3-warm"
@@ -204,6 +200,11 @@ jobs:
           node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
           pnpm --dir "${T3_DIR}" install --frozen-lockfile --prefer-offline
           pnpm store prune || true
+
+      - name: Warm Windows npm caches
+        if: ${{ steps.cache-electron.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
           npm ci --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-online
           npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
           npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-online
@@ -246,14 +247,12 @@ jobs:
           echo "t3_pin=$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')" >> "$GITHUB_OUTPUT"
           echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore pnpm store
+      - name: Check or restore pnpm store
         id: cache-pnpm
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/warm-pnpm-store
         with:
           path: ${{ steps.meta.outputs.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-${{ steps.meta.outputs.t3_pin }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
 
       - name: Warm Linux pnpm store
         if: ${{ steps.cache-pnpm.outputs.cache-hit != 'true' }}
