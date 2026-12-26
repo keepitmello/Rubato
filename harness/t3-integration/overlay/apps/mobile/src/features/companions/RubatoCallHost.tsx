@@ -48,7 +48,10 @@ function ActiveCallSurface(props: { readonly view: CallView }) {
 
 export function RubatoCallHost() {
   const view = useCallView();
+  // The in-app fallback cannot present another ring during a call; CallKit still can.
+  const canReceiveRing = Boolean(RubatoCall) || view.current === null;
   useEffect(() => {
+    if (!canReceiveRing) return;
     let timer: ReturnType<typeof setInterval> | null = null;
     const stop = () => {
       if (timer !== null) clearInterval(timer);
@@ -72,7 +75,7 @@ export function RubatoCallHost() {
       voipSub?.remove();
       stop();
     };
-  }, []);
+  }, [canReceiveRing]);
   // Opening a notification during a call goes where it points, under the call: the call screen
   // steps aside and the pill brings it back.
   useEffect(() => {

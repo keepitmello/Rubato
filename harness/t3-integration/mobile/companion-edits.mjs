@@ -115,6 +115,7 @@ export const mobileCompanionOverlays = [
   `${companions}/useCreateCompanion.test.ts`,
   `${companions}/CompanionRoomScreen.tsx`,
   `${companions}/RubatoCallHost.tsx`,
+  `${companions}/RubatoCallHost.test.tsx`,
   `${callModule}/index.ts`,
   `${callModule}/expo-module.config.json`,
   `${callModule}/ios/RubatoCall.podspec`,
