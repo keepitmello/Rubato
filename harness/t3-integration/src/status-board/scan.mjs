@@ -22,7 +22,7 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { agentTranscriptFiles, jsonlFiles, lastActivity, taskStateDirs } from '../../../pi-server/src/session-inspect.mjs';
+import { agentTranscriptFiles, jsonlFiles, lastActivity, readTeamMemberMap, taskStateDirs } from '../../../pi-server/src/session-inspect.mjs';
 import { spawnedTaskId } from '../events.mjs';
 import { taskStateDir } from '../agents/transcript.mjs';
 
@@ -398,7 +398,7 @@ async function readTeam(stateDir, runId, records, options) {
   const old = teamExpired(options.now, info);
   const version = old && info ? teamVersion(info) : null;
   if (version && expiredTeams.get(runDir) === version) return null;
-  const [state, roster] = await Promise.all([readJson(file), readJson(path.join(runDir, 'task-members.json'))]);
+  const [state, roster] = await Promise.all([readJson(file), readTeamMemberMap(runDir)]);
   if (!state || typeof state !== 'object') return null;
   if (!LIVE_TEAM.has(state.status) && old) {
     if (version) {

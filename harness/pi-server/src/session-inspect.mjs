@@ -46,6 +46,11 @@ const timeOf = (entry) => typeof entry?.message?.timestamp === 'number' ? entry.
 async function readJson(file) {
   try { return JSON.parse(await readFile(file, 'utf8')); } catch { return undefined; }
 }
+/** The task engine preserves the pre-rename sidecar on upgrade and writes the current one on roster changes. */
+export async function readTeamMemberMap(dir) {
+  return await readJson(path.join(dir, 'task-members.json'))
+    ?? await readJson(path.join(dir, 'senpi-task-members.json')) ?? {};
+}
 async function list(dir) {
   try { return await readdir(dir, { withFileTypes: true }); } catch { return []; }
 }
@@ -500,7 +505,7 @@ export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => u
       const dir = path.join(root, entry.name);
       const state = await readJson(path.join(dir, 'state.json'));
       if (!state?.teamRunId) continue;
-      teams.push({ dir, state, members: (await readJson(path.join(dir, 'task-members.json'))) ?? {} });
+      teams.push({ dir, state, members: await readTeamMemberMap(dir) });
     }
     return teams;
   }
