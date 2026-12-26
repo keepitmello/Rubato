@@ -441,3 +441,32 @@ test('createSessionReader deduplicates committed native assistant blocks and joi
   const afterRewind = await inner.live(sessionId, now - 4000);
   assert.equal(afterRewind.steps.some((step) => step.label === 'ghost'), false);
 });
+
+test('live updates reuse completed history without changing committed or previously returned results', async (t) => {
+  const file = path.join(sessionDir(t), 'agent', 'sessions', 'x_room.jsonl');
+  const call = (id) => ({ type: 'toolCall', id, name: 'read', arguments: { path: id } });
+  const one = said(null, 1000, [call('first')]);
+  const finished = result(one.id, 1100, 'first', 'done');
+  const two = said(finished.id, 2000, [call('second')]);
+  writeFileSync(file, [one, finished, two].map(line).join(''));
+  const reader = createSessionReader(file);
+  const base = await reader.items();
+
+  const live = (body) => writeFileSync(`${file}.live.json`, JSON.stringify({
+    branchLeafId: two.id, entries: [result(two.id, 2100, 'second', body)],
+  }));
+  live('provisional');
+  const during = await reader.items();
+  live('updated provisional');
+  const updated = await reader.items();
+  assert.strictEqual(during[0], base[0], 'a live revision must not rejoin old completed tools');
+  assert.strictEqual(updated[0], base[0]);
+  assert.equal(base[1].done, undefined);
+  assert.equal(during[1].output, 'provisional');
+  assert.equal(updated[1].output, 'updated provisional');
+
+  rmSync(`${file}.live.json`);
+  assert.equal((await reader.items())[1].done, undefined);
+  appendFileSync(file, line(result(two.id, 2200, 'second', 'committed')));
+  assert.equal((await reader.items())[1].output, 'committed');
+});
