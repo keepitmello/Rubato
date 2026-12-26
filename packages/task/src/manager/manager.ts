@@ -6,6 +6,7 @@ import { AgyAccountConfigurationError } from "@rubato/model-core"
 import { defaultSignaller } from "../lifecycle/context"
 import { registerLifecycleReattachPorts, type ReattachResult, type RespawnResult } from "../lifecycle/port"
 import { beginLocalReclamation } from "../lifecycle/reconcile-reclamation"
+import { isAgyAgentModel } from "../runners/agy/agy-models"
 import { RunnerError } from "../runners/in-process/runner-error"
 import { RpcProcessRunner } from "../runners/rpc-process"
 import type { ChildSetModelInput, ChildSetModelResult, RpcChildHandle, RpcRunnerSpec } from "../runners/types"
@@ -108,6 +109,18 @@ const NOOP_DESTRUCTION: DestructionPort = { destroyResidentTask: () => Promise.r
 const GENERIC_START_FAILURE_MESSAGE = "Task runner failed to start."
 const START_ATTEMPTS = 2
 const START_RETRY_DELAY_MS = 100
+export const DEFAULT_SUBAGENT_IDLE_DISPOSE_MS = 5 * 60 * 1000
+export const SUBAGENT_IDLE_DISPOSE_ENV = "RUBATO_SUBAGENT_IDLE_DISPOSE_MS"
+
+export function resolveSubagentIdleDisposeMs(env: NodeJS.ProcessEnv = process.env): number | null {
+  const raw = env[SUBAGENT_IDLE_DISPOSE_ENV]
+  if (typeof raw !== "string" || !raw.trim()) return DEFAULT_SUBAGENT_IDLE_DISPOSE_MS
+  const trimmed = raw.trim().toLowerCase()
+  if (trimmed === "0" || trimmed === "off" || trimmed === "false" || trimmed === "disabled") return null
+  const parsed = Number(trimmed)
+  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_SUBAGENT_IDLE_DISPOSE_MS
+  return Math.max(1, Math.floor(parsed))
+}
 
 function isPidAlive(pid: number | undefined): boolean {
   if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return false
@@ -179,6 +192,11 @@ class TaskManagerImpl implements TaskManager {
   readonly #waiters = new Map<string, TaskWaiter[]>()
   readonly #background = new Set<string>()
   readonly #persistedReviving = new Set<string>()
+  readonly #idleDisposeMs: number | null
+  readonly #idleDisposeTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  readonly #idleDisposing = new Map<string, Promise<void>>()
+  readonly #activeSends = new Map<string, number>()
+  readonly #reviving = new Set<string>()
   readonly #steering: SteeringEngine
   readonly #outcome: OutcomeTracker
 
@@ -199,6 +217,12 @@ class TaskManagerImpl implements TaskManager {
     }
     this.#now = options.now ?? Date.now
     this.#hostPid = options.hostPid ?? process.pid
+    this.#idleDisposeMs =
+      options.idleDisposeMs === undefined
+        ? resolveSubagentIdleDisposeMs()
+        : options.idleDisposeMs === null || !Number.isFinite(options.idleDisposeMs) || options.idleDisposeMs <= 0
+          ? null
+          : Math.max(1, Math.floor(options.idleDisposeMs))
     this.#rpcRespawnRunner = options.rpcRespawnRunner ?? new RpcProcessRunner()
     this.#concurrency = new TaskConcurrency({
       default_concurrency: options.config.default_concurrency,
@@ -237,6 +261,7 @@ class TaskManagerImpl implements TaskManager {
       releaseSlot: (taskId, model, epoch) => this.#releaseSlot(taskId, model, epoch),
       settleWaiters: (taskId) => this.#settleWaiters(taskId),
       tryRuntimeFallback: (input) => this.#tryRuntimeFallback(input),
+      onSettled: (taskId, handle, epoch) => this.#scheduleIdleDispose(taskId, handle, epoch),
       ...(options.outcomeRetrySleep === undefined ? {} : { sleep: options.outcomeRetrySleep }),
     })
     registerLifecycleReattachPorts(options.store, {
@@ -419,17 +444,43 @@ class TaskManagerImpl implements TaskManager {
     prompt: string,
     deliverAs: "steer" | "followUp" = "followUp",
   ): Promise<ContinueResult> {
-    const outcome = await this.#steering.sendToTask({ idOrName: taskIdOrName, message: prompt, deliverAs })
+    const outcome = await this.sendToTask({ idOrName: taskIdOrName, message: prompt, deliverAs })
     return toContinueResult(outcome)
   }
 
-  sendToTask(input: SendInput): Promise<SendOutcome> {
-    return this.#steering.sendToTask(input)
+  async sendToTask(input: SendInput): Promise<SendOutcome> {
+    const targetId = this.#resolveTaskId(input.idOrName)
+    if (targetId !== undefined) {
+      this.#clearIdleDisposeTimer(targetId)
+      const inflight = this.#idleDisposing.get(targetId)
+      if (inflight !== undefined) await inflight
+      this.#activeSends.set(targetId, (this.#activeSends.get(targetId) ?? 0) + 1)
+    }
+    let outcome: SendOutcome | undefined
+    try {
+      outcome = await this.#steering.sendToTask(input)
+      return outcome
+    } finally {
+      if (targetId !== undefined) {
+        const remaining = (this.#activeSends.get(targetId) ?? 1) - 1
+        if (remaining <= 0) this.#activeSends.delete(targetId)
+        else this.#activeSends.set(targetId, remaining)
+        if (
+          outcome === undefined
+          || (outcome.kind !== "steered" && outcome.kind !== "revived" && outcome.kind !== "queued")
+        ) {
+          this.#rescheduleIdleDisposeIfSettled(targetId)
+        }
+      }
+    }
   }
 
   setChildModel(agentId: string, input: ChildSetModelInput, callerSessionId?: string): Promise<SetChildModelOutcome> {
     const previous = this.#modelChanges.get(agentId)
     const change = async (): Promise<SetChildModelOutcome> => {
+      this.#clearIdleDisposeTimer(agentId)
+      const inflight = this.#idleDisposing.get(agentId)
+      if (inflight !== undefined) await inflight
       try {
         const record = this.get(agentId)
         if (!record || (callerSessionId !== undefined && record.parent_session_id !== callerSessionId)) {
@@ -463,7 +514,10 @@ class TaskManagerImpl implements TaskManager {
     const result = previous ? previous.then(change) : change()
     this.#modelChanges.set(agentId, result)
     void result.then(() => {
-      if (this.#modelChanges.get(agentId) === result) this.#modelChanges.delete(agentId)
+      if (this.#modelChanges.get(agentId) === result) {
+        this.#modelChanges.delete(agentId)
+        this.#rescheduleIdleDisposeIfSettled(agentId)
+      }
     })
     return result
   }
@@ -492,15 +546,20 @@ class TaskManagerImpl implements TaskManager {
   }
 
   async interruptTask(idOrName: string): Promise<InterruptOutcome> {
+    const targetId = this.#resolveTaskId(idOrName)
+    if (targetId !== undefined) this.#clearIdleDisposeTimer(targetId)
     const outcome = await this.#steering.interruptTask(idOrName)
     if (outcome.kind === "interrupted") {
       this.#removeCapacityWaiter(outcome.task_id)
       this.#releaseSlotForTask(outcome.task_id)
+      this.#rescheduleIdleDisposeIfSettled(outcome.task_id)
     }
     return outcome
   }
 
   async cancelTask(idOrName: string, reason?: string, options?: CancelOptions): Promise<CancelOutcome> {
+    const targetId = this.#resolveTaskId(idOrName)
+    if (targetId !== undefined) this.#clearIdleDisposeTimer(targetId)
     const outcome = await this.#steering.cancelTask(idOrName, reason, options)
     if (outcome.kind === "cancelled") {
       this.#removeCapacityWaiter(outcome.task_id)
@@ -523,6 +582,7 @@ class TaskManagerImpl implements TaskManager {
   }
 
   forget(taskId: string): void {
+    this.#clearIdleDisposeTimer(taskId)
     this.#live.get(taskId)?.unsubscribe()
     this.#live.delete(taskId)
     const subscribers = this.#childSubscribers.get(taskId)
@@ -592,8 +652,9 @@ class TaskManagerImpl implements TaskManager {
     })
   }
 
-  reattach(record: TaskRecord, handle: ManagedChildHandle): Promise<ReattachResult> {
-    return reattachManagedTask({
+  async reattach(record: TaskRecord, handle: ManagedChildHandle): Promise<ReattachResult> {
+    this.#clearIdleDisposeTimer(record.task_id)
+    const result = await reattachManagedTask({
       record,
       handle,
       store: this.#options.store,
@@ -615,6 +676,8 @@ class TaskManagerImpl implements TaskManager {
         void this.#steering.notifyStarted(fresh.task_id)
       },
     })
+    if (result.ok) this.#rescheduleIdleDisposeIfSettled(record.task_id)
+    return result
   }
 
   waitFor(taskId: string, options?: { readonly signal?: AbortSignal }): Promise<TaskRecord> {
@@ -782,7 +845,10 @@ class TaskManagerImpl implements TaskManager {
     const stats = handle.subscribe((event) => {
       // A turn that starts with no run tracked was woken by the child's own background work. It is
       // adopted first so the new run's stats tracker sees the turn from its start.
-      if (event.type === "agent_start" && handle.isRunActive?.() === false) this.#steering.adoptWake(taskId)
+      if (event.type === "agent_start" && handle.isRunActive?.() === false) {
+        this.#clearIdleDisposeTimer(taskId)
+        this.#steering.adoptWake(taskId)
+      }
       this.#runStats.get(taskId)?.accept(event)
       reportUsage?.(event)
     })
@@ -946,21 +1012,25 @@ class TaskManagerImpl implements TaskManager {
   // A revived child is running again and SHOULD occupy a slot; re-acquire it and re-arm outcome
   // tracking under the new run_epoch so the eventual second completion releases the slot cleanly.
   #reserveForRevive(taskId: string): { readonly ok: false } | { readonly ok: true; commit(): void; release(): void } {
+    this.#clearIdleDisposeTimer(taskId)
     const live = this.#live.get(taskId)
     const record = this.#tryLoad(taskId)
     if (live === undefined || record === null || record === undefined) return { ok: false }
     const epoch = record.notification.run_epoch + 1
     if (!this.#concurrency.tryAcquire(live.model, taskId, epoch)) return { ok: false }
+    this.#reviving.add(taskId)
     let released = false
     const release = (): void => {
       if (released) return
       released = true
+      this.#reviving.delete(taskId)
       this.#concurrency.releaseLease(taskId, epoch)
     }
     return {
       ok: true,
       release,
       commit: () => {
+        this.#reviving.delete(taskId)
         this.#runStats.set(taskId, createRunStatsTracker(this.#now(), this.#now))
         this.#outcome.trackOutcome(taskId, live.handle, live.model, epoch)
       },
@@ -969,6 +1039,7 @@ class TaskManagerImpl implements TaskManager {
 
   async #revivePersisted(record: TaskRecord, message: string): Promise<PersistedReviveResult> {
     const taskId = record.task_id
+    this.#clearIdleDisposeTimer(taskId)
     if (this.#live.has(taskId) || this.#persistedReviving.has(taskId)) {
       return {
         ok: false,
@@ -1036,7 +1107,7 @@ class TaskManagerImpl implements TaskManager {
           claimRejectReason = `Agent ${taskId} is still owned by another live host process (pid ${fresh.host_pid}).`
           return fresh
         }
-        if (fresh.execution_mode === "process" && isPidAlive(fresh.pid)) {
+        if ((fresh.execution_mode === "process" || isAgyAgentModel(fresh.model)) && isPidAlive(fresh.pid)) {
           claimRejectReason = `Agent ${taskId} still has a live child process (pid ${fresh.pid}).`
           return fresh
         }
@@ -1141,7 +1212,6 @@ class TaskManagerImpl implements TaskManager {
       this.#live.set(taskId, { handle, model: committed.model, unsubscribe })
       this.#attachChildSubscribers(taskId, handle)
       this.#runStats.set(taskId, createRunStatsTracker(this.#now(), this.#now))
-      this.#outcome.trackOutcome(taskId, handle, committed.model, epoch)
       try {
         await handle.followUp(message)
       } catch (error) {
@@ -1158,6 +1228,9 @@ class TaskManagerImpl implements TaskManager {
         releaseSlot()
         throw error
       }
+      // Arm outcome tracking AFTER followUp starts the resumed turn so restored idle handles
+      // (AGY, in-process, RPC) return the new turn's outcome rather than a pre-followUp idle value.
+      this.#outcome.trackOutcome(taskId, handle, committed.model, epoch)
       this.#options.store.appendEvent(taskId, {
         type: "revived",
         payload: { run_epoch: epoch, cause: "persisted_resume" },
@@ -1217,6 +1290,98 @@ class TaskManagerImpl implements TaskManager {
     } catch {
       return null
     }
+  }
+
+  #resolveTaskId(idOrName: string): string | undefined {
+    const direct = this.#tryLoad(idOrName)
+    if (direct !== null) return direct.task_id
+    try {
+      return this.#options.store.list().records.find((record) => record.name === idOrName)?.task_id
+    } catch {
+      return undefined
+    }
+  }
+
+  #isIdleDisposable(record: TaskRecord, handle: ManagedChildHandle): boolean {
+    if (this.#options.destruction === undefined || this.#idleDisposeMs === null) return false
+    if (isTeamMemberTaskRecord(record)) return false
+    if (!isTerminalRecord(record) || record.residency_state !== "resident") return false
+    return isAgyAgentModel(record.model) || record.execution_mode === "process" || handle.pid !== undefined
+  }
+
+  #clearIdleDisposeTimer(taskId: string): void {
+    const timer = this.#idleDisposeTimers.get(taskId)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    this.#idleDisposeTimers.delete(taskId)
+  }
+
+  #rescheduleIdleDisposeIfSettled(taskId: string): void {
+    const live = this.#live.get(taskId)
+    if (live === undefined) return
+    const record = this.#tryLoad(taskId)
+    if (record === null || !this.#isIdleDisposable(record, live.handle)) return
+    this.#scheduleIdleDispose(taskId, live.handle, record.notification.run_epoch)
+  }
+
+  #scheduleIdleDispose(taskId: string, handle: ManagedChildHandle, epoch: number): void {
+    this.#clearIdleDisposeTimer(taskId)
+    if (this.#options.destruction === undefined || this.#idleDisposeMs === null) return
+    if (this.#live.get(taskId)?.handle !== handle) return
+    const record = this.#tryLoad(taskId)
+    if (record === null || record.notification.run_epoch !== epoch || !this.#isIdleDisposable(record, handle)) return
+    const timer = setTimeout(() => {
+      void this.#runIdleDispose(taskId, handle, epoch)
+    }, this.#idleDisposeMs)
+    timer.unref?.()
+    this.#idleDisposeTimers.set(taskId, timer)
+  }
+
+  async #runIdleDispose(taskId: string, handle: ManagedChildHandle, epoch: number): Promise<void> {
+    this.#idleDisposeTimers.delete(taskId)
+    const canDisposeNow = (): boolean => {
+      if (this.#options.destruction === undefined) return false
+      if (this.#live.get(taskId)?.handle !== handle) return false
+      if (this.#idleDisposing.has(taskId) || this.#persistedReviving.has(taskId) || this.#reviving.has(taskId)) {
+        return false
+      }
+      if ((this.#activeSends.get(taskId) ?? 0) > 0 || this.#modelChanges.has(taskId)) return false
+      if (handle.isRunActive?.() === true) return false
+      const record = this.#tryLoad(taskId)
+      return record !== null && record.notification.run_epoch === epoch && this.#isIdleDisposable(record, handle)
+    }
+    if (!canDisposeNow()) return
+
+    if (handle.readTurnFacts !== undefined) {
+      let facts: Awaited<ReturnType<NonNullable<ManagedChildHandle["readTurnFacts"]>>> | undefined
+      try {
+        facts = await handle.readTurnFacts()
+      } catch {
+        // Unreachable handle falls through to re-check and teardown.
+      }
+      if (facts?.streaming === true) return
+      if ((facts?.awaiting?.length ?? 0) > 0 || (facts?.watching ?? 0) > 0) {
+        if (this.#live.get(taskId)?.handle === handle) {
+          this.#scheduleIdleDispose(taskId, handle, epoch)
+        }
+        return
+      }
+    }
+
+    if (!canDisposeNow()) return
+    const destruction = this.#options.destruction!
+    let run!: Promise<void>
+    run = (async () => {
+      try {
+        await destruction.destroyResidentTask(taskId, "cancel_without_abort")
+      } catch (error) {
+        log("senpi-task manager idle dispose failed", { taskId, error: String(error) })
+      } finally {
+        if (this.#idleDisposing.get(taskId) === run) this.#idleDisposing.delete(taskId)
+      }
+    })()
+    this.#idleDisposing.set(taskId, run)
+    await run
   }
 }
 

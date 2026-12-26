@@ -13,7 +13,8 @@ import {
 } from "./RubatoAgyIdle.ts";
 
 describe("RubatoAgyIdle", () => {
-  it("defaults to 30 minutes and honors valid RUBATO_AGY_IDLE_TIMEOUT_MS overrides", () => {
+  it("defaults to 10 minutes and honors valid RUBATO_AGY_IDLE_TIMEOUT_MS overrides", () => {
+    expect(DEFAULT_AGY_IDLE_TIMEOUT_MS).toBe(10 * 60 * 1000);
     expect(resolveAgyIdleTimeoutMs({})).toBe(DEFAULT_AGY_IDLE_TIMEOUT_MS);
     expect(resolveAgyIdleTimeoutMs({ RUBATO_AGY_IDLE_TIMEOUT_MS: "" })).toBe(DEFAULT_AGY_IDLE_TIMEOUT_MS);
     expect(resolveAgyIdleTimeoutMs({ RUBATO_AGY_IDLE_TIMEOUT_MS: "0" })).toBe(DEFAULT_AGY_IDLE_TIMEOUT_MS);

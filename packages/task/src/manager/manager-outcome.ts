@@ -29,6 +29,7 @@ export type OutcomeTrackerPorts = {
   readonly releaseSlot: (taskId: string, model: string, epoch: number) => void
   readonly settleWaiters: (taskId: string) => void
   readonly tryRuntimeFallback: (input: ErrorOutcomeInput) => Promise<boolean>
+  readonly onSettled?: (taskId: string, handle: ManagedChildHandle, epoch: number) => void
   readonly sleep?: (ms: number) => Promise<void>
 }
 
@@ -114,6 +115,7 @@ export function createOutcomeTracker(ports: OutcomeTrackerPorts): OutcomeTracker
       })
     })
     ports.settleWaiters(input.taskId)
+    ports.onSettled?.(input.taskId, input.handle, input.epoch)
   }
 
   function trackOutcome(taskId: string, handle: ManagedChildHandle, model: string, epoch: number): void {
@@ -160,6 +162,7 @@ export function createOutcomeTracker(ports: OutcomeTrackerPorts): OutcomeTracker
           }
         })
         ports.settleWaiters(taskId)
+        ports.onSettled?.(taskId, handle, epoch)
       })
       .catch((error: unknown) => log("senpi-task manager outcome tracking failed", { taskId, error: String(error) }))
   }

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { createInspector } from '../src/session-inspect.mjs';
 import { BACKFILL } from '../src/session-search.mjs';
-import { packVector, unpackVector, TURN_CHARS } from '../src/session-search-index.mjs';
+import { capToolText, INDEX_VERSION, openIndex, packVector, TOOL_TEXT_MAX_CHARS, TURN_CHARS, unpackVector } from '../src/session-search-index.mjs';
 import { cosineDistance, vectorNorm, vectorToBlob } from '../../msearch/src/store.mjs';
 import { TRANSLATION_KO_PROMPT } from '../../msearch/src/translate-prompt.mjs';
 import { EMBEDDING_BATCH_SIZE } from '../../msearch/src/ai.mjs';
@@ -131,7 +131,7 @@ test('a v2 float index is compacted in place without asking for a single embeddi
   db.exec('PRAGMA user_version=2; DROP TABLE translations');
   assert.deepEqual(await ids('statev2.sqlite'), ['one']);
   assert.deepEqual(calls, []);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, INDEX_VERSION);
   assert.deepEqual([...unpackVector(db.prepare('SELECT vector FROM embeddings').get().vector, new Float32Array(2))], [1, 0]);
   assert.deepEqual(await ids('검색'), ['one']);
   assert.deepEqual(calls, [['검색']]);
@@ -210,12 +210,19 @@ test('one newest-first batch, no warm source rewrites; append, delete and scoped
   assert.match(calls[0][1], /most recent/);
   const db = index();
   t.after(() => db.close());
-  db.exec(`CREATE TABLE writes(key); CREATE TRIGGER watch AFTER INSERT ON sources BEGIN INSERT INTO writes VALUES(new.key); END;`);
+  db.exec(`
+    CREATE TABLE writes(op TEXT, key TEXT);
+    CREATE TABLE deleted_entries(rowid INTEGER);
+    CREATE TRIGGER watch_ins AFTER INSERT ON sources BEGIN INSERT INTO writes VALUES('insert', new.key); END;
+    CREATE TRIGGER watch_upd AFTER UPDATE ON sources BEGIN INSERT INTO writes VALUES('update', new.key); END;
+    CREATE TRIGGER watch_del AFTER DELETE ON entries BEGIN INSERT INTO deleted_entries VALUES(old.rowid); END;
+  `);
   assert.deepEqual(await ids('rarephrase'), ['lead']);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM writes').get().n, 0);
   appendFileSync(file, line(message('a', 'newterm', 'assistant')));
   assert.deepEqual(await ids('newterm'), ['lead']);
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM writes').get().n, 1);
+  assert.deepEqual(db.prepare('SELECT op FROM writes').all().map(r => r.op), ['update']);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM deleted_entries').get().n, 0);
   const dir = path.join(root, '.rubato', 'task');
   mkdirSync(path.join(dir, 'tasks'), { recursive: true });
   mkdirSync(path.join(dir, 'children', 'st_123'), { recursive: true });
@@ -350,7 +357,7 @@ test('a semantic hit anchors the matching question and answer deep in a long tra
   }
   db.exec('DROP TABLE turns; PRAGMA user_version=1');
   assert.equal((await results(query))[0].hits[0].entryId, 'u2');
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, INDEX_VERSION);
   assert.equal(db.prepare('SELECT count(*) n FROM turns').get().n, 3);
   assert.deepEqual(calls.at(-1), [query]);
   appendFileSync(file, line(message('u4', '내일 또 만나')));
@@ -533,7 +540,7 @@ test('verification regressions: multi-term single new stem, translation cache hy
   db3.close();
   const reopened = openIndex(fx3.root);
   t.after(() => reopened.close());
-  assert.equal(reopened.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(reopened.prepare('PRAGMA user_version').get().user_version, INDEX_VERSION);
   assert.equal(reopened.prepare('SELECT count(*) n FROM embeddings').get().n, 0, 'corrupt rows dropped cleanly');
 });
 
@@ -564,4 +571,299 @@ test('scoped semantic search preserves backfill, warm results and tied anchors w
   }
   assert.deepEqual(await results(query, scope), scoped);
   assert.deepEqual(calls.at(-1), [query]);
+});
+
+test('v3 to v4 auto-upgrade shrinks bloated DB via atomic swap, enables INCREMENTAL, and preserves embeddings and translations', async t => {
+  const { statSync } = await import('node:fs');
+  const embedCalls = [];
+  const translateCalls = [];
+  const { root, add, ids } = fixture(t, async texts => {
+    embedCalls.push(texts);
+    return texts.map(s => /battery|배터리/.test(s) ? [1, 0] : [0, 1]);
+  }, 500, {
+    translateModel: 'test-v4',
+    translate: async q => { translateCalls.push(q); return '배터리 교체'; },
+  });
+  add('bat', '전원', '배터리 교체 일정');
+  add('other', '기타', '일반 기록');
+  assert.deepEqual(await ids('battery replacement'), ['bat']);
+  assert.equal(embedCalls.length, 1);
+  assert.equal(translateCalls.length, 1);
+
+  // Simulate a bloated legacy v3 database with huge toolText rows and dead freelist pages.
+  const dbPath = path.join(root, 'server', 'session-search.sqlite');
+  const bloated = new DatabaseSync(dbPath);
+  bloated.exec('PRAGMA auto_vacuum=NONE; VACUUM; PRAGMA journal_mode=WAL;');
+  const bloat = 'BLOAT_TOKEN '.repeat(4000);
+  const ins = bloated.prepare('INSERT INTO entries(source, original, toolText, metadata) VALUES(?,?,?,?)');
+  const insFts = bloated.prepare('INSERT INTO messages(rowid, title, body, calls) VALUES(?,?,?,?)');
+  const srcKey = bloated.prepare('SELECT key FROM sources LIMIT 1').get().key;
+  bloated.exec('BEGIN IMMEDIATE');
+  for (let i = 0; i < 60; i++) {
+    const id = Number(ins.run(srcKey, '', `${bloat}_${i}`, JSON.stringify({ entryId: `b${i}`, role: 'tool', at: 100 })).lastInsertRowid);
+    insFts.run(id, '', '', `${bloat}_${i}`);
+  }
+  // Also create dead freelist pages by inserting and deleting dummy rows.
+  bloated.exec('CREATE TABLE dead_bloat(x TEXT)');
+  const insDead = bloated.prepare('INSERT INTO dead_bloat VALUES(?)');
+  for (let i = 0; i < 40; i++) insDead.run('Z'.repeat(50_000));
+  bloated.exec('DROP TABLE dead_bloat; PRAGMA user_version=3; COMMIT;');
+  bloated.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  bloated.close();
+
+  const sizeBefore = statSync(dbPath).size;
+  assert.ok(sizeBefore > 2_000_000, `expected bloated v3 DB > 2 MiB, got ${sizeBefore}`);
+
+  // Next search triggers automatic v3 -> v4 atomic swap upgrade.
+  assert.deepEqual(await ids('battery replacement'), ['bat']);
+  const sizeAfter = statSync(dbPath).size;
+  assert.ok(sizeAfter < sizeBefore / 4, `expected v4 DB (${sizeAfter}) to shrink dramatically from v3 (${sizeBefore})`);
+  assert.equal(translateCalls.length, 1, 'translation cache preserved across v3 -> v4 upgrade');
+  assert.deepEqual(embedCalls.at(-1), ['battery replacement', '배터리 교체'], 'embeddings preserved across v3 -> v4 upgrade without re-embedding turns');
+
+  const upgraded = new DatabaseSync(dbPath);
+  t.after(() => upgraded.close());
+  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, INDEX_VERSION);
+  assert.equal(upgraded.prepare('PRAGMA auto_vacuum').get().auto_vacuum, 2, 'auto_vacuum=INCREMENTAL enabled');
+});
+
+test('incremental JSONL append preserves prior entries, exact turn hashes, and falls back cleanly on rename/truncate/title change', async t => {
+  const embedCalls = [];
+  const { root, add, results, ids, index } = fixture(t, async texts => {
+    embedCalls.push(texts);
+    return texts.map(s => /mars|화성/.test(s) ? [1, 0] : [0, 1]);
+  });
+  const file = add('thread', '우주', '첫 질문');
+  await results('mars mission');
+  assert.equal(embedCalls[0].length, 2); // query + turn1('우주\n첫 질문')
+
+  const db = index();
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE entry_deletes(rowid INTEGER);
+    CREATE TRIGGER watch_entry_del AFTER DELETE ON entries BEGIN INSERT INTO entry_deletes VALUES(old.rowid); END;
+  `);
+  const initialRowids = db.prepare('SELECT rowid, original FROM entries WHERE source=? ORDER BY rowid').all(file);
+  assert.ok(initialRowids.length >= 2); // title + u
+
+  // 1. Append assistant reply -> pairs with first turn (preserving title), zero entry deletes.
+  appendFileSync(file, line(message('a1', '화성 탐사 첫 답변', 'assistant')));
+  assert.deepEqual(await ids('mars mission'), ['thread']);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM entry_deletes').get().n, 0);
+  assert.deepEqual(
+    db.prepare('SELECT rowid, original FROM entries WHERE source=? ORDER BY rowid').all(file).slice(0, initialRowids.length),
+    initialRowids,
+    'prior entry rowids remain untouched on append',
+  );
+
+  // 2. Append second assistant reply in same turn -> replaces tail turn answer only.
+  appendFileSync(file, line(message('a1b', '화성 탐사 최종 답변', 'assistant')));
+  assert.deepEqual(await ids('최종 답변'), ['thread']);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM entry_deletes').get().n, 0);
+
+  // 3. Append new user turn + tool result + assistant reply -> only new turn embedded, prior turns untouched.
+  appendFileSync(file, [
+    message('u2', '두번째 질문'),
+    message('t1', 'tool output', 'toolResult'),
+    message('a2', '두번째 답변', 'assistant'),
+  ].map(line).join(''));
+  await results('mars mission');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM entry_deletes').get().n, 0);
+  assert.deepEqual(embedCalls.at(-1), ['mars mission', '두번째 질문\n두번째 답변']);
+
+  // Verify turns and hashes match a fresh full rebuild bit-for-bit.
+  const incrementalTurns = db.prepare('SELECT sample, hash FROM turns WHERE source=? ORDER BY first').all(file);
+  const freshRoot = mkdtempSync(path.join(tmpdir(), 'rb-fresh-'));
+  t.after(() => rmSync(freshRoot, { recursive: true, force: true }));
+  const freshSessions = path.join(freshRoot, 'sessions');
+  mkdirSync(freshSessions);
+  const { copyFileSync } = await import('node:fs');
+  copyFileSync(file, path.join(freshSessions, 'thread.jsonl'));
+  const freshInspector = createInspector({ agentDir: freshRoot, sessionsDir: freshSessions, cwds: () => [freshRoot] });
+  await freshInspector.search({ query: '두번째' });
+  const freshDb = new DatabaseSync(path.join(freshRoot, 'server', 'session-search.sqlite'));
+  t.after(() => freshDb.close());
+  const freshTurns = freshDb.prepare('SELECT sample, hash FROM turns ORDER BY first').all();
+  assert.deepEqual(incrementalTurns, freshTurns, 'incremental append turns and hashes match fresh full index');
+
+  // 4. Appending session_info title change falls back cleanly to full replace.
+  appendFileSync(file, line({ type: 'session_info', name: '변경된 제목' }));
+  assert.deepEqual(await ids('변경된 제목'), ['thread']);
+  assert.ok(db.prepare('SELECT COUNT(*) n FROM entry_deletes').get().n > 0);
+
+  // 5. Truncation falls back cleanly to full replace.
+  writeFileSync(file, [
+    { type: 'session', id: 'thread', cwd: root },
+    { type: 'session_info', name: '짧은 파일' },
+    message('u_short', '트렁케이트 확인'),
+  ].map(line).join(''));
+  assert.deepEqual(await ids('트렁케이트'), ['thread']);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM entries WHERE original LIKE '%두번째 답변%'").get().n, 0, 'truncated entries removed');
+
+  // 6. Inode replacement (even when larger than prior offset) falls back cleanly to full replace.
+  const { renameSync } = await import('node:fs');
+  const deletesBeforeIno = db.prepare('SELECT COUNT(*) n FROM entry_deletes').get().n;
+  const swapped = path.join(root, 'swapped.jsonl');
+  writeFileSync(swapped, [
+    { type: 'session', id: 'thread', cwd: root },
+    { type: 'session_info', name: '인오드 교체' },
+    message('u_ino', '새로운_인오드_토큰 ' + '패딩 '.repeat(80)),
+  ].map(line).join(''));
+  renameSync(swapped, file);
+  assert.deepEqual(await ids('새로운_인오드_토큰'), ['thread']);
+  assert.ok(db.prepare('SELECT COUNT(*) n FROM entry_deletes').get().n > deletesBeforeIno, 'inode swap triggers full replace');
+});
+
+test('oversized toolText and base64 blobs are capped cleanly, and tools=1 sources do not thrash 1->0->1', async t => {
+  const dataUri = 'data:image/png;base64,' + 'iVBORw0KGgoAAAANSUhEUg'.repeat(400);
+  const rawBase64 = 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3ODkw+/='.repeat(200);
+  const hugeTool = `HEAD_SENTINEL_ALPHA ${dataUri} ${'middle noise '.repeat(400)} ${rawBase64} TAIL_SENTINEL_OMEGA`;
+
+  const capped = capToolText(hugeTool);
+  assert.ok(capped.length <= TOOL_TEXT_MAX_CHARS);
+  assert.match(capped, /HEAD_SENTINEL_ALPHA/);
+  assert.match(capped, /TAIL_SENTINEL_OMEGA/);
+  assert.ok(!capped.includes('iVBORw0KGgo'), 'data-URI base64 stripped');
+  assert.ok(!capped.includes('QUJDREVGR0hJSktM'), 'raw base64 blob stripped');
+
+  const { add, ids, index } = fixture(t);
+  const file = add('toolcap', '도구 캡', '일반 대화');
+  appendFileSync(file, line(message('tr1', hugeTool, 'toolResult')));
+  assert.deepEqual(await ids('HEAD_SENTINEL_ALPHA', { tools: true }), ['toolcap']);
+  assert.deepEqual(await ids('TAIL_SENTINEL_OMEGA', { tools: true }), ['toolcap']);
+  assert.deepEqual(await ids('HEAD_SENTINEL_ALPHA'), [], 'default search still ignores toolText');
+
+  const db = index();
+  t.after(() => db.close());
+  const row = db.prepare("SELECT toolText FROM entries WHERE source=? AND toolText != ''").get(file);
+  assert.ok(row.toolText.length <= TOOL_TEXT_MAX_CHARS);
+  assert.ok(!row.toolText.includes('iVBORw0KGgo'));
+  assert.equal(db.prepare('SELECT tools FROM sources WHERE key=?').get(file).tools, 1);
+
+  // Watch for delete/re-insert thrash when appending during a tools=false search.
+  db.exec(`
+    CREATE TABLE thrash_deletes(rowid INTEGER);
+    CREATE TRIGGER watch_thrash AFTER DELETE ON entries BEGIN INSERT INTO thrash_deletes VALUES(old.rowid); END;
+  `);
+  appendFileSync(file, line(message('tr2', 'APPENDED_TOOL_MARKER_777', 'toolResult')));
+  // Default search (tools: false) appends incrementally while keeping tools=1.
+  await ids('일반 대화');
+  assert.equal(db.prepare('SELECT tools FROM sources WHERE key=?').get(file).tools, 1, 'tools=1 preserved across tools=false append');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM thrash_deletes').get().n, 0, 'no full rewrite during tools=false append');
+  // Next tools=true search immediately finds the appended tool output with zero rewrites.
+  assert.deepEqual(await ids('APPENDED_TOOL_MARKER_777', { tools: true }), ['toolcap']);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM thrash_deletes').get().n, 0, 'no 1->0->1 rewrite thrash');
+
+  // AppThread entries are also capped through the same toolText bound.
+  const appRoot = mkdtempSync(path.join(tmpdir(), 'rb-app-cap-'));
+  t.after(() => rmSync(appRoot, { recursive: true, force: true }));
+  const appSessions = path.join(appRoot, 'sessions');
+  mkdirSync(appSessions);
+  const appInspector = createInspector({
+    agentDir: appRoot, sessionsDir: appSessions, cwds: () => [appRoot],
+    appThreads: {
+      async indexThreads(visit, tools) {
+        visit({ key: 'app:t1', id: 't1', cwd: appRoot, title: 'App Cap', listed: true, updatedAt: 100 }, () => [
+          { entryId: 'm1', role: 'user', at: 100, text: 'app user msg', calls: '' },
+          ...(tools ? [{ entryId: 'm2', role: 'tool', at: 101, text: '', calls: hugeTool }] : []),
+        ]);
+      },
+    },
+  });
+  const appRes = await appInspector.search({ query: 'TAIL_SENTINEL_OMEGA', tools: true });
+  assert.deepEqual(appRes.results.map(r => r.sessionId), ['t1']);
+  const appDb = new DatabaseSync(path.join(appRoot, 'server', 'session-search.sqlite'));
+  t.after(() => appDb.close());
+  const appRow = appDb.prepare("SELECT toolText FROM entries WHERE source='app:t1' AND toolText != ''").get();
+  assert.ok(appRow.toolText.length <= TOOL_TEXT_MAX_CHARS);
+  assert.ok(!appRow.toolText.includes('iVBORw0KGgo'));
+});
+
+test('scoped tools=true searches do not poison unrelated sources or wipe preserved embeddings', async t => {
+  const embedCalls = [];
+  const { root, add, ids, index } = fixture(t, async texts => {
+    embedCalls.push(texts);
+    return texts.map(s => /alpha|알파/.test(s) ? [1, 0] : [0, 1]);
+  });
+  const cwdA = path.join(root, 'proj-a');
+  const cwdB = path.join(root, 'proj-b');
+  const fA = add('sess-a', 'A', '알파 작업', cwdA);
+  appendFileSync(fA, line(message('ta', 'tool_only_alpha', 'toolResult')));
+  const fB = add('sess-b', 'B', '베타 작업', cwdB);
+  appendFileSync(fB, line(message('tb', 'tool_only_beta', 'toolResult')));
+
+  // Initial unscoped default search indexes both at tools=0 and embeds both.
+  await ids('alpha task');
+  const db = index();
+  t.after(() => { try { db.close(); } catch {} });
+  assert.equal(db.prepare('SELECT tools FROM sources WHERE key=?').get(fA).tools, 0);
+  assert.equal(db.prepare('SELECT tools FROM sources WHERE key=?').get(fB).tools, 0);
+
+  // Scoped sessionId + tools=true upgrades ONLY sess-a, leaving sess-b at tools=0.
+  assert.deepEqual(await ids('tool_only_alpha', { sessionId: 'sess-a', tools: true }), ['sess-a']);
+  assert.equal(db.prepare('SELECT tools FROM sources WHERE key=?').get(fA).tools, 1);
+  assert.equal(db.prepare('SELECT tools FROM sources WHERE key=?').get(fB).tools, 0, 'unrelated session stayed tools=0');
+
+  // Add a third session in proj-a; cwd-scoped tools=true upgrades proj-a only, leaving proj-b at tools=0.
+  const fA2 = add('sess-a2', 'A2', '추가 작업', cwdA);
+  appendFileSync(fA2, line(message('ta2', 'tool_only_a2', 'toolResult')));
+  assert.deepEqual(await ids('tool_only_a2', { cwd: cwdA, tools: true }), ['sess-a2']);
+  assert.equal(db.prepare('SELECT tools FROM sources WHERE key=?').get(fA2).tools, 1);
+  assert.equal(db.prepare('SELECT tools FROM sources WHERE key=?').get(fB).tools, 0, 'out-of-cwd session stayed tools=0');
+
+  // After v3->v4 swap, a scoped search must NOT delete preserved embeddings for other sessions.
+  const embBefore = db.prepare('SELECT COUNT(*) n FROM embeddings').get().n;
+  assert.ok(embBefore >= 2);
+  db.close();
+  const tmpDb = new DatabaseSync(path.join(root, 'server', 'session-search.sqlite'));
+  tmpDb.exec('PRAGMA user_version=3');
+  tmpDb.close();
+  assert.deepEqual(await ids('tool_only_alpha', { sessionId: 'sess-a', tools: true }), ['sess-a']);
+  const afterScoped = new DatabaseSync(path.join(root, 'server', 'session-search.sqlite'));
+  t.after(() => afterScoped.close());
+  assert.equal(afterScoped.prepare('SELECT COUNT(*) n FROM embeddings').get().n, embBefore, 'scoped search preserved other sessions embeddings');
+});
+
+test('hosted sessionId "current" offloads stored active-branch and .live.json resolution to search worker', async t => {
+  const { createSessionLink } = await import('../src/session-link.mjs');
+  const { root } = fixture(t);
+  const sessionsDir = path.join(root, 'sessions');
+  const id = '11111111-2222-4333-8444-555555555555';
+  const file = path.join(sessionsDir, `2026-12-26T00-00-00-000Z_${id}.jsonl`);
+  const entries = [
+    { type: 'session', id, cwd: root },
+    { type: 'session_info', name: 'Hosted Current' },
+    { id: 'u1', parentId: null, type: 'message', message: { role: 'user', content: 'root-question', timestamp: 100 } },
+    { id: 'a_abandoned', parentId: 'u1', type: 'message', message: { role: 'assistant', content: 'abandoned-offbranch-secret', timestamp: 110 } },
+    { id: 'a_active', parentId: 'u1', type: 'message', message: { role: 'assistant', content: 'active-onbranch-signal', timestamp: 120 } },
+  ];
+  writeFileSync(file, entries.map(line).join(''));
+  writeFileSync(`${file}.live.json`, JSON.stringify({
+    updatedAt: Date.now(),
+    branchLeafId: 'a_active',
+    entries: [{
+      id: 'live-1', type: 'message',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'inflight-worker-beacon' }], stopReason: 'toolUse', timestamp: 130 },
+    }],
+  }));
+  const link = createSessionLink();
+  const host = {
+    directory: { value: { sessions: [{ sessionId: id, cwd: root, title: 'Hosted Current', status: 'running', modifiedAt: 130 }] } },
+    getSessionWorker() { return null; }, // no in-process runtime -> must take fromFile worker path
+    resolveSession: async () => ({ id, file, cwd: root, title: 'Hosted Current', modifiedAt: 130 }),
+  };
+  link.bind({
+    host, sessionsDir, socketPath: path.join(root, 'unused.sock'), serverId: 'test',
+    hostedSearch: true, env: { HOME: root, RUBATO_T3_STATE_DB: '' },
+  });
+  t.after(() => link.close());
+
+  const abandoned = await link.api.search({ query: 'abandoned-offbranch-secret', sessionId: 'current', callerSessionId: id });
+  assert.equal(abandoned.results.length, 0, 'rewound off-branch entry excluded in hosted worker');
+  const active = await link.api.search({ query: 'active-onbranch-signal', sessionId: 'current', callerSessionId: id });
+  assert.equal(active.results.length, 1);
+  assert.equal(active.results[0].hits[0].entryId, 'a_active');
+  const liveHit = await link.api.search({ query: 'inflight-worker-beacon', sessionId: 'current', callerSessionId: id });
+  assert.equal(liveHit.results.length, 1);
+  assert.equal(liveHit.results[0].hits[0].entryId, 'live-1');
 });

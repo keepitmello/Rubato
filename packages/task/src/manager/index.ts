@@ -1,4 +1,9 @@
-export { createTaskManager } from "./manager"
+export {
+  createTaskManager,
+  DEFAULT_SUBAGENT_IDLE_DISPOSE_MS,
+  resolveSubagentIdleDisposeMs,
+  SUBAGENT_IDLE_DISPOSE_ENV,
+} from "./manager"
 export { TaskConcurrency } from "./concurrency"
 export type { TaskConcurrencyConfig } from "./concurrency"
 export { decideDepthPolicy } from "./depth-policy"

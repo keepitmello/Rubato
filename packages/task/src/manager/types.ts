@@ -194,6 +194,10 @@ export type TaskManagerOptions = {
   // Pid recorded as host_pid on every claimed record so sibling processes sharing the project store
   // can tell a live owner from a dead one. Defaults to process.pid; injectable for tests.
   readonly hostPid?: number
+  // Idle grace period before auto-disposing a settled non-team process/AGY subagent child process
+  // through the destruction port (resumable on later AgentSend via persisted transcript). Defaults
+  // to RUBATO_SUBAGENT_IDLE_DISPOSE_MS or 5 minutes; pass null or <= 0 to disable.
+  readonly idleDisposeMs?: number | null
 }
 
 export type SetChildModelOutcome =

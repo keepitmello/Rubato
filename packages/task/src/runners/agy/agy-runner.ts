@@ -53,6 +53,7 @@ const RPC_TIMEOUT_MS = 30_000
 const RESUME_RPC_TIMEOUT_MS = 60_000
 const MCP_READY_TIMEOUT_MS = 20_000
 const MCP_SETTLE_MS = 300
+const DEFAULT_TERMINATE_GRACE_MS = 3_000
 const AGENT_LIST_CACHE_TTL_MS = 5 * 60_000
 const AGENT_VERIFY_TIMEOUT_MS = 15_000
 const AGENT_VERIFY_RETRY_DELAYS_MS: readonly number[] = [250, 750]
@@ -84,6 +85,7 @@ export type AgyRunnerOptions = {
   readonly unreadyReopenDelaysMs?: readonly number[]
   readonly agentVerifyTimeoutMs?: number
   readonly agentVerifyRetryDelaysMs?: readonly number[]
+  readonly terminateGraceMs?: number
 }
 
 const AVAILABLE_COMMANDS_WAIT_MS = 50
@@ -569,6 +571,8 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #aborted = false
   #disposed = false
   #released = false
+  readonly #terminateGraceMs: number
+  #terminatePromise: Promise<void> | undefined
   #currentOutcome: Promise<RunnerOutcome> | undefined
   readonly #resolveModelGuide: AgyRunnerOptions["resolveModelGuide"]
   readonly #reads = new Map<string, { read: boolean; path: string }>()
@@ -598,12 +602,14 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     child: ChildProcessWithoutNullStreams,
     onRelease: () => void,
     resolveModelGuide: AgyRunnerOptions["resolveModelGuide"],
+    terminateGraceMs = DEFAULT_TERMINATE_GRACE_MS,
   ) {
     this.#resolveModelGuide = resolveModelGuide
     this.task_id = taskId
     this.pid = child.pid
     this.#child = child
     this.#onRelease = onRelease
+    this.#terminateGraceMs = Math.max(0, terminateGraceMs)
 
     child.stdout.on("data", (chunk: Buffer | string) => {
       this.#buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8")
@@ -1507,21 +1513,29 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     return this.#lastText
   }
 
-  async terminate(options?: TerminateOptions): Promise<void> {
-    this.#inboxPoller?.shutdown()
-    this.#controlClose?.()
-    this.#disposed = true
-    this.#flushWaiting()
-    this.#promptActive = false
-    this.#turnTracked = false
-    this.#resolvePendingWaiter({ kind: "cancelled" })
-    try {
-      this.#child.stdin.end()
-    } catch {
-      // ignore
-    }
-    await terminateRpcChild(this.#child, options)
-    this.#release()
+  terminate(options?: TerminateOptions): Promise<void> {
+    if (this.#terminatePromise !== undefined) return this.#terminatePromise
+    this.#terminatePromise = (async () => {
+      this.#inboxPoller?.shutdown()
+      this.#controlClose?.()
+      this.#disposed = true
+      this.#flushWaiting()
+      this.#promptActive = false
+      this.#turnTracked = false
+      this.#resolvePendingWaiter({ kind: "cancelled" })
+      try {
+        this.#child.stdin.end()
+      } catch {
+        // ignore
+      }
+      const terminateOptions =
+        options?.sigkillDelayMs !== undefined
+          ? options
+          : { ...options, sigkillDelayMs: this.#terminateGraceMs }
+      await terminateRpcChild(this.#child, terminateOptions)
+      this.#release()
+    })()
+    return this.#terminatePromise
   }
 
   async dispose(): Promise<void> {
@@ -1549,6 +1563,22 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       }
     }
     this.#release()
+  }
+}
+
+async function waitForPromiseOrTimeout(promise: Promise<void>, timeoutMs: number): Promise<void> {
+  if (timeoutMs <= 0) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      promise,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs)
+        timer.unref?.()
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
   }
 }
 
@@ -1709,7 +1739,13 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       })
     }
 
-    const handle = new AgyAcpChildHandle(spec.taskId, child, releaseSlot, options.resolveModelGuide)
+    const handle = new AgyAcpChildHandle(
+      spec.taskId,
+      child,
+      releaseSlot,
+      options.resolveModelGuide,
+      options.terminateGraceMs ?? DEFAULT_TERMINATE_GRACE_MS,
+    )
     liveHandle = handle
     if (controlServer) handle.attachControlClose(controlServer.close)
     try {

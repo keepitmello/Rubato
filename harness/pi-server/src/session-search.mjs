@@ -366,7 +366,7 @@ export async function searchIndex(options, { query, sessionId, cwd, exclude, too
   }
   const db = openIndex(options.agentDir);
   try {
-    await refresh(db, { ...options, tools, liveSession });
+    await refresh(db, { ...options, tools, liveSession, sessionId, cwd });
     const eligible = new Map();
     const ids = new Set();
     let preferredCwd;

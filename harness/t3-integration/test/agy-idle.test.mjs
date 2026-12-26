@@ -147,7 +147,7 @@ test("RubatoAgyIdle overlay handles timeout env parsing and live /pending-work p
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   const source = await readFile(RUBATO_AGY_IDLE_TS, "utf8");
-  assert.match(source, /DEFAULT_AGY_IDLE_TIMEOUT_MS = 30 \* 60 \* 1000/);
+  assert.match(source, /DEFAULT_AGY_IDLE_TIMEOUT_MS = 10 \* 60 \* 1000/);
   assert.match(source, /AGY_IDLE_TIMEOUT_ENV = "RUBATO_AGY_IDLE_TIMEOUT_MS"/);
 
   // Create a minimal shim for effect/Effect so we can execute RubatoAgyIdle.ts natively under Node TS.
@@ -160,10 +160,10 @@ test("RubatoAgyIdle overlay handles timeout env parsing and live /pending-work p
   await writeFile(runnableFile, runnable);
 
   const mod = await import(`file://${runnableFile}`);
-  assert.equal(mod.resolveAgyIdleTimeoutMs({}), 30 * 60 * 1000);
+  assert.equal(mod.resolveAgyIdleTimeoutMs({}), 10 * 60 * 1000);
   assert.equal(mod.resolveAgyIdleTimeoutMs({ RUBATO_AGY_IDLE_TIMEOUT_MS: "2500" }), 2500);
-  assert.equal(mod.resolveAgyIdleTimeoutMs({ RUBATO_AGY_IDLE_TIMEOUT_MS: "invalid" }), 30 * 60 * 1000);
-  assert.equal(mod.resolveAgyIdleTimeoutMs({ RUBATO_AGY_IDLE_TIMEOUT_MS: "0" }), 30 * 60 * 1000);
+  assert.equal(mod.resolveAgyIdleTimeoutMs({ RUBATO_AGY_IDLE_TIMEOUT_MS: "invalid" }), 10 * 60 * 1000);
+  assert.equal(mod.resolveAgyIdleTimeoutMs({ RUBATO_AGY_IDLE_TIMEOUT_MS: "0" }), 10 * 60 * 1000);
 
   // Live control server probe.
   let active = 1;

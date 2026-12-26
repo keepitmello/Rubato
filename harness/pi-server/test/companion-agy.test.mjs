@@ -10,6 +10,7 @@ import { AGY_CONTEXT_WINDOW } from '../../rubato-pi/src/context-budget.mjs';
 import { SOURCE as CONTEXT_NOTES_SOURCE } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import {
   agyLaunch, t3StateDirOf, acpModelSelection,
+  DEFAULT_AGY_IDLE_TIMEOUT_MS,
   createCompanionAgyProvider,
   FRESH_COMPANION_WINDOW_SOURCE,
   HYDROGEN,
@@ -19,11 +20,22 @@ import {
   listConfiguredAgyAccounts,
   ON_WINDOW_ROLLOVER_SCHEDULED,
   openCompanionAgy,
+  resolveAgyIdleTimeoutMs,
   resolveCompanionAgy,
   steerToolImages,
   toAcpMediaBlock,
 } from '../src/companion-agy.mjs';
 import { SCHEDULED_AGY_EFFORTS, scheduledAgy } from '../src/scheduled-agy.mjs';
+
+test('AGY idle auto-sleep defaults to 10 minutes and honors valid RUBATO_AGY_IDLE_TIMEOUT_MS overrides', () => {
+  assert.equal(DEFAULT_AGY_IDLE_TIMEOUT_MS, 10 * 60 * 1000);
+  assert.equal(resolveAgyIdleTimeoutMs({}), 10 * 60 * 1000);
+  assert.equal(resolveAgyIdleTimeoutMs({ RUBATO_AGY_IDLE_TIMEOUT_MS: '' }), 10 * 60 * 1000);
+  assert.equal(resolveAgyIdleTimeoutMs({ RUBATO_AGY_IDLE_TIMEOUT_MS: '0' }), 10 * 60 * 1000);
+  assert.equal(resolveAgyIdleTimeoutMs({ RUBATO_AGY_IDLE_TIMEOUT_MS: '-100' }), 10 * 60 * 1000);
+  assert.equal(resolveAgyIdleTimeoutMs({ RUBATO_AGY_IDLE_TIMEOUT_MS: 'abc' }), 10 * 60 * 1000);
+  assert.equal(resolveAgyIdleTimeoutMs({ RUBATO_AGY_IDLE_TIMEOUT_MS: '1500' }), 1500);
+});
 
 test('AGY state follows the profile and explicit desktop home; Windows batch args stay quoted', () => {
   const env = { USERPROFILE: tmpdir(), RUBATO_GUI_T3_HOME: '/custom' };

@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readSync } from 'node:fs';
 import { open, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { searchIndex } from './session-search.mjs';
+import { capToolText } from './session-search-index.mjs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { stripTerminalT3Context } from '../../rubato-pi/src/context-notes/continuity.mjs';
@@ -23,6 +24,7 @@ export const INSPECT_LIMITS = Object.freeze({ searchDefault: 8, searchMax: 30, h
 const STATE_DIR_NAMES = Object.freeze(['task', 'senpi-task']);
 const AGENT_ID = /^st_[0-9a-z]+$/i;
 const SESSION_FILE = /_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+export const LIVE_MAX_AGE_MS = 20 * 60_000;
 
 export const isAgentId = (id) => typeof id === 'string' && AGENT_ID.test(id);
 const ms = (value) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value
@@ -98,6 +100,93 @@ export async function readHeader(file) {
   } catch { return undefined; } finally { await handle?.close(); }
 }
 
+/** Synchronous first-line header read for scoped search index filtering. */
+export function readHeaderSync(file) {
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const buffer = Buffer.allocUnsafe(8192);
+    const n = readSync(fd, buffer, 0, buffer.length, 0);
+    const nl = buffer.subarray(0, n).indexOf(10);
+    const line = buffer.subarray(0, nl >= 0 ? nl : n).toString('utf8');
+    const header = JSON.parse(line);
+    return header?.type === 'session' ? header : undefined;
+  } catch { return undefined; } finally { if (fd !== undefined) closeSync(fd); }
+}
+
+/** The live branch: from the last entry back through parentId, oldest first. */
+export function branchOf(entries) {
+  const body = entries.filter((entry) => entry.type !== 'session' && typeof entry.id === 'string');
+  const byId = new Map(body.map((entry) => [entry.id, entry]));
+  const branch = [];
+  const seen = new Set();
+  let entry = body.at(-1);
+  while (entry && !seen.has(entry.id)) { seen.add(entry.id); branch.unshift(entry); entry = byId.get(entry.parentId); }
+  return { branch, rooted: !branch.length || !branch[0].parentId };
+}
+
+export async function readLiveEntries(file, nowMs = Date.now()) {
+  let raw;
+  try { raw = await readFile(`${file}.live.json`, 'utf8'); } catch { return null; }
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  if (!Array.isArray(parsed?.entries) || !parsed.entries.length) return null;
+  const updatedAt = Number(parsed.updatedAt);
+  if (Number.isFinite(updatedAt) && nowMs - updatedAt >= LIVE_MAX_AGE_MS) return null;
+  return {
+    entries: parsed.entries,
+    updatedAt: Number.isFinite(updatedAt) ? updatedAt : null,
+    ...(Object.hasOwn(parsed, 'branchLeafId') ? { branchLeafId: parsed.branchLeafId ?? null } : {}),
+  };
+}
+
+export function mergeLiveEntries(branch, live, { requireBranchMatch = false } = {}) {
+  if (!live?.entries?.length) return { entries: branch, liveCount: 0, liveUpdatedAt: null };
+  const currentLeafId = branch.at(-1)?.id ?? null;
+  if (live.branchLeafId !== undefined) {
+    if (live.branchLeafId !== currentLeafId) {
+      return { entries: branch, liveCount: 0, liveUpdatedAt: null };
+    }
+  } else if (requireBranchMatch) {
+    return { entries: branch, liveCount: 0, liveUpdatedAt: null };
+  }
+  const committedAssistantTs = new Set();
+  const committedToolIds = new Set();
+  for (const entry of branch) {
+    if (entry?.type !== 'message') continue;
+    const msg = entry.message;
+    if (msg?.role === 'assistant') {
+      if (Number.isFinite(msg.timestamp)) committedAssistantTs.add(msg.timestamp);
+      if (Array.isArray(msg.content)) {
+        for (const part of msg.content) {
+          if (part?.type === 'toolCall' && typeof part.id === 'string') committedToolIds.add(part.id);
+        }
+      }
+    } else if (msg?.role === 'toolResult' && typeof msg.toolCallId === 'string') {
+      committedToolIds.add(msg.toolCallId);
+    }
+  }
+  const liveAssistant = live.entries.find((e) => e?.type === 'message' && e.message?.role === 'assistant');
+  if (liveAssistant && Number.isFinite(liveAssistant.message?.timestamp) && committedAssistantTs.has(liveAssistant.message.timestamp)) {
+    return { entries: branch, liveCount: 0, liveUpdatedAt: null };
+  }
+  let parentId = currentLeafId;
+  const appended = live.entries.filter((entry) => {
+    if (entry?.type !== 'message') return false;
+    if (entry.message?.role === 'toolResult' && typeof entry.message.toolCallId === 'string') {
+      return !committedToolIds.has(entry.message.toolCallId);
+    }
+    return true;
+  }).map((entry, idx) => {
+    const id = typeof entry.id === 'string' && entry.id ? entry.id : `live-${live.updatedAt ?? 0}-${idx}`;
+    const next = { ...entry, id, parentId, _live: true };
+    parentId = id;
+    return next;
+  });
+  if (!appended.length) return { entries: branch, liveCount: 0, liveUpdatedAt: null };
+  return { entries: [...branch, ...appended], liveCount: appended.length, liveUpdatedAt: live.updatedAt };
+}
+
 /** Every whole entry of a transcript, in file order. */
 export async function readEntries(file) {
   let text;
@@ -149,16 +238,23 @@ export function entryText(entry, { tools = false } = {}) {
   return undefined;
 }
 
+function projectEntry(entry, tools) {
+  if (!entry?.id) return null;
+  const item = entryText(entry, { tools });
+  if (!item?.text) return null;
+  const text = item.role === 'tool' || item.toolOnly ? '' : tools && item.toolCalls?.length ? textOf(entry.message.content) : item.text;
+  return {
+    entryId: entry.id, role: item.role, name: item.name, at: ms(timeOf(entry)), text,
+    calls: tools ? capToolText(item.text.slice(text.length).trim()) : '',
+  };
+}
+
 /** Project an array of transcript entries into the search-index entry shape. */
 export function projectEntriesForSearch(entries, tools = false) {
   const out = [];
   for (const entry of entries) {
-    if (!entry?.id) continue;
-    const item = entryText(entry, { tools });
-    if (!item?.text) continue;
-    const text = item.role === 'tool' || item.toolOnly ? '' : tools && item.toolCalls?.length ? textOf(entry.message.content) : item.text;
-    out.push({ entryId: entry.id, role: item.role, name: item.name, at: ms(timeOf(entry)), text,
-      calls: tools ? item.text.slice(text.length).trim() : '' });
+    const projected = projectEntry(entry, tools);
+    if (projected) out.push(projected);
   }
   return out;
 }
@@ -215,23 +311,94 @@ export function windowTurn(summaries, targetIndex, count) {
   return { messages: [...keep].sort((a, b) => a - b).map((index) => summaries[index]), truncated: true };
 }
 
-function readTranscript(file, tools) {
+function readTranscript(file, tools, startOffset = 0) {
   const entries = [];
   let id = SESSION_FILE.exec(file)?.[1], cwd = null, title;
+  let hasHeader = false, hasTitle = false;
   function parse(buffer) {
+    if (!buffer.length) return;
     let entry;
     try { entry = JSON.parse(buffer.toString('utf8')); } catch { return; }
-    if (entry?.type === 'session') { id = entry.id; cwd = entry.cwd ?? null; return; }
-    if (entry?.type === 'session_info') { title = entry.name; return; }
-    if (!entry?.id) return;
-    const item = entryText(entry, { tools });
-    if (!item?.text) return;
-    const text = item.role === 'tool' || item.toolOnly ? '' : tools && item.toolCalls?.length ? textOf(entry.message.content) : item.text;
-    entries.push({ entryId: entry.id, role: item.role, name: item.name, at: ms(timeOf(entry)), text,
-      calls: tools ? item.text.slice(text.length).trim() : '' });
+    if (entry?.type === 'session') { hasHeader = true; id = entry.id; cwd = entry.cwd ?? null; return; }
+    if (entry?.type === 'session_info') { hasTitle = true; title = entry.name; return; }
+    const projected = projectEntry(entry, tools);
+    if (projected) entries.push(projected);
   }
   // Runs in the search worker. Avoid an async stream lifecycle per small file,
   // but never materialize a whole long session or repeatedly copy a large line.
+  let fd;
+  let offset = startOffset;
+  let complete = true;
+  try {
+    fd = openSync(file, 'r');
+    const chunk = Buffer.allocUnsafe(128 * 1024);
+    let pos = startOffset;
+    let parts = [];
+    for (let n; (n = readSync(fd, chunk, 0, chunk.length, pos));) {
+      const data = chunk.subarray(0, n);
+      let start = 0;
+      for (let end = data.indexOf(10); end >= 0; end = data.indexOf(10, start)) {
+        const line = data.subarray(start, end);
+        parse(parts.length ? Buffer.concat([...parts, line]) : line);
+        parts = [];
+        start = end + 1;
+        offset = pos + start;
+      }
+      if (start < n) parts.push(Buffer.from(data.subarray(start)));
+      pos += n;
+    }
+    if (parts.length) {
+      parse(Buffer.concat(parts));
+      complete = false;
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT' && error.code !== 'EACCES') throw error;
+    return { entries: [], offset: null, hasHeader: false, hasTitle: false };
+  } finally { if (fd !== undefined) closeSync(fd); }
+  return { id, cwd, title, entries, offset: complete ? offset : null, hasHeader, hasTitle };
+}
+
+/**
+ * Stream-reads a transcript JSONL on disk, resolves its active branch (parentId chain),
+ * optionally merges branch-bound `.live.json`, and returns projected search entries
+ * without materializing raw media/tool payloads in memory.
+ */
+export async function readActiveBranchTranscript(file, { tools = false, includeLive = false, nowMs = Date.now() } = {}) {
+  const byId = new Map();
+  let lastNode = null;
+  function parse(buffer) {
+    if (!buffer.length) return;
+    let entry;
+    try { entry = JSON.parse(buffer.toString('utf8')); } catch { return; }
+    if (!entry || typeof entry !== 'object' || entry.type === 'session' || typeof entry.id !== 'string') return;
+    let assistantTs = null;
+    let toolIds = null;
+    if (includeLive && entry.type === 'message') {
+      const msg = entry.message;
+      if (msg?.role === 'assistant') {
+        if (Number.isFinite(msg.timestamp)) assistantTs = msg.timestamp;
+        if (Array.isArray(msg.content)) {
+          for (const part of msg.content) {
+            if (part?.type === 'toolCall' && typeof part.id === 'string') {
+              if (!toolIds) toolIds = [];
+              toolIds.push(part.id);
+            }
+          }
+        }
+      } else if (msg?.role === 'toolResult' && typeof msg.toolCallId === 'string') {
+        toolIds = [msg.toolCallId];
+      }
+    }
+    const node = {
+      id: entry.id,
+      parentId: entry.parentId,
+      projected: projectEntry(entry, tools),
+      assistantTs,
+      toolIds,
+    };
+    byId.set(entry.id, node);
+    lastNode = node;
+  }
   let fd;
   try {
     fd = openSync(file, 'r');
@@ -251,9 +418,56 @@ function readTranscript(file, tools) {
     if (parts.length) parse(Buffer.concat(parts));
   } catch (error) {
     if (error.code !== 'ENOENT' && error.code !== 'EACCES') throw error;
-    return { entries: [] };
+    return { entries: [], leafId: null, liveCount: 0, liveUpdatedAt: null };
   } finally { if (fd !== undefined) closeSync(fd); }
-  return { id, cwd, title, entries };
+
+  const branchNodes = [];
+  const seen = new Set();
+  let cur = lastNode;
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    branchNodes.unshift(cur);
+    cur = byId.get(cur.parentId);
+  }
+  const entries = [];
+  for (const node of branchNodes) if (node.projected) entries.push(node.projected);
+  const leafId = branchNodes.at(-1)?.id ?? null;
+  let liveCount = 0;
+  let liveUpdatedAt = null;
+  if (includeLive) {
+    const live = await readLiveEntries(file, nowMs);
+    if (live?.entries?.length && live.branchLeafId !== undefined && live.branchLeafId === leafId) {
+      const committedAssistantTs = new Set();
+      const committedToolIds = new Set();
+      for (const node of branchNodes) {
+        if (node.assistantTs !== null) committedAssistantTs.add(node.assistantTs);
+        if (node.toolIds) for (const tid of node.toolIds) committedToolIds.add(tid);
+      }
+      const liveAssistant = live.entries.find((e) => e?.type === 'message' && e.message?.role === 'assistant');
+      const alreadyCommitted = liveAssistant && Number.isFinite(liveAssistant.message?.timestamp) && committedAssistantTs.has(liveAssistant.message.timestamp);
+      if (!alreadyCommitted) {
+        let parentId = leafId;
+        const appended = live.entries.filter((entry) => {
+          if (entry?.type !== 'message') return false;
+          if (entry.message?.role === 'toolResult' && typeof entry.message.toolCallId === 'string') {
+            return !committedToolIds.has(entry.message.toolCallId);
+          }
+          return true;
+        }).map((entry, idx) => {
+          const id = typeof entry.id === 'string' && entry.id ? entry.id : `live-${live.updatedAt ?? 0}-${idx}`;
+          const next = { ...entry, id, parentId, _live: true };
+          parentId = id;
+          return next;
+        });
+        if (appended.length) {
+          liveCount = appended.length;
+          liveUpdatedAt = live.updatedAt;
+          for (const item of projectEntriesForSearch(appended, tools)) entries.push(item);
+        }
+      }
+    }
+  }
+  return { entries, leafId, liveCount, liveUpdatedAt };
 }
 
 /**
@@ -451,7 +665,8 @@ export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => u
   async function search(input) {
     const teams = new Map();
     return searchIndex({ agentDir, sessionsDir, titleOf, appThreads, client, timeoutMs,
-      limits: INSPECT_LIMITS, stateDirs: await stateDirs(), readTranscript, readRecord: readJson,
+      limits: INSPECT_LIMITS, stateDirs: await stateDirs(), readTranscript, readHeader: readHeaderSync,
+      readActiveBranch: readActiveBranchTranscript, readRecord: readJson,
       async known(id) {
         if (isAgentId(id)) return Boolean(await findAgent(id));
         return Boolean(await locate?.(id).catch(() => null) || await appThreads?.resolveId?.(id));

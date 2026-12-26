@@ -60,7 +60,7 @@ export const RETENTION = {
   chunk: 200,
   /** Free pages one incremental_vacuum transaction returns to the disk. */
   vacuumPages: 2000,
-  /** Cumulative deleted rows before a startup VACUUM defragments sparse B-tree pages. */
+  /** Cumulative deleted rows threshold for offline-only defragmentIfBloated maintenance. */
   vacuumDeletedThreshold: 250_000,
   /** One-time upgrade defrag threshold for legacy heavily-compacted DBs (1.5 GiB). */
   initialDefragBytes: 1536 * 1024 * 1024,
@@ -359,8 +359,11 @@ export const compactOnce = Effect.gen(function* () {
 
 /**
  * incremental_vacuum only returns completely empty freelist pages; deleting hundreds of thousands
- * of scattered event rows leaves gigabytes of half-empty B-tree pages. Run a startup VACUUM once
- * deletions pass RETENTION.vacuumDeletedThreshold (or once on upgrade for an existing bloated DB).
+ * of scattered event rows leaves gigabytes of half-empty B-tree pages. Full VACUUM locks the
+ * single SQLite writer connection for minutes on multi-GB DBs (214.8s observed on an 8.7 GiB
+ * statev2.sqlite, stalling launchThread for 145.7s), so this helper is OFFLINE-ONLY and MUST NOT
+ * be scheduled by rubatoStateRetentionLayer while the server is serving. Live retention relies
+ * on chunked PRAGMA incremental_vacuum (releaseFreePages).
  */
 export const defragmentIfBloated = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -501,19 +504,17 @@ export const runRetention = Effect.gen(function* () {
  * A pass after activation and the initial window's grace period, then every RETENTION.interval.
  * A fork alone is not enough: compaction holds the one writer connection startup also writes
  * through. Park it at the server's existing activation boundary. Before the file is
- * incremental, the one-time mode switch runs before the layer is ready; sparse B-tree
- * defragmentation (defragmentIfBloated) is parked after startupDelay so upgrading a multi-GB DB
- * never blocks HTTP startup with an apparent infinite-loading screen.
+ * incremental, the one-time mode switch (compactOnce) runs before the layer is ready. Live
+ * background passes never run blocking full VACUUM (defragmentIfBloated is offline-only); they
+ * reclaim space only with chunked PRAGMA incremental_vacuum via releaseFreePages.
  */
 export const rubatoStateRetentionLayer = Layer.effectDiscard(Effect.gen(function* () {
   const mode = yield* autoVacuumMode.pipe(Effect.orElseSucceed(() => AUTO_VACUUM_INCREMENTAL));
   if (mode !== AUTO_VACUUM_INCREMENTAL) yield* step("compact", compactOnce, false);
   yield* step("indexes", ensureLookupIndexes, undefined);
   yield* step("repair-orphan-run-projections", repairOrphanRunProjections, { runAttempts: 0, checkpoints: 0 });
-  const defrag = step("defragment", defragmentIfBloated, false);
   const pass = step("pass", runRetention, undefined);
   yield* forkParked(Effect.sleep(RETENTION.startupDelay).pipe(
-    Effect.andThen(defrag),
     Effect.andThen(pass.pipe(Effect.repeat(Schedule.spaced(RETENTION.interval)))),
   ));
 }));

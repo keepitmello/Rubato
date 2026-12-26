@@ -4,14 +4,14 @@ import { homedir } from "node:os";
 import path from "node:path";
 import * as Effect from "effect/Effect";
 
-export const DEFAULT_AGY_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+export const DEFAULT_AGY_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 export const AGY_IDLE_TIMEOUT_ENV = "RUBATO_AGY_IDLE_TIMEOUT_MS";
 const LOOPBACK_URL_RE = /^http:\/\/127\.0\.0\.1:\d+$/;
 const DEFAULT_PROBE_TIMEOUT_MS = 2_000;
 
 /**
  * Resolves the idle auto-sleep timeout for ordinary AGY ACP threads.
- * Defaults to 30 minutes after the last turn settles; configurable via
+ * Defaults to 10 minutes after the last turn settles; configurable via
  * `RUBATO_AGY_IDLE_TIMEOUT_MS` (positive milliseconds, e.g. for tests or power users).
  */
 export function resolveAgyIdleTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {

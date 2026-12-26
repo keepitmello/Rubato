@@ -36,7 +36,7 @@ import { defaultContextModeForModel, recordedModeFromBranch } from '../../rubato
 import { CHECKPOINT_NOTE, NOTE_ENTRY, branchWindow, lastUserId, notePath } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { readAuthoritativeBranch } from '../../rubato-pi/src/context-notes/history-source.mjs';
 import { stripTerminalT3Context } from '../../rubato-pi/src/context-notes/continuity.mjs';
-import { createInspector, isAgentId, projectEntriesForSearch, readEntries, turnAround, windowTurn, INSPECT_LIMITS } from './session-inspect.mjs';
+import { branchOf, createInspector, isAgentId, mergeLiveEntries, projectEntriesForSearch, readEntries, readLiveEntries, turnAround, windowTurn, INSPECT_LIMITS } from './session-inspect.mjs';
 
 /** Answered by the session-link extension inside the target runtime. */
 export const DELIVER_REQUEST = 'rubato.session-link.deliver';
@@ -60,7 +60,6 @@ export const COLD_SEND_TOKENS = 100_000;
 export const ORDINARY_SESSION_LINK_METHODS = Object.freeze(['list', 'read', 'search', 'wait', 'send', 'create', 'fork', 'cacheWarming']);
 const METHODS = [...ORDINARY_SESSION_LINK_METHODS, 'stop', 'rename', 'remove', 'channel', 'telegramSend', 'companionSettings'];
 const VIEWS = new Set(['messages', 'notes', 'board']);
-const LIVE_MAX_AGE_MS = 20 * 60_000;
 // A transcript is append-only (a branch appends too), so its newest lines are the
 // live branch. Bounded tails keep one screenshot-heavy session from costing a full read.
 // The last size is the ceiling: an entry larger than it is never parsed from a tail.
@@ -168,17 +167,6 @@ async function readTail(file, bytes) {
     }
     return { entries, whole: start === 0 };
   } finally { await handle.close(); }
-}
-
-/** The live branch: from the last entry back through parentId, oldest first. */
-function branchOf(entries) {
-  const body = entries.filter((entry) => entry.type !== 'session' && typeof entry.id === 'string');
-  const byId = new Map(body.map((entry) => [entry.id, entry]));
-  const branch = [];
-  const seen = new Set();
-  let entry = body.at(-1);
-  while (entry && !seen.has(entry.id)) { seen.add(entry.id); branch.unshift(entry); entry = byId.get(entry.parentId); }
-  return { branch, rooted: !branch.length || !branch[0].parentId };
 }
 
 /**
@@ -459,68 +447,6 @@ function collapseEmptyToolSteps(summaries) {
     }
   }
   return out;
-}
-
-async function readLiveEntries(file, nowMs = Date.now()) {
-  let raw;
-  try { raw = await readFile(`${file}.live.json`, 'utf8'); } catch { return null; }
-  let parsed;
-  try { parsed = JSON.parse(raw); } catch { return null; }
-  if (!Array.isArray(parsed?.entries) || !parsed.entries.length) return null;
-  const updatedAt = Number(parsed.updatedAt);
-  if (Number.isFinite(updatedAt) && nowMs - updatedAt >= LIVE_MAX_AGE_MS) return null;
-  return {
-    entries: parsed.entries,
-    updatedAt: Number.isFinite(updatedAt) ? updatedAt : null,
-    ...(Object.hasOwn(parsed, 'branchLeafId') ? { branchLeafId: parsed.branchLeafId ?? null } : {}),
-  };
-}
-
-function mergeLiveEntries(branch, live, { requireBranchMatch = false } = {}) {
-  if (!live?.entries?.length) return { entries: branch, liveCount: 0, liveUpdatedAt: null };
-  const currentLeafId = branch.at(-1)?.id ?? null;
-  if (live.branchLeafId !== undefined) {
-    if (live.branchLeafId !== currentLeafId) {
-      return { entries: branch, liveCount: 0, liveUpdatedAt: null };
-    }
-  } else if (requireBranchMatch) {
-    return { entries: branch, liveCount: 0, liveUpdatedAt: null };
-  }
-  const committedAssistantTs = new Set();
-  const committedToolIds = new Set();
-  for (const entry of branch) {
-    if (entry?.type !== 'message') continue;
-    const msg = entry.message;
-    if (msg?.role === 'assistant') {
-      if (Number.isFinite(msg.timestamp)) committedAssistantTs.add(msg.timestamp);
-      if (Array.isArray(msg.content)) {
-        for (const part of msg.content) {
-          if (part?.type === 'toolCall' && typeof part.id === 'string') committedToolIds.add(part.id);
-        }
-      }
-    } else if (msg?.role === 'toolResult' && typeof msg.toolCallId === 'string') {
-      committedToolIds.add(msg.toolCallId);
-    }
-  }
-  const liveAssistant = live.entries.find((e) => e?.type === 'message' && e.message?.role === 'assistant');
-  if (liveAssistant && Number.isFinite(liveAssistant.message?.timestamp) && committedAssistantTs.has(liveAssistant.message.timestamp)) {
-    return { entries: branch, liveCount: 0, liveUpdatedAt: null };
-  }
-  let parentId = currentLeafId;
-  const appended = live.entries.filter((entry) => {
-    if (entry?.type !== 'message') return false;
-    if (entry.message?.role === 'toolResult' && typeof entry.message.toolCallId === 'string') {
-      return !committedToolIds.has(entry.message.toolCallId);
-    }
-    return true;
-  }).map((entry, idx) => {
-    const id = typeof entry.id === 'string' && entry.id ? entry.id : `live-${live.updatedAt ?? 0}-${idx}`;
-    const next = { ...entry, id, parentId, _live: true };
-    parentId = id;
-    return next;
-  });
-  if (!appended.length) return { entries: branch, liveCount: 0, liveUpdatedAt: null };
-  return { entries: [...branch, ...appended], liveCount: appended.length, liveUpdatedAt: live.updatedAt };
 }
 
 async function recentMessages(file, id, { count, chars, tools, includeLive = false, nowMs = Date.now() }) {
@@ -1456,31 +1382,50 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       if (activeBranch === true && targetId && !isAgentId(targetId) && !targetDesc?.appThread) {
         const liveBranch = readLiveBranch(targetId);
         const file = await locate(targetId).catch(() => null);
-        const branch = liveBranch ? liveBranch.branch : (file ? branchOf(await readEntries(file)).branch : null);
-        if (!branch) {
-          throw fail('unreadable', `Could not read the active branch of conversation ${targetId}`);
-        }
-        let effectiveEntries = branch;
-        let liveStamp = null;
-        if (file && isWorkerRunning(targetId, targetDesc?.status)) {
-          const live = await readLiveEntries(file, now());
-          const merged = mergeLiveEntries(branch, live, { requireBranchMatch: true });
-          if (merged.liveCount > 0) {
-            effectiveEntries = merged.entries;
-            liveStamp = `${merged.liveUpdatedAt ?? ''}:${merged.liveCount}`;
+        const running = isWorkerRunning(targetId, targetDesc?.status);
+        if (!liveBranch) {
+          if (!file) {
+            throw fail('unreadable', `Could not read the active branch of conversation ${targetId}`);
           }
+          // Defer disk transcript parsing and branch resolution into inspector/search worker
+          // so large stored transcripts never parse on pi-server's main event loop.
+          liveSession = {
+            id: targetId,
+            key: file,
+            cwd: targetDesc?.cwd ?? '',
+            title: targetDesc?.title ?? '',
+            updatedAt: targetDesc?.updatedAt ?? now(),
+            fromFile: true,
+            includeLive: running,
+            nowMs: now(),
+          };
+        } else {
+          const branch = liveBranch.branch;
+          if (!branch) {
+            throw fail('unreadable', `Could not read the active branch of conversation ${targetId}`);
+          }
+          let effectiveEntries = branch;
+          let liveStamp = null;
+          if (file && running) {
+            const live = await readLiveEntries(file, now());
+            const merged = mergeLiveEntries(branch, live, { requireBranchMatch: true });
+            if (merged.liveCount > 0) {
+              effectiveEntries = merged.entries;
+              liveStamp = `${merged.liveUpdatedAt ?? ''}:${merged.liveCount}`;
+            }
+          }
+          const leafId = liveBranch.leafId;
+          const tools = includeTools === true;
+          liveSession = {
+            id: targetId,
+            key: file ?? `live:${targetId}`,
+            cwd: targetDesc?.cwd ?? '',
+            title: targetDesc?.title ?? '',
+            updatedAt: targetDesc?.updatedAt ?? now(),
+            stamp: JSON.stringify(['live', leafId, effectiveEntries.length, liveStamp]),
+            entries: projectEntriesForSearch(effectiveEntries, tools),
+          };
         }
-        const leafId = liveBranch ? liveBranch.leafId : (branch.at(-1)?.id ?? null);
-        const tools = includeTools === true;
-        liveSession = {
-          id: targetId,
-          key: file ?? `live:${targetId}`,
-          cwd: targetDesc?.cwd ?? '',
-          title: targetDesc?.title ?? '',
-          updatedAt: targetDesc?.updatedAt ?? now(),
-          stamp: JSON.stringify(['live', leafId, effectiveEntries.length, liveStamp, tools]),
-          entries: projectEntriesForSearch(effectiveEntries, tools),
-        };
       }
       const max = clamp(limit, INSPECT_LIMITS.searchDefault, 1, INSPECT_LIMITS.searchMax, 'limit');
       const result = await inspector.search({ query, ...(cwd === undefined ? {} : { cwd: path.resolve(cwd) }), sessionId: targetId,

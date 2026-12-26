@@ -378,23 +378,45 @@ it.live("defragmentIfBloated runs VACUUM once cumulative deletions cross the thr
     Effect.ensuring(Effect.sync(() => rmSync(folder, { recursive: true, force: true }))));
 });
 
-it.effect("rubatoStateRetentionLayer defers defragmentIfBloated until after activation and startupDelay", () =>
+it.effect("rubatoStateRetentionLayer never runs blocking full VACUUM online after activation or intervals", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* ensureRetentionTables;
     yield* sql`INSERT INTO rubato_retention_marks (name, value) VALUES ('deleted_since_vacuum', ${String(RETENTION.vacuumDeletedThreshold)})
       ON CONFLICT (name) DO UPDATE SET value = excluded.value`;
-    const deletedMark = () => sql<{ readonly value: string }>`SELECT value FROM rubato_retention_marks WHERE name = 'deleted_since_vacuum'`
-      .pipe(Effect.map((rows) => rows[0]?.value));
+    const readMarks = () => sql<{ readonly name: string; readonly value: string }>`SELECT name, value FROM rubato_retention_marks`
+      .pipe(Effect.map((rows) => Object.fromEntries(rows.map((row) => [row.name, row.value]))));
+    const executed: Array<string> = [];
+    const record: Statement.Transformer = (statement) => {
+      const [query] = statement.compile();
+      executed.push(query);
+      return Effect.succeed(statement);
+    };
+    yield* TestClock.setTime(Date.now());
+    // Queue an expired receipt so we can confirm the retention pass itself did run.
+    yield* sql`INSERT INTO orchestration_command_receipts
+      (command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type)
+      VALUES ('old-no-vacuum', 'thread', 't', '2020-01-01T00:00:00.000Z', 1, 'accepted', 'message.dispatch')`;
     const activation = yield* Deferred.make<void>();
     yield* Layer.build(rubatoStateRetentionLayer).pipe(
       Effect.provideService(ServerActivation, Deferred.await(activation)),
+      Effect.provideService(Statement.CurrentTransformer, record),
     );
-    // Building the layer must not block startup on VACUUM.
-    assert.strictEqual(yield* deletedMark(), String(RETENTION.vacuumDeletedThreshold));
     yield* Deferred.succeed(activation, undefined);
-    yield* TestClock.adjust(Duration.seconds(1));
-    assert.strictEqual(yield* deletedMark(), String(RETENTION.vacuumDeletedThreshold));
+    yield* TestClock.adjust(RETENTION.startupDelay);
+    for (let turn = 0; turn < 50; turn += 1) {
+      const left = yield* sql<{ readonly id: string }>`SELECT command_id AS id FROM orchestration_command_receipts WHERE command_id = 'old-no-vacuum'`;
+      if (left.length === 0) break;
+      yield* TestClock.adjust(Duration.millis(10));
+    }
+    yield* TestClock.adjust(RETENTION.interval);
+    for (let turn = 0; turn < 20; turn += 1) yield* TestClock.adjust(Duration.millis(10));
+
+    const fullVacuums = executed.filter((query) => /^\s*VACUUM\b/i.test(query));
+    assert.deepStrictEqual(fullVacuums, [], "live retention must never execute blocking full VACUUM");
+    const marks = yield* readMarks();
+    assert.isUndefined(marks.last_vacuum_at, "live retention must never run defragmentIfBloated");
+    assert.isAtLeast(Number(marks.deleted_since_vacuum), RETENTION.vacuumDeletedThreshold);
   }).pipe(Effect.scoped, Effect.provide(layer)));
 
 it.effect("repairOrphanRunProjections removes orphan run_attempts and checkpoints only on live threads", () =>

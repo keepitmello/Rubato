@@ -49,6 +49,7 @@ function makeFakeAgy(options: {
   peerSend?: boolean
   replies?: readonly string[]
   stopReason?: string
+  ignoreSigterm?: boolean
 } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rubato-agy-runner-"))
   tempDirs.push(root)
@@ -78,6 +79,10 @@ if (args[0] === "agents") {
   }
   process.stdout.write(${JSON.stringify(options.agents ?? "Available agents:\nrubato-lead\nrubato-teammate\nrubato-agent\n")});
   process.exit(${options.failAgentList ? 1 : 0});
+}
+if (${JSON.stringify(options.ignoreSigterm === true)}) {
+  process.on("SIGTERM", () => {});
+  setInterval(() => {}, 10_000);
 }
 
 writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({
@@ -1893,6 +1898,43 @@ rl.on("line", (line) => {
     await wrapped.resume!(makeSpec("/tmp", { model: "xai/grok-4.7" }), "/tmp/pi.jsonl")
     await wrapped.resume!(makeSpec("/tmp", { model: "agy/gemini-4-neon" }), "/tmp/acp-transcript.jsonl")
     expect(calls).toEqual(["base:xai/grok-4.7:/tmp/pi.jsonl", "agy:agy/gemini-4-neon:/tmp/acp-transcript.jsonl"])
+  })
+
+  test("terminate() waits for agy acp exit on SIGTERM and escalates to SIGKILL when unresponsive", async () => {
+    const isAlive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch (error) {
+        return (error as NodeJS.ErrnoException)?.code === "EPERM"
+      }
+    }
+
+    const responsive = makeFakeAgy()
+    const responsiveRunner = createAgyManagedRunner({
+      env: { HOME: responsive.home },
+      findBinary: () => responsive.binPath,
+      terminateGraceMs: 250,
+    })
+    const h1 = await responsiveRunner.start(makeSpec(responsive.cwd, { model: "agy/gemini-4-neon" }))
+    await h1.waitForOutcome()
+    expect(h1.pid).toBeDefined()
+    await h1.terminate!()
+    await h1.dispose()
+    expect(isAlive(h1.pid!)).toBe(false)
+
+    const stubborn = makeFakeAgy({ ignoreSigterm: true })
+    const stubbornRunner = createAgyManagedRunner({
+      env: { HOME: stubborn.home },
+      findBinary: () => stubborn.binPath,
+      terminateGraceMs: 80,
+    })
+    const h2 = await stubbornRunner.start(makeSpec(stubborn.cwd, { model: "agy/gemini-4-neon" }))
+    await h2.waitForOutcome()
+    expect(h2.pid).toBeDefined()
+    await h2.terminate!()
+    await h2.dispose()
+    expect(isAlive(h2.pid!)).toBe(false)
   })
 })
 

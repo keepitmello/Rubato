@@ -26,7 +26,7 @@ export const HELIUM = 'gemini-helium-high';
 export const COMPANION_AGY_SESSION_ENTRY = 'rubato.companion-agy-session';
 export const COMPANION_MODEL_ENTRY = 'rubato.companion-model';
 /** Idle auto-sleep threshold for Antigravity ACP sessions (matches T3 RubatoAgyIdle.ts). */
-export const DEFAULT_AGY_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+export const DEFAULT_AGY_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 export const AGY_IDLE_TIMEOUT_ENV = 'RUBATO_AGY_IDLE_TIMEOUT_MS';
 const CANCEL_GRACE_MS = 3_000;
 
