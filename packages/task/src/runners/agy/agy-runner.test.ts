@@ -8,6 +8,8 @@ import { TeamModeConfigSchema } from "@rubato/team-core/config"
 import { sendMessage } from "@rubato/team-core/team-mailbox"
 import { buildCompletionDetails } from "../../completion/notification"
 import { createTaskManager } from "../../manager"
+import { respawnManagedTask } from "../../manager/manager-respawn"
+import { seedRecord } from "../../lifecycle/__fixtures__/lifecycle-fakes"
 import { modelPlanner, settings } from "../../manager/__fixtures__/manager-fakes"
 import { createTaskRecordStore } from "../../store"
 import type { ManagedRunner, ManagedStartSpec } from "../../manager/types"
@@ -1837,6 +1839,51 @@ rl.on("line", (line) => {
     const newMessages = afterEntries.filter((e) => e.type === "message").slice(beforeMessages.length)
     expect(newMessages.length).toBeGreaterThanOrEqual(2)
     expect(newMessages[0]?.parentId).toBe(lastBeforeId)
+  })
+
+  test("respawning a running AGY teammate adopts inbox work started before reattachment", async () => {
+    const fake = makeFakeAgy({ delayPromptMs: 200 })
+    const stateDir = path.join(fake.cwd, ".rubato", "senpi-task")
+    const taskId = "st_00000022"
+    const teamRunId = "22222222-2222-4222-8222-222222222222"
+    const config = TeamModeConfigSchema.parse({ base_dir: path.join(stateDir, "teams") })
+    const dirs = { project_dir: fake.cwd, task: { state_dir: stateDir } }
+    const { runtimeDir } = resolveTeamRuntimeDirs(dirs, teamRunId)
+    mkdirSync(runtimeDir, { recursive: true })
+    await writeMemberTaskMap(runtimeDir, { owner: taskId })
+    await sendMessage({
+      version: 1, messageId: "33333333-3333-4333-8333-333333333333", from: "lead",
+      to: "owner", kind: "message", body: "Review the updated module", timestamp: Date.now(), delivery: "steer",
+    }, teamRunId, config, { isLead: true, activeMembers: ["owner"] })
+
+    const record = seedRecord(createTaskRecordStore(dirs), { task_id: taskId, status: "running", execution_mode: "process" })
+    const childDir = path.join(stateDir, "children", taskId)
+    mkdirSync(childDir, { recursive: true })
+    const sessionPath = path.join(childDir, AGY_TRANSCRIPT_FILE)
+    writeFileSync(sessionPath, JSON.stringify({ type: "session", id: "sess-1" }) + "\n")
+    const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+    const result = await respawnManagedTask({
+      record: { ...record, model: "agy/gemini-4-neon", spawn_spec: { version: 1, cwd: fake.cwd, prompt: "Review" } },
+      sessionPath, stateDir,
+      trustedLaunch: async () => ({ memberEnv: {
+        RUBATO_TASK_MEMBER: `${teamRunId}::owner`, RUBATO_TASK_MEMBER_TASK_ID: taskId, RUBATO_PI_ROLE: "owner",
+        RUBATO_TASK_TEAM_CONFIG: JSON.stringify({ ...config, stateDir, members: ["owner"] }),
+      } }),
+      rpcRunner: { start: async () => { throw new Error("Unexpected RPC process") } },
+      runners: { "in-process": runner, process: { ...runner, resume: async (spec, file) => {
+        const handle = await runner.resume!(spec, file)
+        // Fix the interleaving: the real mailbox poller delivers before the manager takes ownership.
+        const deadline = Date.now() + 2_000
+        while (!(await handle.readTurnFacts!()).streaming && Date.now() < deadline) await Bun.sleep(5)
+        return handle
+      } } },
+    })
+    if (!result.ok) throw new Error(result.reason)
+    try {
+      await result.handle.waitForOutcome()
+      const prompts = fake.readLogs().filter(entry => entry.method === "session/prompt")
+      expect(prompts.map(entry => entry.params.prompt[0].text)).toEqual([expect.stringContaining("Review the updated module")])
+    } finally { await result.handle.dispose() }
   })
 
   test("falls back to session/load when initialize advertises loadSession without sessionCapabilities.resume", async () => {

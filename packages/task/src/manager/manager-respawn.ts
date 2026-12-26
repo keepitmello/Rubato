@@ -222,11 +222,15 @@ async function continueInterruptedTurn(record: TaskRecord, sessionPath: string, 
   // member's inbox poller immediately delivered pending mail), it is already awake and running.
   // Calling followUp() here would block reconciliation (and session_start/reload) until that
   // entire turn — including any background monitors it starts — finishes.
+  const agy = isAgyAgentModel(record.model)
+  // The inbox starts an *untracked* turn. During respawn no manager listener is attached
+  // to adopt its agent_start yet. With no active turn, the AGY handle leaves tracking off.
+  if (agy) handle.adoptRun?.()
   if (handle.isRunActive?.() === true) return
   // An active AGY child may have been holding open for in-memory background work (e.g. a monitor
   // watch) after a stopReason:"stop" assistant message. That MCP session died with the host, so
   // non-terminal AGY revivals always receive the continuation prompt to re-check and continue.
-  if (await sessionTailNeedsContinuation(sessionPath) || isAgyAgentModel(record.model)) {
+  if (agy || await sessionTailNeedsContinuation(sessionPath)) {
     await handle.followUp(CONTINUATION_MESSAGE)
   }
 }
