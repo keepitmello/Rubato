@@ -4,7 +4,14 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { repairRegistration, syncCuaDriverWithAppUpdate } from "../overlay/apps/desktop/src/permissions/CuaDaemon.ts";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  buildWindowsCuaInstallerInvocation,
+  CUA_WINDOWS_INSTALL_SCRIPT,
+  repairRegistration,
+  syncCuaDriverWithAppUpdate,
+} from "../overlay/apps/desktop/src/permissions/CuaDaemon.ts";
 import { driverHealth } from "../../pi-runtime/features/media-tools/src/research/cua-health.mjs";
 
 test("skipped direct capture and bundle mismatch do not imply lost AX", () => {
@@ -83,6 +90,45 @@ test("syncCuaDriverWithAppUpdate updates once per Rubato version, skips when bus
   })), "up-to-date");
   assert.equal(checks, beforeChecks + 1);
   assert.equal(updates, 1);
+});
+
+test("Windows Cua Driver install/update avoids UAC autostart registration and stale-daemon Read-Host elevation", () => {
+  const inv = buildWindowsCuaInstallerInvocation(
+    { USERPROFILE: "C:\\Users\\alice", LOCALAPPDATA: "C:\\Users\\alice\\AppData\\Local" },
+    "C:\\Users\\alice",
+  );
+  assert.equal(inv.file, "powershell.exe");
+  assert.ok(!inv.args.includes("-NonInteractive"));
+  assert.equal(inv.args.at(-1), CUA_WINDOWS_INSTALL_SCRIPT);
+  assert.match(CUA_WINDOWS_INSTALL_SCRIPT, /https:\/\/cua\.ai\/driver\/install\.ps1/);
+  assert.match(CUA_WINDOWS_INSTALL_SCRIPT, /-NoAutoStart\b/);
+  assert.match(CUA_WINDOWS_INSTALL_SCRIPT, /-NoConnect\b/);
+  assert.match(CUA_WINDOWS_INSTALL_SCRIPT, /-NoTest\b/);
+  assert.equal(inv.env.CUA_DRIVER_NO_CONNECT, "1");
+  assert.equal(inv.env.CUA_DRIVER_NO_TEST, "1");
+  assert.equal(inv.env.CUA_DRIVER_RS_HOME, "C:\\Users\\alice\\.cua-driver");
+  assert.equal(inv.env.CUA_DRIVER_RS_INSTALL_DIR, "C:\\Users\\alice\\AppData\\Local\\Programs\\Cua\\cua-driver\\bin");
+  assert.equal(inv.stdin, "n\r\n");
+
+  // Explicit user overrides are preserved.
+  const custom = buildWindowsCuaInstallerInvocation({
+    USERPROFILE: "C:\\Users\\alice",
+    CUA_DRIVER_RS_HOME: "D:\\cua-home",
+    CUA_DRIVER_RS_INSTALL_DIR: "D:\\cua-bin",
+  });
+  assert.equal(custom.env.CUA_DRIVER_RS_HOME, "D:\\cua-home");
+  assert.equal(custom.env.CUA_DRIVER_RS_INSTALL_DIR, "D:\\cua-bin");
+
+  // RubatoPermissions.ts must never invoke `cua-driver update --apply` or bare `irm ... | iex` on Windows.
+  const permSource = readFileSync(
+    fileURLToPath(new URL("../overlay/apps/desktop/src/permissions/RubatoPermissions.ts", import.meta.url)),
+    "utf8",
+  );
+  assert.doesNotMatch(permSource, /irm https:\/\/cua\.ai\/driver\/install\.ps1 \| iex/);
+  const cuaActionSrc = permSource.match(/async function cuaAction[\s\S]*?\n\}/)?.[0] ?? "";
+  const winBranch = cuaActionSrc.match(/if \(process\.platform === "win32"\) \{[\s\S]*?return;\s*\}/)?.[0] ?? "";
+  assert.match(winBranch, /buildWindowsCuaInstallerInvocation/);
+  assert.doesNotMatch(winBranch, /update.*--apply/);
 });
 import { createComputerUseService } from '../src/computer-use/service.mjs';
 import { writeFileSync } from 'node:fs';

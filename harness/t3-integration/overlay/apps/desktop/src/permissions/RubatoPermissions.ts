@@ -16,7 +16,13 @@ import type {
 import { MAC_PERMISSION_SETTINGS_URLS, type MacPermission } from "./MacPermission.ts";
 import { MacPermissionHelper, macAppBundlePath } from "./MacPermissionHelper.ts";
 import { pathToFileURL } from "node:url";
-import { repairRegistration, startCuaDaemon, syncCuaDriverWithAppUpdate } from "./CuaDaemon.ts";
+import {
+  buildWindowsCuaInstallerInvocation,
+  CUA_WINDOWS_INSTALL_SCRIPT,
+  repairRegistration,
+  startCuaDaemon,
+  syncCuaDriverWithAppUpdate,
+} from "./CuaDaemon.ts";
 import { RUBATO_SERVICES, readServices, rubatoHarness, startService } from "./RubatoServices.ts";
 
 // macOS privacy permissions for the Rubato app and everything it spawns.
@@ -43,7 +49,22 @@ const CUA_BIN = `${CUA_APP}/Contents/MacOS/cua-driver`;
 // The vendor's documented installer: puts CuaDriver.app in /Applications and
 // cua-driver on PATH (~/.local/bin), preserving grants across compatible releases.
 const CUA_INSTALLER = 'curl -fsSL https://cua.ai/driver/install.sh | /bin/bash';
-const CUA_INSTALLER_WIN = "irm https://cua.ai/driver/install.ps1 | iex";
+const CUA_INSTALLER_WIN = CUA_WINDOWS_INSTALL_SCRIPT;
+
+function execWithInput(
+  file: string,
+  args: readonly string[],
+  options: { timeout: number; windowsHide: boolean; env?: NodeJS.ProcessEnv; input?: string },
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const { input, ...execOptions } = options;
+    const child = execFile(file, [...args], execOptions, (error, stdout, stderr) => {
+      if (error) reject(error);
+      else resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+    });
+    if (input !== undefined) child.stdin?.end(input);
+  });
+}
 
 function resolveCuaBin(): string {
   const home = homedir();
@@ -332,15 +353,16 @@ async function cuaAction(action: RubatoPermissionAction) {
     return;
   }
   if (process.platform === "win32") {
-    if (action === "cua-install") {
-      await exec(
-        "powershell.exe",
-        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", CUA_INSTALLER_WIN],
-        { timeout: 600_000, windowsHide: true },
-      );
-    } else {
-      await exec(resolveCuaBin(), ["update", "--apply"], { timeout: 600_000, windowsHide: true });
+    if (action === "cua-update") {
+      await exec(resolveCuaBin(), ["stop"], { timeout: 15_000, windowsHide: true }).catch(() => undefined);
     }
+    const inv = buildWindowsCuaInstallerInvocation(process.env, homedir(), CUA_INSTALLER_WIN);
+    await execWithInput(inv.file, inv.args, {
+      timeout: 600_000,
+      windowsHide: true,
+      env: inv.env,
+      input: inv.stdin,
+    });
     await startCua();
     return;
   }

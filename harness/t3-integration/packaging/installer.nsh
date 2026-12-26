@@ -48,6 +48,8 @@
 
 !macro customUnInstall
   ${IfNot} ${isUpdated}
+    Delete "${RUBATO_LIVEKIT_PROGRAM}"
+    RMDir "$LOCALAPPDATA\Rubato\call"
     Push $R0
     Push $R1
     ClearErrors

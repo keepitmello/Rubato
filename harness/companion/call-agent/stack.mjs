@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createControl, listen } from './control.mjs';
 import { createCallLog } from './calls.mjs';
 import { forgetProcesses, recordProcesses, stopLeftovers } from './leftovers.mjs';
-import { CALL_HOME, CONTROL_PORT, LIVEKIT_PORT, livekitConfig, livekitServerPath } from './livekit.mjs';
+import { CALL_HOME, CONTROL_PORT, LIVEKIT_PORT, livekitConfig, livekitServerPath, prepareLivekitServerPath } from './livekit.mjs';
 import { startTailnetExposure } from './remote.mjs';
 import { findExecutable } from './executables.mjs';
 
@@ -48,15 +48,16 @@ async function pushSender(say) {
  * fields)` writes a line to the engine log. `tailnet` is false to keep LiveKit off the tailnet.
  */
 export async function startCallStack({ spawn, onExit = () => {}, say = () => {}, env = process.env, home = CALL_HOME, port = CONTROL_PORT, tailnet = true }) {
-  const server = livekitServerPath(env);
-  if (!server) throw new Error('livekit-server not found; set RUBATO_LIVEKIT_SERVER to the executable');
+  const resolvedServer = livekitServerPath(env);
+  if (!resolvedServer) throw new Error('livekit-server not found; set RUBATO_LIVEKIT_SERVER to the executable');
   const livekit = livekitConfig(path.join(home, 'livekit.yaml'));
   mkdirSync(path.join(home, 'logs'), { recursive: true, mode: 0o700 });
   // What a stack before this one left running (its engine crashed or was killed) holds LiveKit's
-  // ports; stop it before taking them.
+  // ports (and on Windows locks the stable executable); stop it before staging or starting.
   const processesFile = path.join(home, 'processes.json');
   const stopped = await stopLeftovers(processesFile);
   if (stopped.length) say('call stopped leftovers', { processes: stopped });
+  const server = prepareLivekitServerPath(resolvedServer, env, { say });
   const push = await pushSender(say);
   const log = createCallLog({ dir: path.join(home, 'calls'), onChange: call => {
     try { push?.callChanged(call); } catch (error) { say('call push failed', { reason: error.message }); }

@@ -1,7 +1,57 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
 // Bringing up the Cua Driver daemon, kept apart from Electron so its decisions can be tested.
+
+/**
+ * Windows Cua Driver installer command that updates/installs without registering an elevated
+ * RunLevel=Highest Scheduled Task or touching other agents.
+ */
+export const CUA_WINDOWS_INSTALL_SCRIPT =
+  "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; " +
+  "$script = Invoke-RestMethod https://cua.ai/driver/install.ps1; " +
+  "& ([scriptblock]::Create($script)) -NoAutoStart -NoConnect -NoTest";
+
+/**
+ * Builds a non-elevating Windows PowerShell invocation of cua.ai's install.ps1.
+ *
+ * Why we do not run `cua-driver update --apply` or bare `irm ... | iex` on Windows:
+ * - `install.ps1` defaults to `-AutoStart = $true` and invokes
+ *   `Start-Process cua-driver.exe autostart enable -Verb RunAs` (UAC prompt) on every update.
+ * - Even with `-NoAutoStart`, `install.ps1` re-runs `Register-CuaDriverAutostart` (UAC) if a
+ *   `cua-driver-serve` Scheduled Task already exists unless `CUA_DRIVER_RS_HOME` or
+ *   `CUA_DRIVER_RS_INSTALL_DIR` is set (its `$SkipIsolatedAutostart` guard). Setting them to the
+ *   canonical default directories keeps the standard layout while preventing UAC re-registration.
+ * - Feeding `"n\r\n"` on stdin (without `-NonInteractive`) declines `Repair-CuaDriverStaleDaemon`'s
+ *   `Read-Host [Y/n]` prompt without triggering UAC (empty stdin defaults to Y).
+ */
+export function buildWindowsCuaInstallerInvocation(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+  script: string = CUA_WINDOWS_INSTALL_SCRIPT,
+): {
+  readonly file: "powershell.exe";
+  readonly args: readonly string[];
+  readonly env: NodeJS.ProcessEnv;
+  readonly stdin: string;
+} {
+  const userHome = env.USERPROFILE || env.HOME || home;
+  const localAppData = env.LOCALAPPDATA || path.win32.join(userHome, "AppData", "Local");
+  return {
+    file: "powershell.exe",
+    args: ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+    env: {
+      ...env,
+      CUA_DRIVER_NO_CONNECT: "1",
+      CUA_DRIVER_NO_TEST: "1",
+      CUA_DRIVER_RS_HOME: env.CUA_DRIVER_RS_HOME || path.win32.join(userHome, ".cua-driver"),
+      CUA_DRIVER_RS_INSTALL_DIR:
+        env.CUA_DRIVER_RS_INSTALL_DIR || path.win32.join(localAppData, "Programs", "Cua", "cua-driver", "bin"),
+    },
+    stdin: "n\r\n",
+  };
+}
 
 export interface CuaDaemonHost {
   /** `cua-driver status` reaches a daemon. */

@@ -15,12 +15,24 @@ const execute = promisify(execFile);
 const installTimeout = 300_000;
 const powershell = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command'];
 
+function runExec(file, args, options) {
+  const { input, ...execOptions } = options;
+  if (input === undefined) return execute(file, args, execOptions);
+  return new Promise((resolve, reject) => {
+    const child = execFile(file, args, execOptions, (error, stdout, stderr) => {
+      if (error) reject(error);
+      else resolve({ stdout, stderr });
+    });
+    child.stdin?.end(input);
+  });
+}
+
 function context(options) {
   const { env = process.env, platform = process.platform, arch = process.arch, exists = existsSync } = options;
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
   const local = env.LOCALAPPDATA ?? join(home, 'AppData', 'Local');
   const run = options.run ?? ((file, args, overrides) =>
-    execute(file, args, { env, windowsHide: true, timeout: 4_000, ...overrides }));
+    runExec(file, args, { env, windowsHide: true, timeout: 4_000, ...overrides }));
   return { ...options, home, local, env, platform, arch, exists, run };
 }
 
@@ -236,15 +248,30 @@ function launchDetached(bin, args, env) {
   });
 }
 
-async function installDriver({ platform, run, env }) {
+async function installDriver({ platform, run, env, home, local }) {
   // Don't let the upstream installer modify Codex/Claude/Cursor or register an elevated
   // scheduled task. Launch only the user daemon needed for this session.
-  const overrides = { timeout: installTimeout, env: { ...env, CUA_DRIVER_NO_CONNECT: '1', CUA_DRIVER_NO_TEST: '1' } };
   if (platform === 'win32') {
-    await run('powershell.exe', [...powershell,
-      "$ErrorActionPreference = 'Stop'; $script = Invoke-RestMethod https://cua.ai/driver/install.ps1; & ([scriptblock]::Create($script)) -NoAutoStart -NoConnect -NoTest",
+    // Explicit CUA_DRIVER_RS_HOME / CUA_DRIVER_RS_INSTALL_DIR at the canonical paths triggers
+    // install.ps1's $SkipIsolatedAutostart guard so an existing `cua-driver-serve` scheduled task
+    // is never re-registered via UAC. Stdin "n\r\n" declines stale-daemon UAC repair prompts.
+    const overrides = {
+      timeout: installTimeout,
+      input: 'n\r\n',
+      env: {
+        ...env,
+        CUA_DRIVER_NO_CONNECT: '1',
+        CUA_DRIVER_NO_TEST: '1',
+        CUA_DRIVER_RS_HOME: env.CUA_DRIVER_RS_HOME || join(home, '.cua-driver'),
+        CUA_DRIVER_RS_INSTALL_DIR: env.CUA_DRIVER_RS_INSTALL_DIR || join(local, 'Programs', 'Cua', 'cua-driver', 'bin'),
+      },
+    };
+    await run('powershell.exe', [
+      '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+      "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; $script = Invoke-RestMethod https://cua.ai/driver/install.ps1; & ([scriptblock]::Create($script)) -NoAutoStart -NoConnect -NoTest",
     ], overrides);
   } else {
+    const overrides = { timeout: installTimeout, env: { ...env, CUA_DRIVER_NO_CONNECT: '1', CUA_DRIVER_NO_TEST: '1' } };
     await run('/bin/bash', ['-o', 'pipefail', '-c',
       "curl --proto '=https' --proto-redir '=https' -fsSL https://cua.ai/driver/install.sh | /bin/bash -s -- --no-connect --no-test",
     ], overrides);

@@ -45,6 +45,12 @@ function fixture(t, platform) {
       else if (command.includes('cua.ai/driver/install.')) {
         assert.equal(overrides.env.CUA_DRIVER_NO_CONNECT, '1');
         assert.equal(overrides.env.CUA_DRIVER_NO_TEST, '1');
+        if (platform === 'win32') {
+          assert.equal(overrides.env.CUA_DRIVER_RS_HOME, join(home, '.cua-driver'));
+          assert.equal(overrides.env.CUA_DRIVER_RS_INSTALL_DIR, join(local, 'Programs', 'Cua', 'cua-driver', 'bin'));
+          assert.equal(overrides.input, 'n\r\n');
+          assert.ok(!args.includes('-NonInteractive'));
+        }
         put(driver);
       } else if (args[0] === 'status') return { stdout: `Cua Driver daemon is ${state.running ? '' : 'not '}running` };
       else if (args[0] === 'permissions') return { stdout: JSON.stringify(state.permissions) };
