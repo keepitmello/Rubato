@@ -1,3 +1,5 @@
+import { SessionManager } from '@earendil-works/pi-coding-agent';
+import { openTodoTaskContents } from '../../pi-runtime/features/user-commands-agent/goal/todo-nag.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -250,4 +252,32 @@ test('commitGuard returning false aborts rollover without modifying sessionFile 
   assert.equal(readFileSync(built.file, 'utf8'), original);
   const archDir = archiveDirFor(built.file);
   assert.deepEqual(existsSync(archDir) ? readdirSync(archDir) : [], []);
+});
+
+test('reopened ordinary sessions keep their outstanding tasks and cache-warming choice across rollover', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rubato-archive-settings-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const sessionId = '01a19761-258f-7697-9f4d-b1fc0dfac548';
+  const warming = { enabled: false };
+  const phases = [{ name: 'Release', tasks: [{ content: 'Publish notes', status: 'pending' }] }];
+  const entries = [
+    { type: 'session', version: 3, id: sessionId, cwd: root, timestamp: new Date().toISOString() },
+    { type: 'custom', id: 'warm-on', parentId: null, customType: 'rubato.cache-warming', data: { enabled: true } },
+    { type: 'custom', id: 'warm-off', parentId: 'warm-on', customType: 'rubato.cache-warming', data: warming },
+    { type: 'custom', id: 'todo', parentId: 'warm-off', customType: 'senpi.todo-state', data: { schema: 'v2', phases } },
+  ];
+  const { file } = buildSyntheticCompanionSession({
+    dir: root, cwd: root, sessionId, windowCount: 15,
+    existingLines: entries.map(entry => JSON.stringify(entry)), prevId: 'todo',
+  });
+  const verify = () => {
+    const branch = SessionManager.open(file, root).getBranch();
+    assert.deepEqual({
+      tasks: openTodoTaskContents(branch),
+      warming: branch.findLast(entry => entry.customType === 'rubato.cache-warming')?.data,
+    }, { tasks: ['Publish notes'], warming });
+  };
+  verify();
+  assert.equal(archiveSessionFile(file).archived, true);
+  verify();
 });

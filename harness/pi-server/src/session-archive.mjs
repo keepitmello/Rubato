@@ -35,6 +35,9 @@ const SINGLETON_CUSTOM_TYPES = new Set([
   MODE_ENTRY,
   COMPANION_MODEL_ENTRY,
   REMINDER_ENTRY,
+  // Session-level choices consumed on reopen, independent of how old their last update is.
+  'senpi.todo-state',
+  'rubato.cache-warming',
 ]);
 
 export function archiveDirFor(sessionFile) {
@@ -386,18 +389,7 @@ export function archiveSessionFile(sessionFile, {
   };
 
   // Identity / configuration entries first (journalHeader reads the first 64 KiB for COMPANION_ENTRY).
-  for (const type of [
-    COMPANION_ENTRY,
-    SIDE_CHAT_ENTRY,
-    SYSTEM_PROMPT_REPLACEMENT_ENTRY,
-    SCHEDULED_AGY_ENTRY,
-    LEAD_ROLE_ENTRY_TYPE,
-    TITLE_ENTRY,
-    INIT_ENTRY,
-    MODE_ENTRY,
-    COMPANION_MODEL_ENTRY,
-    REMINDER_ENTRY,
-  ]) {
+  for (const type of SINGLETON_CUSTOM_TYPES) {
     const entry = latestSingleton.get(type);
     if (entry) pushPreamble(entry);
   }
