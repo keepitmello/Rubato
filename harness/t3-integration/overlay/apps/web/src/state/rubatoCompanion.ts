@@ -616,6 +616,24 @@ function refresh(env: EnvironmentId | null): Promise<void> {
 const QUICK_POLL_MS = 3_000;
 const SLOW_POLL_MS = 60_000;
 
+// The rail and the room can mount minutes apart. The in-flight promise only joins simultaneous
+// reads; share the timer too, while allowing every newly opened view its immediate refresh.
+const pollers = new Map<string, { timer: number; readers: number }>();
+function watchCompanions(environmentId: EnvironmentId, delay: number) {
+  const key = `${environmentId}:${delay}`;
+  const poller = pollers.get(key) ?? {
+    timer: window.setInterval(() => void refresh(environmentId), delay),
+    readers: 0,
+  };
+  pollers.set(key, poller);
+  poller.readers++;
+  return () => {
+    if (--poller.readers > 0) return;
+    window.clearInterval(poller.timer);
+    pollers.delete(key);
+  };
+}
+
 /** The companion as the app knows it, kept fresh while anything shows it. */
 export function useRubatoCompanion(): CompanionView {
   const environmentId = useReadyEnvironmentId();
@@ -626,11 +644,7 @@ export function useRubatoCompanion(): CompanionView {
     if (environmentId === null) return;
     lastEnvironment = environmentId;
     void refresh(environmentId);
-    const timer = window.setInterval(
-      () => void refresh(environmentId),
-      waiting ? QUICK_POLL_MS : SLOW_POLL_MS,
-    );
-    return () => window.clearInterval(timer);
+    return watchCompanions(environmentId, waiting ? QUICK_POLL_MS : SLOW_POLL_MS);
   }, [environmentId, waiting]);
   return current;
 }
