@@ -598,6 +598,103 @@ describe("team member revival across session resume", () => {
     expect(store.load("st_00000099")?.residency_state).toBe("evicted")
   })
 
+  test("#given a running rpc_detached AGY team member whose inbox poller starts a turn during resume #when reconcile runs #then continueInterruptedTurn skips followUp instead of blocking reconciliation", async () => {
+    const stateDir = stateDirConfig(tempProjectDir())
+    const teamSettings = taskSettings()
+    const teamManager = new FakeTeamManager()
+    const created = await createTeam(
+      normalizeSenpiTeamSpec(
+        { members: [{ name: "neon-fresh", kind: "owner", model: "agy/gemini-4-neon", prompt: "fresh stage1" }] },
+        "stage1-neon-active",
+      ),
+      "project",
+      {
+        manager: teamManager,
+        stateDir,
+        taskSettings: teamSettings,
+        leadSessionId: LEAD_SESSION_ID,
+        spawnDepth: 1,
+        memberExtension: { entryPath: TRUSTED_ENTRY, inheritedExtensions: [TRUSTED_INHERITED] },
+      },
+    )
+    const taskId = "st_01a2ac8b"
+    await writeMemberTaskMap(resolveTeamRuntimeDirs(stateDir, created.runtimeState.teamRunId).runtimeDir, {
+      "neon-fresh": taskId,
+    })
+    const store = tempStore()
+    seedRecord(store, {
+      task_id: taskId,
+      parent_session_id: LEAD_SESSION_ID,
+      status: "running",
+      residency_state: "rpc_detached",
+      execution_mode: "process",
+      pid: 70974,
+    })
+    const seeded = store.load(taskId)!
+    store.replace({
+      ...seeded,
+      model: "agy/gemini-4-neon",
+      name: `team:${created.runtimeState.teamRunId}:neon-fresh`,
+      spawn_spec: { version: 1, cwd: "/tmp/project", prompt: "fresh stage1" },
+    })
+    const transcriptPath = join(store.stateDir, "children", taskId, AGY_TRANSCRIPT_FILE)
+    const transcript = createAgyTranscript(transcriptPath, { sessionId: "0c41850d-active", cwd: "/tmp/project" })
+    transcript.user("fresh stage1")
+    transcript.text("Waiting on monitor.")
+    transcript.endTurn("stop")
+
+    let followUpCalled = false
+    const agyProcessRunner: ManagedRunner = {
+      start: async () => {
+        throw new Error("should resume")
+      },
+      resume: async (spec): Promise<ManagedChildHandle> => ({
+        task_id: spec.taskId,
+        sessionId: "0c41850d-active",
+        pid: 99124,
+        isRunActive: () => true,
+        steer: async () => {},
+        followUp: async () => {
+          followUpCalled = true
+          await new Promise(() => {})
+        },
+        abort: async () => {},
+        subscribe: () => () => {},
+        waitForOutcome: () => new Promise(() => {}),
+        lastAssistantText: () => "Waiting on monitor.",
+        dispose: async () => {},
+        terminate: async () => {},
+      }),
+    }
+
+    createTaskManager({
+      store,
+      runners: { "in-process": new FakeRunner(), process: agyProcessRunner },
+      planner: () => ({ kind: "resolved", plan: { kind: "owner", model: "agy/gemini-4-neon" } }),
+      config: settings(),
+      cwd: "/tmp/project",
+      rpcRespawnRunner: new FakeRespawnRunner(),
+      trustedRespawnLaunch: createTeamMemberRespawnLaunchResolver({
+        stateDir,
+        taskSettings: teamSettings,
+        memberExtension: { entryPath: TRUSTED_ENTRY, inheritedExtensions: [TRUSTED_INHERITED] },
+      }),
+    })
+    const lifecycle = createTaskLifecycle({
+      store,
+      registry: new FakeRegistry(),
+      config: settings(),
+      now,
+      signaller: { isAlive: () => false, signal: () => undefined },
+      orphanKillDelayMs: 0,
+    })
+
+    const outcome = await lifecycle.reviveSuspendedTask(LEAD_SESSION_ID, taskId)
+    expect(outcome).toEqual({ task_id: taskId, kind: "resumed", reason: "respawned and reattached" })
+    expect(followUpCalled).toBe(false)
+    expect(store.load(taskId)).toMatchObject({ status: "running", residency_state: "resident", pid: 99124 })
+  })
+
   test("#given killed or foreign suspended records #when reviveSuspendedTask runs #then it refuses to revive them", async () => {
     const store = tempStore()
     seedRecord(store, {

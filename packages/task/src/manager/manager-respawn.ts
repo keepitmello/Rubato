@@ -218,6 +218,11 @@ async function restoreExplicitModel(record: TaskRecord, handle: Pick<ManagedChil
 
 async function continueInterruptedTurn(record: TaskRecord, sessionPath: string, handle: ManagedChildHandle): Promise<void> {
   if (isTerminalRecord(record)) return
+  // If the resumed handle already started a turn during resume (for example, an AGY team
+  // member's inbox poller immediately delivered pending mail), it is already awake and running.
+  // Calling followUp() here would block reconciliation (and session_start/reload) until that
+  // entire turn — including any background monitors it starts — finishes.
+  if (handle.isRunActive?.() === true) return
   // An active AGY child may have been holding open for in-memory background work (e.g. a monitor
   // watch) after a stopReason:"stop" assistant message. That MCP session died with the host, so
   // non-terminal AGY revivals always receive the continuation prompt to re-check and continue.
