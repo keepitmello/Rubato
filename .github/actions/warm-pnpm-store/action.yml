@@ -1,0 +1,33 @@
+name: Check or restore the release warmer's pnpm store
+description: Leave an exact cache in place unless another warm step needs its files.
+inputs:
+  path:
+    description: pnpm store on the runner
+    required: true
+  key:
+    description: Exact release pnpm cache key
+    required: true
+  restore-on-hit:
+    description: Materialize an exact hit if a dependent step needs the store
+    required: false
+    default: 'false'
+outputs:
+  cache-hit:
+    description: Whether the exact key was found
+    value: ${{ (steps.restore.outcome == 'skipped' && steps.probe.outputs.cache-hit) || steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: probe
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        lookup-only: true
+    - id: restore
+      if: ${{ steps.probe.outputs.cache-hit != 'true' || inputs.restore-on-hit == 'true' }}
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ runner.os }}-pnpm-
