@@ -9,7 +9,7 @@ import { serveProfile } from '../../pi-server/src/profile-server.mjs';
 import { RpcWorker } from '../../pi-server/src/rpc-worker.mjs';
 import { SessionClient } from '../../pi-server/src/client.mjs';
 import { RubatoPiBridge, THREAD_REQUEST_PASSES } from '../src/bridge.mjs';
-import { outlineEntry } from '../../pi-server/src/session-worker.mjs';
+import { compactOutlineEntry, outlineEntry } from '../../pi-server/src/session-worker.mjs';
 import { CATALOGUE_REUSE_MS, catalogueConfigStamp, companionCut, companionEntry, handleAutoCompactRequest, handleCacheWarmingRequest, rewindPlan, stepRewindPlan, textGenerationCandidates, userStartedSession } from '../src/bridge.mjs';
 import { errorDetail, EventProjection, sessionMessageId, windowFromModels } from '../src/events.mjs';
 import { TURN_RETRY_SUPPRESSION_PREFIX } from '../../pi-runtime/features/providers/auth-pool/classify.mjs';
@@ -2045,9 +2045,10 @@ test('the room names a message by id even in an outlined listing, which keeps no
   // Seen in Roo's and Segno's rooms (11-26): the engine outlines a long session's listing, so every
   // message came back with no words and every rewind was refused.
   const outlined = full.map(outlineEntry);
+  const compact = full.map(compactOutlineEntry);
   assert.deepEqual(outlined[0].message.content, []);
   const find = (branch, messageId, text, at = sent) => companionEntry(branch, 'room', { messageId, text, createdAt: new Date(at).toISOString() });
-  for (const branch of [full, outlined]) {
+  for (const branch of [full, outlined, compact]) {
     assert.equal(find(branch, 'app-7', '전혀 다른 말'), 'stamped');
     assert.equal(find(branch, sessionMessageId('room', 'm-31493'), 'x'), 'tg');
     assert.equal(find(branch, 'app-9', '\u2063사쪽 없이'), 'old-edited');

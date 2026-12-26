@@ -86,11 +86,15 @@ export const withoutDuplicatePartial = (value) => {
 // messageFingerprint), tool call ids (T3 step rewind), and the ids the companion room's rewind
 // names a message by (the app's id on a prompt, a delivered message's details.messageId). A
 // listing over one frame's budget therefore comes as that outline of every entry, marked
-// `rubatoOutlined`.
+// `rubatoOutlined`. When even that full outline crosses the frame budget (Segno's 87k-entry
+// session hit 28.27 MB vs the 24 MiB wire budget on 2026-12-26), it drops unused scalar fields
+// into a compact outline, and if that still exceeds the budget, keeps the newest active-branch
+// suffix ending at `leafId` (`rubatoTruncated`) so `get_entries` never exceeds `FRAME_BUDGET`.
 /** Longest string an outline keeps. Ids measured at most 92 chars; payloads run to megabytes. */
 const OUTLINE_STRING = 256;
+const shortString = (value) => typeof value === 'string' && value.length <= OUTLINE_STRING;
 const scalar = (value) => value === null || typeof value === 'number' || typeof value === 'boolean'
-  || (typeof value === 'string' && value.length <= OUTLINE_STRING);
+  || shortString(value);
 const scalars = (record) => Object.fromEntries(Object.entries(record).filter(([, value]) => scalar(value)));
 
 /** One entry as its tree position, kind, message identity and tool call ids. */
@@ -111,16 +115,101 @@ export function outlineEntry(entry) {
   return outline;
 }
 
-/** The listing whole while it fits one reply's budget; past it, every entry outlined. */
-const outlineEntries = (value) => {
+/** Minimal outline keeping only fields read by tree walkers, rewinds, forks, and T3's adapter. */
+export function compactOutlineEntry(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+  const compact = {};
+  if (shortString(entry.id)) compact.id = entry.id;
+  if (entry.parentId === null || shortString(entry.parentId)) compact.parentId = entry.parentId;
+  if (shortString(entry.type)) compact.type = entry.type;
+  if (shortString(entry.timestamp)) compact.timestamp = entry.timestamp;
+  const message = entry.message;
+  if (entry.type === 'message' && message && typeof message === 'object' && !Array.isArray(message)) {
+    if (message.role === 'user') {
+      const user = { role: 'user' };
+      if (typeof message.timestamp === 'number') user.timestamp = message.timestamp;
+      if (shortString(message.rubatoAppMessageId)) user.rubatoAppMessageId = message.rubatoAppMessageId;
+      if (message.rubatoAppText === true || shortString(message.rubatoAppText)) user.rubatoAppText = message.rubatoAppText;
+      if (shortString(message.rubatoOrigin)) user.rubatoOrigin = message.rubatoOrigin;
+      compact.message = user;
+    } else if (message.role === 'assistant') {
+      const assistant = { role: 'assistant' };
+      if (typeof message.timestamp === 'number') assistant.timestamp = message.timestamp;
+      if (shortString(message.model)) assistant.model = message.model;
+      if (Array.isArray(message.content)) {
+        const calls = message.content
+          .filter((part) => part?.type === 'toolCall' && shortString(part.id))
+          .map(({ type, id, name }) => (shortString(name) ? { type, id, name } : { type, id }));
+        if (calls.length > 0) assistant.content = calls;
+      }
+      compact.message = assistant;
+    }
+  } else if (entry.type === 'custom_message' && shortString(entry.details?.messageId)) {
+    compact.details = { messageId: entry.details.messageId };
+  }
+  return compact;
+}
+
+const entryBytes = (entry) => Buffer.byteLength(JSON.stringify(entry) ?? 'null') + 1;
+const dataShellBytes = (data, extra) => Buffer.byteLength(JSON.stringify({ ...data, entries: [], ...extra }));
+
+/** Collects compact entries backwards from `leafId` (or list end) within `budget`, root-first. */
+function tailBranchEntries(entries, leafId, budget) {
+  const kept = [];
+  let bytes = 0;
+  const take = (entry) => {
+    const item = compactOutlineEntry(entry);
+    const cost = entryBytes(item);
+    if (bytes + cost > budget) return false;
+    kept.push(item);
+    bytes += cost;
+    return true;
+  };
+  if (typeof leafId === 'string') {
+    const byId = new Map();
+    for (const entry of entries) {
+      if (typeof entry?.id === 'string') byId.set(entry.id, entry);
+    }
+    const seen = new Set();
+    for (let id = leafId; id !== null && byId.has(id) && !seen.has(id); ) {
+      seen.add(id);
+      const entry = byId.get(id);
+      if (!take(entry)) break;
+      id = typeof entry.parentId === 'string' ? entry.parentId : null;
+    }
+  }
+  if (kept.length === 0) {
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      if (!take(entries[i])) break;
+    }
+  }
+  return kept.reverse();
+}
+
+/** The listing whole while it fits `budget`; past it, outlined, compacted, or active-branch-tailed to fit. */
+export const outlineEntries = (value, budget = FRAME_BUDGET) => {
   const entries = value.data?.entries;
   if (!Array.isArray(entries)) return value;
-  let bytes = 0;
-  for (const entry of entries) {
-    bytes += Buffer.byteLength(JSON.stringify(entry) ?? 'null') + 1;
-    if (bytes > FRAME_BUDGET) return { ...value, data: { ...value.data, entries: entries.map(outlineEntry), rubatoOutlined: true } };
-  }
-  return value;
+  const fit = (mapper, extra) => {
+    const limit = budget - dataShellBytes(value.data, extra);
+    if (limit < 0) return null;
+    const out = mapper ? [] : null;
+    let bytes = 0;
+    for (const entry of entries) {
+      const item = mapper ? mapper(entry) : entry;
+      bytes += entryBytes(item);
+      if (bytes > limit) return null;
+      if (out) out.push(item);
+    }
+    return out ?? entries;
+  };
+  if (fit(null, {})) return value;
+  const outlined = fit(outlineEntry, { rubatoOutlined: true });
+  if (outlined) return { ...value, data: { ...value.data, entries: outlined, rubatoOutlined: true } };
+  const compact = fit(compactOutlineEntry, { rubatoOutlined: true });
+  if (compact) return { ...value, data: { ...value.data, entries: compact, rubatoOutlined: true } };
+  const tailLimit = Math.max(0, budget - dataShellBytes(value.data, { rubatoOutlined: true, rubatoTruncated: true }));
+  return { ...value, data: { ...value.data, entries: tailBranchEntries(entries, value.data.leafId, tailLimit), rubatoOutlined: true, rubatoTruncated: true } };
 };
 
 /** Same host contract as RpcWorker, but the SDK runtime lives in this process.

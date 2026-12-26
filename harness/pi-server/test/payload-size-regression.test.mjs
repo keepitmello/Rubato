@@ -13,7 +13,8 @@
 // store are fixtures, the same ones session-worker.test.mjs and the context-notes unit tests use.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SessionWorker } from '../src/session-worker.mjs';
+import { SessionWorker, outlineEntry } from '../src/session-worker.mjs';
+import { FRAME_BUDGET, wire } from '../src/wire.mjs';
 import { ContextNotesController } from '../../rubato-pi/src/context-notes/controller.mjs';
 import { contextNotesConfig } from '../../rubato-pi/src/context-notes/config.mjs';
 import { ANTHROPIC_SERVER_COMPACTION_MODEL_IDS } from '../../rubato-pi/src/context-budget.mjs';
@@ -173,6 +174,54 @@ test('path 4 · a session listing larger than one frame arrives as a tree its re
   assert.deepEqual(reply.content.map(({ id }) => id), ['call-1'], 'a step keeps its tool call id');
   assert.equal(entries[2].message.content[0].text.length, 40 * MiB, 'the live session entries are not mutated');
   await assertAlive(worker, 'long');
+});
+
+test('path 4 · a companion listing whose standard outline still crosses the 24 MiB wire budget crosses wire() intact', async (t) => {
+  // The incident (2026-12-26): Segno reached 87k entries whose standard outline hit 28.27 MB,
+  // clearing the 32 MiB worker limit only to fail RuntimeHandle.command's 24 MiB wire() budget
+  // and break every companion rewind.
+  const at = '2026-12-26T10:40:00.000Z';
+  const entries = [];
+  let parentId = null;
+  // 45,000 assistant+toolResult pairs with full provider scalars push the standard outline past 24 MiB.
+  for (let i = 0; i < 45_000; i += 1) {
+    const aId = `a${i}`;
+    entries.push({
+      id: aId, parentId, type: 'message', timestamp: at,
+      message: {
+        role: 'assistant', api: 'antigravity-acp', provider: 'rubato-companion-acp-segno',
+        model: 'gemini-4-neon-high', providerThinkingLevel: 'high', stopReason: 'stop',
+        responseId: `resp-${String(i).padStart(8, '0')}`, rawStopReason: 'end_turn',
+        thinkingLevel: 'high', timestamp: 1798281600000 + i, content: [],
+      },
+    });
+    const rId = `r${i}`;
+    entries.push({
+      id: rId, parentId: aId, type: 'message', timestamp: at,
+      message: {
+        role: 'toolResult', toolCallId: `toolu_${String(i).padStart(18, '0')}`,
+        toolName: 'bash', isError: false, timestamp: 1798281600000 + i, content: [],
+      },
+    });
+    parentId = rId;
+  }
+  entries.push({
+    id: 'u-last', parentId, type: 'message', timestamp: at,
+    message: { role: 'user', timestamp: 1798282000000, rubatoAppMessageId: 'msg-last', rubatoAppText: true, content: 'hi' },
+  });
+  assert.ok(bytes({ entries: entries.map(outlineEntry), leafId: 'u-last', rubatoOutlined: true }) > FRAME_BUDGET,
+    'fixture must exceed FRAME_BUDGET even under the standard outline');
+  const worker = answering(t, 'segno-long', { get_entries: { entries, leafId: 'u-last' } });
+  await worker.start();
+  const data = await worker.request({ type: 'get_entries' });
+  assert.equal(data.rubatoOutlined, true);
+  assert.equal(data.rubatoTruncated, undefined);
+  assert.equal(data.entries.length, entries.length);
+  assert.equal(data.leafId, 'u-last');
+  assert.equal(data.entries.at(-1).message.rubatoAppMessageId, 'msg-last');
+  assert.ok(bytes(data) <= FRAME_BUDGET, `${bytes(data)} bytes must fit inside FRAME_BUDGET (${FRAME_BUDGET})`);
+  assert.doesNotThrow(() => wire(data, FRAME_BUDGET));
+  await assertAlive(worker, 'segno-long');
 });
 
 test('path 4 · any other answer too large for a frame fails only its own request; an event that large still stops the session', async (t) => {

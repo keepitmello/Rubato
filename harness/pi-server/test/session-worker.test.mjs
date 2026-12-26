@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SessionWorker } from '../src/session-worker.mjs';
-import { FRAME_BUDGET } from '../src/wire.mjs';
+import { SessionWorker, compactOutlineEntry, outlineEntries } from '../src/session-worker.mjs';
+import { FRAME_BUDGET, wire } from '../src/wire.mjs';
 import { messageFingerprint } from '../../pi-runtime/features/conversation-rewind/rewind.mjs';
 
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
@@ -265,4 +265,58 @@ test('a streaming update leaves the engine with the reply once, not twice', asyn
     assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'x' } });
   assert.deepEqual(events[1], { type: 'message_end', message });
   await a.worker.stop();
+});
+
+test('when even the standard outline exceeds the frame budget, outlineEntries compacts unused scalars first and tails the active branch last', () => {
+  const at = '2026-12-26T10:40:00.000Z';
+  const entries = [
+    { id: 'u1', parentId: null, type: 'message', timestamp: at, message: { role: 'user', timestamp: 1,
+      rubatoAppMessageId: 'app-1', rubatoAppText: true, rubatoOrigin: 'app', content: [{ type: 'text', text: 'first' }] } },
+    { id: 'a1', parentId: 'u1', type: 'message', timestamp: at, message: { role: 'assistant', timestamp: 2, model: 'gemini-4-neon',
+      api: 'antigravity-acp', provider: 'rubato-companion-acp-segno', providerThinkingLevel: 'high',
+      stopReason: 'stop', responseId: 'resp-1', rawStopReason: 'end_turn', thinkingLevel: 'high',
+      content: [{ type: 'toolCall', id: 'call-1', name: 'bash', arguments: { cmd: 'ls' } }] } },
+    { id: 'r1', parentId: 'a1', type: 'message', timestamp: at, message: { role: 'toolResult', timestamp: 3,
+      toolCallId: 'call-1', toolName: 'bash', isError: false, content: [{ type: 'text', text: 'ok' }] } },
+    { id: 'w1', parentId: 'r1', type: 'custom_message', customType: 'rubato-session-message', display: false, timestamp: at,
+      content: 'peer msg', details: { v: 1, messageId: 'peer-1', kind: 'message', what: 'session' } },
+    { id: 'u2', parentId: 'w1', type: 'message', timestamp: at, message: { role: 'user', timestamp: 4,
+      rubatoAppMessageId: 'app-2', rubatoAppText: 'edited', content: [{ type: 'text', text: 'second' }] } },
+    // Abandoned branch appended after the live leaf; tail truncation must walk from leafId, not the file end.
+    { id: 'abandoned', parentId: 'u1', type: 'message', timestamp: at, message: { role: 'user', timestamp: 5,
+      rubatoAppMessageId: 'app-abandoned', content: [{ type: 'text', text: 'dead branch' }] } },
+  ];
+  const fullOutlinedBytes = Buffer.byteLength(JSON.stringify({ entries: entries.map((e) => e), leafId: 'u2', rubatoOutlined: true }));
+  const compactBytes = Buffer.byteLength(JSON.stringify({ entries: entries.map(compactOutlineEntry), leafId: 'u2', rubatoOutlined: true }));
+  // Budget between compact and standard outline: keeps all entries via compact outline.
+  const compactBudget = compactBytes + 64;
+  assert.ok(compactBudget < fullOutlinedBytes);
+  const compacted = outlineEntries({ type: 'response', success: true, data: { entries, leafId: 'u2' } }, compactBudget).data;
+  assert.equal(compacted.rubatoOutlined, true);
+  assert.equal(compacted.rubatoTruncated, undefined);
+  assert.equal(compacted.entries.length, entries.length);
+  assert.doesNotThrow(() => wire(compacted, compactBudget));
+  assert.equal(messageFingerprint(compacted.entries[1].message), messageFingerprint(entries[1].message));
+  assert.deepEqual(compacted.entries[1].message.content, [{ type: 'toolCall', id: 'call-1', name: 'bash' }]);
+  assert.equal(compacted.entries[2].message, undefined, 'toolResult scalars are omitted in compact mode');
+  assert.equal(compacted.entries[0].message.rubatoAppMessageId, 'app-1');
+  assert.equal(compacted.entries[0].message.rubatoAppText, true);
+  assert.equal(compacted.entries[0].message.rubatoOrigin, 'app');
+  assert.equal(compacted.entries[3].details.messageId, 'peer-1');
+  assert.equal(compacted.entries[4].message.rubatoAppMessageId, 'app-2');
+  assert.equal(compacted.entries[4].message.rubatoAppText, 'edited');
+
+  // Tighter budget than even compact outline: keeps active-branch suffix ending at leafId, skipping abandoned branches.
+  const tightBudget = Math.floor(compactBytes * 0.65);
+  const tailed = outlineEntries({ type: 'response', success: true, data: { entries, leafId: 'u2' } }, tightBudget).data;
+  assert.equal(tailed.rubatoOutlined, true);
+  assert.equal(tailed.rubatoTruncated, true);
+  assert.equal(tailed.leafId, 'u2');
+  assert.equal(tailed.entries.at(-1).id, 'u2');
+  assert.equal(tailed.entries.some((e) => e.id === 'abandoned'), false, 'abandoned branch entries are excluded');
+  assert.doesNotThrow(() => wire(tailed, tightBudget));
+  // Returned suffix still chains back cleanly from leafId.
+  for (let i = tailed.entries.length - 1; i > 0; i -= 1) {
+    assert.equal(tailed.entries[i].parentId, tailed.entries[i - 1].id);
+  }
 });
