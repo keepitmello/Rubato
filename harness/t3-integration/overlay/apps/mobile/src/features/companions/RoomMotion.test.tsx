@@ -7,8 +7,16 @@ import { copyFor } from "./copy";
 import { roomLiveWork } from "./roomModel";
 
 const motion = vi.hoisted(() => ({
+  focused: true, active: true, marks: vi.fn(), themeReads: vi.fn(), theme: {},
   reduced: true, timing: vi.fn((target: number) => target), start: vi.fn(), stop: vi.fn(), phase: { interpolate: () => 0, setValue: vi.fn() },
 }));
+const motionEvents = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener); },
+    notify() { listeners.forEach(listener => listener()); },
+  };
+});
 vi.mock("react-native", () => ({
   Animated: {
     View: () => <i />, loop: () => ({ start: motion.start, stop: motion.stop }), timing: () => null,
@@ -35,14 +43,23 @@ vi.mock("react-native-reanimated", async () => {
   };
 });
 vi.mock("react-native-svg", () => ({
-  default: ({ children }: { children?: ReactNode }) => <svg>{children}</svg>,
+  default: ({ children }: { children?: ReactNode }) => { motion.marks(); return <svg>{children}</svg>; },
   Circle: () => null,
   Path: () => null,
 }));
 vi.mock("expo-haptics", () => ({ selectionAsync: async () => undefined }));
-vi.mock("../../lib/appState", () => ({ useReduceMotionEnabled: () => motion.reduced, useAppActive: () => true }));
-vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
-vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
+vi.mock("../../lib/appState", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    useReduceMotionEnabled: () => useSyncExternalStore(motionEvents.subscribe, () => motion.reduced),
+    useAppActive: () => useSyncExternalStore(motionEvents.subscribe, () => motion.active),
+  };
+});
+vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => { motion.themeReads(); return motion.theme; } }));
+vi.mock("@react-navigation/native", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return { useIsFocused: () => useSyncExternalStore(motionEvents.subscribe, () => motion.focused) };
+});
 vi.mock("@expo/ui/community/masked-view", () => ({ MaskedView: () => null }));
 
 it("shows tool mark for running or finished steps and three dots only while thinking, disclosing details on tap", () => {
@@ -63,7 +80,7 @@ it("shows tool mark for running or finished steps and three dots only while thin
     expect(host.querySelectorAll("i")).toHaveLength(3);
     expect(host.querySelector("svg")).toBeNull();
     expect(motion.start).not.toHaveBeenCalled();
-    motion.reduced = false;
+    act(() => { motion.reduced = false; motionEvents.notify(); });
     render(null, []);
     expect(motion.start).toHaveBeenCalledTimes(2);
     expect(copyFor("en").stepThink).toBe("Thinking…");
@@ -87,6 +104,53 @@ it("shows tool mark for running or finished steps and three dots only while thin
   } finally {
     act(() => root.unmount());
     motion.reduced = true;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("ticks only the visible elapsed label without redrawing the live tool marks", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const startedAt = Date.now();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const work = roomLiveWork({ work: "file", steps: [
+    { kind: "file", act: "read", label: "one.ts", at: 1, running: false },
+    { kind: "file", act: "write", label: "two.ts", at: 2, running: true },
+  ] });
+  const render = (start: number | null = startedAt) => act(() => {
+    root.render(<CompanionLiveStatus work={work} startedAt={start}>log</CompanionLiveStatus>);
+  });
+  try {
+    motion.marks.mockClear();
+    render();
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => host.querySelector("button")!.click());
+    expect(motion.marks).toHaveBeenCalled();
+    motion.marks.mockClear();
+    motion.themeReads.mockClear();
+    for (let second = 0; second < 30; second++) act(() => vi.advanceTimersByTime(1000));
+    expect(host.textContent).toContain("30초");
+    expect(motion.themeReads).not.toHaveBeenCalled();
+    expect(motion.marks).not.toHaveBeenCalled();
+    act(() => { motion.focused = false; motionEvents.notify(); });
+    render();
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => vi.advanceTimersByTime(10_000));
+    act(() => { motion.focused = true; motionEvents.notify(); });
+    render();
+    expect(host.textContent).toContain("40초");
+    expect(host.querySelector("button")!.getAttribute("aria-expanded")).toBe("true");
+    act(() => { motion.active = false; motionEvents.notify(); });
+    render();
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => { motion.active = true; motionEvents.notify(); });
+    render(null);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    act(() => root.unmount());
+    motion.focused = motion.active = true;
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });

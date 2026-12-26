@@ -1,4 +1,5 @@
 // Message entrances, live work and gestures in the companion conversation.
+import { useIsFocused } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -17,7 +18,7 @@ import Svg, { Circle, Path } from "react-native-svg";
 
 import { LiveStatus } from "../../components/LiveStatus";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import { useReduceMotionEnabled } from "../../lib/appState";
+import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { copy } from "./copy";
 import { typingLines, type RoomLiveWork, type RoomStepAct, type RoomTool, type TypingLine } from "./roomModel";
 
@@ -94,6 +95,17 @@ function elapsedText(ms: number): string {
   return seconds < 60 ? copy.elapsedSeconds.replace("{n}", String(seconds)) : copy.elapsedMinutes.replace("{n}", String(Math.round(seconds / 60)));
 }
 
+// Keep clock ticks out of the animated status and its tool list.
+function ElapsedLabel({ startedAt, color }: { startedAt: number; color: string }) {
+  const [now, setNow] = useState(Date.now);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the visible label in step with the wall clock
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, []);
+  return <Text style={{ fontSize: 13, color, fontVariant: ["tabular-nums"] }}>{elapsedText(now - startedAt)}</Text>;
+}
+
 export function CompanionLiveStatus(props: {
   readonly work: RoomLiveWork;
   readonly startedAt: number | null;
@@ -105,13 +117,8 @@ export function CompanionLiveStatus(props: {
   const lines = typingLines(props.work);
   const status = companionLiveStatus(props.work);
   const label = status.label;
-  const [now, setNow] = useState(() => Date.now());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only tick while the elapsed time is visible
-  useEffect(() => {
-    if (!open) return;
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, [open]);
+  const focused = useIsFocused();
+  const active = useAppActive();
 
   return (
     <Animated.View entering={reduced ? undefined : FadeIn.duration(190)} exiting={reduced ? undefined : FadeOut.duration(160)}
@@ -121,7 +128,6 @@ export function CompanionLiveStatus(props: {
         style={{ flexDirection: "row", alignItems: "center", minHeight: 44, gap: 8 }}
         onPress={() => {
           hapticReceive();
-          setNow(Date.now());
           setOpen((value) => !value);
         }}>
         <LiveStatus
@@ -136,10 +142,8 @@ export function CompanionLiveStatus(props: {
           }
           label={label}
         />
-        {open && props.startedAt !== null ? (
-          <Text style={{ fontSize: 13, color: theme["--color-foreground-muted"], fontVariant: ["tabular-nums"] }}>
-            {elapsedText(now - props.startedAt)}
-          </Text>
+        {open && focused && active && props.startedAt !== null ? (
+          <ElapsedLabel startedAt={props.startedAt} color={theme["--color-foreground-muted"]} />
         ) : null}
       </Pressable>
       {open ? (
