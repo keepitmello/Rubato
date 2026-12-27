@@ -330,14 +330,17 @@ function writeIdentities(companions: readonly CompanionEntry[]) {
 }
 subscribeCompanionNames(() => writeIdentities(view.companions));
 
-let loading: Promise<void> | null = null;
+let loading: { key: string; promise: Promise<void> } | null = null;
 let lastRefreshedAt = 0;
 
 /** Asks every paired Mac again; a Mac that does not answer keeps what it said last. */
 export function refreshCompanions(environmentIds: readonly EnvironmentId[]): Promise<void> {
   pairedIds = environmentIds;
-  loading ??= (async () => {
-    const results = await Promise.allSettled(environmentIds.map(loadEnvironment));
+  const key = JSON.stringify(environmentIds);
+  if (loading?.key === key) return loading.promise;
+  const promise: Promise<void> = Promise.allSettled(environmentIds.map(loadEnvironment)).then((results) => {
+    // A pairing change can start a newer request while the old Mac is still connecting.
+    if (loading?.promise !== promise) return;
     const answered = new Set<EnvironmentId>();
     const fresh: CompanionEntry[] = [];
     results.forEach((result, index) => {
@@ -363,10 +366,11 @@ export function refreshCompanions(environmentIds: readonly EnvironmentId[]): Pro
       return;
     }
     publish({ companions: nextCompanions, answered, loaded: nextLoaded, error: nextError });
-  })().finally(() => {
-    loading = null;
+  }).finally(() => {
+    if (loading?.promise === promise) loading = null;
   });
-  return loading;
+  loading = { key, promise };
+  return promise;
 }
 
 // Single shared poller across all `useCompanions()` mounts: avoids duplicate intervals when multiple
@@ -443,10 +447,15 @@ export function useCompanions(visible = true, companionId?: string, environmentI
   const stored = useSyncExternalStore(visible ? subscribe : noWatch, () => view);
   const names = useCompanionNames();
   const current = useMemo(
-    () => ({ ...stored, companions: stored.companions.map((item) => ({ ...item, title: entryTitle(item.id, item.macTitle) })) }),
+    () => ({
+      ...stored,
+      companions: stored.companions
+        .filter((item) => environmentIds.includes(item.environmentId))
+        .map((item) => ({ ...item, title: entryTitle(item.id, item.macTitle) })),
+    }),
     // `names` changes when a rename does; the display name reads it.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
-    [stored, names],
+    [stored, names, environmentIds],
   );
   // Keep looking for a new room until it is available to open. Once it exists,
   // only its own visible companion view needs to follow the first-meeting chips.

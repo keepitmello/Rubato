@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import { useCompanions } from "./companionsStore";
 
-const { catalog } = vi.hoisted(() => ({ catalog: vi.fn(async (_env: string, _route: string, _action: string, _body: Record<string, unknown>): Promise<unknown> => ({ companions: [] })) }));
+const { catalog, hosts } = vi.hoisted(() => ({ hosts: { ids: ["mac"] }, catalog: vi.fn(async (_env: string, _route: string, _action: string, _body: Record<string, unknown>): Promise<unknown> => ({ companions: [] })) }));
 vi.mock("react-native", () => ({ AppState: {
   currentState: "active", addEventListener: () => ({ remove() {} }),
 } }));
@@ -14,7 +14,7 @@ vi.mock("../../../modules/rubato-call", () => ({ RubatoCall: null }));
 vi.mock("./callStore", () => ({ callApi: { companions: async () => [] } }));
 vi.mock("./rubatoHttp", () => ({ postRubato: catalog }));
 vi.mock("expo-sqlite/kv-store", () => ({ default: { getItemSync: () => null, setItemAsync: async () => {} } }));
-vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [{ environmentId: "mac" }] }) }));
+vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: hosts.ids.map(environmentId => ({ environmentId })) }) }));
 
 function List({ visible }: { visible: boolean }) {
   useCompanions(visible);
@@ -94,5 +94,51 @@ it.each([false, true])("uses the slow roster poll while browsing (unfinished fir
     catalog.mockClear();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  }
+});
+
+it("drops unpaired rooms immediately and does not let an old Mac's refresh replace the new roster", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.resetModules();
+  const { useCompanions: useRoster } = await import("./companionsStore");
+  const root = createRoot(document.createElement("div"));
+  const fallback = catalog.getMockImplementation();
+  let release!: () => void;
+  let refreshing!: Promise<void>;
+  let refresh!: () => Promise<void>;
+  let holdA = false;
+  const titles: string[] = [];
+  catalog.mockImplementation(async (env, _route, action) => {
+    if (action !== "companions") return { avatar: null };
+    if (env === "a" && holdA) await new Promise<void>((resolve) => { release = resolve; });
+    return { companions: [{ id: "friend", title: env, sessionId: null }] };
+  });
+  function List() {
+    const roster = useRoster();
+    refresh = roster.refresh;
+    titles.push(roster.companions.map(c => c.title).join(","));
+    return null;
+  }
+  const pair = async (...ids: string[]) => {
+    hosts.ids = ids;
+    await act(async () => root.render(createElement(List)));
+  };
+  try {
+    await pair("a");
+    expect(titles.at(-1)).toBe("a");
+    holdA = true;
+    refreshing = refresh();
+    await pair();
+    const afterUnpair = titles.at(-1);
+    await pair("b");
+    const beforeLateReply = titles.at(-1);
+    await act(async () => { release(); await refreshing; });
+    expect([afterUnpair, beforeLateReply, titles.at(-1)]).toEqual(["", "b", "b"]);
+  } finally {
+    act(() => root.unmount());
+    hosts.ids = ["mac"];
+    if (fallback) catalog.mockImplementation(fallback);
+    catalog.mockClear();
+    vi.unstubAllGlobals();
   }
 });
