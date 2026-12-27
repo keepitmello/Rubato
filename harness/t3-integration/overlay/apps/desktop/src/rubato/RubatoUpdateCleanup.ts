@@ -11,11 +11,13 @@
 //   3. NSIS work folders (`%TEMP%\nsXXXX.tmp`) an interrupted Rubato install or update left, about
 //      680 MB each: only folders older than an hour that hold Rubato's own files (Rubato.exe plus
 //      a file only Rubato ships). Another program's installer folder is never touched.
+//   4. Superseded WSL runtime downloads that could not be retired during the 24-hour grace period.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { WSL_ARCHIVE_FILENAME, wslCacheDir } from "./RubatoWslArchive.ts";
 import { isProcessAlive, removeTree, runtimeBaseDir, STALE_LOCK_MS } from "./RubatoBundleUnpack.ts";
 
 /** An NSIS work folder younger than this may belong to an installer that is still running. */
@@ -150,6 +152,30 @@ export async function cleanupRubatoUpdateLeftovers(options: CleanupOptions): Pro
     if (now() - (await newestChange(path, stat)) < NSIS_TEMP_MIN_AGE_MS) { report.kept.push({ path, reason: "younger than an hour" }); continue; }
     await remove(path);
   }
+  // 4. Superseded WSL runtime downloads.
+  // An update inside the WSL cache's 24-hour grace period leaves the previous download
+  // in place. Once the distro is ready there may never be another archive download to prune it.
+  const cache = wslCacheDir(options.env, options.home);
+  if (await realDirectory(cache)) {
+    const sidecar = NodePath.join(options.installDir, "resources", WSL_ARCHIVE_FILENAME + ".sha256");
+    const digest = (await NodeFSP.readFile(sidecar, "utf8").catch(() => "")).trim().toLowerCase();
+    if (/^[0-9a-f]{64}$/.test(digest)) {
+      const currentName = `wsl-runtime-${digest.slice(0, 16)}.tar.gz`;
+      const current = await NodeFSP.lstat(NodePath.join(cache, currentName)).catch(() => null);
+      if (current?.isFile()) {
+        for (const name of await list(cache)) {
+          if (name === currentName || !/^wsl-runtime-[0-9a-f]{16}\.tar\.gz$/.test(name)) continue;
+          const path = NodePath.join(cache, name);
+          const stat = await NodeFSP.lstat(path).catch(() => null);
+          // Never retire a newer install's archive on rollback, or a partial download.
+          if (!stat?.isFile() || stat.mtimeMs >= current.mtimeMs || now() - stat.mtimeMs <= 24 * 60 * 60_000) continue;
+          try { await NodeFSP.unlink(path); report.removed.push(path); }
+          catch (error) { report.failed.push({ path, error: String(error) }); }
+        }
+      }
+    }
+  }
+
   return report;
 }
 

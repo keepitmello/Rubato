@@ -103,6 +103,30 @@ describe("cleanupRubatoUpdateLeftovers: runtime folders", () => {
   });
 });
 
+describe("cleanupRubatoUpdateLeftovers: WSL download cache", () => {
+  it("reclaims expired replaced archives but not the current, recent, newer or partial downloads", async () => {
+    const m = machine();
+    const cache = NodePath.join(m.local, "Rubato", "wsl-runtime");
+    const file = (digit: string) => NodePath.join(cache, `wsl-runtime-${digit.repeat(16)}.tar.gz`);
+    const sidecar = NodePath.join(m.installDir, "resources", "wsl-runtime.tar.gz.sha256");
+    const current = file("a"), stale = file("b"), fresh = file("c"), newer = file("d"), partial = stale + ".tmp-123";
+    for (const f of [stale, fresh, newer, partial]) put(f);
+    age(stale, 72 * HOUR); age(fresh, HOUR); age(newer, 26 * HOUR); age(partial, 72 * HOUR);
+    put(sidecar, "a".repeat(64) + "\n");
+    expect((await m.run(null)).removed).toEqual([]); // no current cached archive
+    put(current); age(current, 36 * HOUR);
+    put(sidecar, "invalid");
+    expect((await m.run(null)).removed).toEqual([]);
+    put(sidecar, "a".repeat(64) + "\n");
+    expect((await m.run(null)).removed).toEqual([stale]);
+    expect([current, fresh, newer, partial].every(f => NodeFS.existsSync(f))).toBe(true);
+    expect(NodeFS.existsSync(stale)).toBe(false);
+    age(current, HOUR / 2);
+    expect((await m.run(null)).removed).toEqual([newer]); // now superseded, outside grace
+    expect(NodeFS.existsSync(fresh)).toBe(true); // superseded, still within grace
+  });
+});
+
 describe("cleanupRubatoUpdateLeftovers: the old runtime folder the installer moved aside", () => {
   it("removes .rubato-old-bundle-<pid>-<tick> beside the install folder, and nothing else there", async () => {
     const m = machine();
