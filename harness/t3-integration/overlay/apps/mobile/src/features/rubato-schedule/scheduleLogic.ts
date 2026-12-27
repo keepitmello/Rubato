@@ -954,10 +954,20 @@ export interface ScheduleModelOptionInput {
   };
   readonly providerDriver: string;
   readonly providerLabel: string;
+  readonly capabilities?: ServerProvider["models"][number]["capabilities"] | undefined;
   readonly label: string;
   readonly shortName?: string | undefined;
   readonly isHidden?: boolean | undefined;
   readonly isUnavailable?: boolean | undefined;
+}
+
+/** An edit to the same model keeps its saved effort, even before its catalog arrives. */
+export function scheduleModelChange(
+  form: Pick<TaskForm, "model" | "thinking">, choice: ScheduleModelChoice | null,
+): Pick<TaskForm, "model" | "thinking"> {
+  const model = choice?.slug ?? null;
+  const keep = model === form.model || (form.thinking !== null && choice?.thinkingLevels?.includes(form.thinking));
+  return { model, thinking: keep ? form.thinking : null };
 }
 
 export function scheduleModelChoices(
@@ -982,7 +992,11 @@ export function scheduleModelChoices(
     if (!slug || seen.has(slug)) continue;
     seen.add(slug);
     const name = option.shortName || option.label;
+    const thinking = option.capabilities?.optionDescriptors?.find((entry) =>
+      entry.type === "select" && (entry.role === "reasoning" || entry.id === "reasoningEffort" || entry.id === "thought_level"),
+    );
     out.push({
+      ...(thinking?.type === "select" ? { thinkingLevels: thinking.options.map((level) => level.id) } : {}),
       slug,
       name: option.providerDriver === "antigravity" ? agyChoiceName(model, name) : name,
       providerLabel:
