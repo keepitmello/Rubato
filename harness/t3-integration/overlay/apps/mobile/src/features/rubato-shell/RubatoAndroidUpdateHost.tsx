@@ -30,11 +30,15 @@ export function RubatoAndroidUpdateHost() {
   const ko = useLocale().startsWith("ko");
   const l = (korean: string, english: string) => (ko ? korean : english);
   // Paired desktops may finish loading after launch; checking once they appear catches newer local builds too.
-  const paired = useEnvironments().environments.map((environment) => environment.environmentId);
+  const catalog = useEnvironments();
+  const { isReady } = catalog;
+  const paired = catalog.environments.map((environment) => environment.environmentId);
   const pairedKey = paired.join("\n");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks on launch, desktop load, and AppState foreground transitions
   useEffect(() => {
-    if (Platform.OS !== "android" || !hasAndroidInstaller()) return;
+    // The empty catalog before restore is not an unpaired phone. Starting that check
+    // can download an older release and suppress the check for the paired build.
+    if (Platform.OS !== "android" || !hasAndroidInstaller() || !isReady) return;
     const environments = pairedKey === "" ? [] : (pairedKey.split("\n") as typeof paired);
     const desktopsJustLoaded = pairedKey !== "" && !seenPairedDesktops;
     if (pairedKey !== "") seenPairedDesktops = true;
@@ -130,6 +134,6 @@ export function RubatoAndroidUpdateHost() {
       void check();
     });
     return () => subscription.remove();
-  }, [pairedKey]);
+  }, [isReady, pairedKey]);
   return null;
 }
