@@ -123,7 +123,7 @@ import {
   ROOM_SIDE,
   ROOM_RIGHT,
 } from "./roomLayout";
-import { roomSpans, type RoomSpanPlace, type RoomSpanSummary } from "./roomInner";
+import { roomActivityRows, roomSpans, type RoomSpanPlace, type RoomSpanSummary } from "./roomInner";
 import { RoomInnerSheet, RoomSpanLine, useRoomSpanSummaries } from "./RoomInnerSheet";
 import { useRoomLiveWork } from "./roomLive";
 import { useRoomMedia, type RoomMedia } from "./roomMedia";
@@ -288,7 +288,7 @@ const RoomRow = memo(function RoomRow(props: {
   readonly dropped: boolean;
   readonly reveal: SharedValue<number>;
   readonly busyProposal: string | null;
-  readonly onProposal: (proposal: Proposal, action: "open" | "apply" | "more" | "decline" | "again" | ProposalDecision, reason?: string) => void;
+  readonly onProposal: ((proposal: Proposal, action: "open" | "apply" | "more" | "decline" | "again" | ProposalDecision, reason?: string) => void) | undefined;
   readonly spanPlace?: RoomSpanPlace | undefined;
   readonly spanSummary?: RoomSpanSummary | null | undefined;
   readonly onOpenSpan: (place: RoomSpanPlace, summary: RoomSpanSummary | null) => void;
@@ -322,12 +322,12 @@ const RoomRow = memo(function RoomRow(props: {
       <Animated.View style={[{ marginTop: GAP_BEFORE_GROUP }, slide]}>
         <ProposalCard
           proposal={item.proposal}
-          onOpen={() => props.onProposal(item.proposal, "open")}
+          onOpen={() => props.onProposal?.(item.proposal, "open")}
           busy={props.busyProposal !== null}
-          onApply={() => props.onProposal(item.proposal, "apply")}
-          onMore={() => props.onProposal(item.proposal, "more")}
+          onApply={() => props.onProposal?.(item.proposal, "apply")}
+          onMore={() => props.onProposal?.(item.proposal, "more")}
           name={props.companion?.title}
-          onDecline={(reason) => props.onProposal(item.proposal, "decline", reason)}
+          onDecline={(reason) => props.onProposal?.(item.proposal, "decline", reason)}
         />
         <RowTime at={item.at} />
       </Animated.View>
@@ -988,26 +988,10 @@ function RoomBody(props: {
     working: composer.activeThreadBusy,
     active: visible,
   });
-  const spanForRow = useMemo(() => {
-    const map = new Map<string, RoomSpanPlace>();
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index]!;
-      if (item.kind === "separator") {
-        const next = items[index + 1];
-        if (next?.kind === "bubble" && next.side === "me" && next.part === 0) {
-          const place = spans.before.get(next.id);
-          if (place) map.set(item.id, place);
-        }
-      } else if (item.kind === "bubble" && item.part === 0) {
-        const prev = items[index - 1];
-        if (item.side === "companion" || prev?.kind !== "separator") {
-          const place = spans.before.get(item.id);
-          if (place) map.set(item.id, place);
-        }
-      }
-    }
-    return map;
-  }, [items, spans]);
+  const spanForRow = useMemo(
+    () => roomActivityRows(items, spans.before, spanSummaries),
+    [items, spans, spanSummaries],
+  );
   const [selectedSpan, setSelectedSpan] = useState<{ readonly place: RoomSpanPlace; readonly summary: RoomSpanSummary | null } | null>(null);
   const openSpan = useCallback((place: RoomSpanPlace, summary: RoomSpanSummary | null) => {
     Keyboard.dismiss();
@@ -1134,8 +1118,8 @@ function RoomBody(props: {
             threadKey={threadKey}
             dropped={dropped.has(item.id)}
             reveal={reveal}
-            busyProposal={busyProposal}
-            onProposal={onProposal}
+            busyProposal={item.kind === "proposal" ? busyProposal : null}
+            onProposal={item.kind === "proposal" ? onProposal : undefined}
             spanPlace={spanPlace}
             spanSummary={spanPlace ? spanSummaries[spanPlace.index] : undefined}
             onOpenSpan={openSpan}
