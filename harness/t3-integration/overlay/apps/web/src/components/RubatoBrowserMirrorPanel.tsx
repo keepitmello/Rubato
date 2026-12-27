@@ -102,7 +102,6 @@ function WorkerMirror({ environmentId, threadId, overlay, status }: RubatoBrowse
   const [size, setSize] = useState(PIP_SIZE);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
 
-  const imgRef = useRef<HTMLImageElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const isRunning = status?.activeSession?.status === "running";
   const isRecording = status?.recording?.active === true;
@@ -212,36 +211,45 @@ function WorkerMirror({ environmentId, threadId, overlay, status }: RubatoBrowse
     }, { signal });
   };
 
+  // object-contain centers the bitmap inside the image element. Only its painted
+  // pixels are interactive; capture pixels can also differ from viewport CSS pixels.
+  const framePoint = (event: MouseEvent<HTMLImageElement> | WheelEvent<HTMLImageElement>) => {
+    if (!interactive) return null;
+    const image = event.currentTarget;
+    const { naturalWidth, naturalHeight } = image;
+    const box = image.getBoundingClientRect();
+    if (!naturalWidth || !naturalHeight || !box.width || !box.height) return null;
+    const scale = Math.min(box.width / naturalWidth, box.height / naturalHeight);
+    const width = naturalWidth * scale, height = naturalHeight * scale;
+    const localX = event.clientX - box.left, localY = event.clientY - box.top;
+    const u = (localX - (box.width - width) / 2) / width;
+    const v = (localY - (box.height - height) / 2) / height;
+    if (u < 0 || u >= 1 || v < 0 || v >= 1) return null;
+    const vpWidth = frame?.width || naturalWidth, vpHeight = frame?.height || naturalHeight;
+    return {
+      x: Math.min(vpWidth - 1, Math.round(u * vpWidth)),
+      y: Math.min(vpHeight - 1, Math.round(v * vpHeight)),
+      ripple: { x: 100 * localX / box.width, y: 100 * localY / box.height, id: Date.now() },
+    };
+  };
+
   const handleImageClick = async (event: MouseEvent<HTMLImageElement>) => {
-    if (!interactive) return;
-    const el = imgRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const vpWidth = frame?.width || el.naturalWidth || 1280;
-    const vpHeight = frame?.height || el.naturalHeight || 800;
-    const relX = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    const relY = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
-    setRipple({ x: relX * 100, y: relY * 100, id: Date.now() });
+    const point = framePoint(event);
+    if (!point) return;
+    setRipple(point.ripple);
     await sendInput(event.detail >= 2 ? "dblclick" : "click", {
-      x: Math.round(relX * vpWidth),
-      y: Math.round(relY * vpHeight),
+      x: point.x,
+      y: point.y,
       button: event.button === 2 ? "right" : "left",
     });
   };
 
   const handleImageWheel = (event: WheelEvent<HTMLImageElement>) => {
-    if (!interactive) return;
-    const el = imgRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const vpWidth = frame?.width || 1280;
-    const vpHeight = frame?.height || 800;
-    const x = Math.round(((event.clientX - rect.left) / Math.max(1, rect.width)) * vpWidth);
-    const y = Math.round(((event.clientY - rect.top) / Math.max(1, rect.height)) * vpHeight);
+    const point = framePoint(event);
+    if (!point) return;
     void sendInput("scroll", {
-      x,
-      y,
+      x: point.x,
+      y: point.y,
       deltaX: Math.round(event.deltaX),
       deltaY: Math.round(event.deltaY),
     });
@@ -365,7 +373,6 @@ function WorkerMirror({ environmentId, threadId, overlay, status }: RubatoBrowse
         {dataUrl ? (
           <div className="relative flex h-full w-full items-center justify-center">
             <img
-              ref={imgRef}
               src={dataUrl}
               alt={frame?.title || uiText("Browser Agent live view")}
               onClick={(e) => void handleImageClick(e)}
