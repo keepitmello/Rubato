@@ -83,6 +83,7 @@ export const BROWSER_AGENT = "browser_agent";
 export const COMPUTER_USE = "computer_use";
 export const WORKER_STOP = "worker_stop";
 export const DEEP_RESEARCH = "deep_research";
+export const DEEP_RESEARCH_RUNNER = fileURLToPath(new URL("./deep-research-run.mjs", import.meta.url));
 export const GEMINI_TASK = "gemini_task";
 export const GEMINI_TASK_RUNNER = fileURLToPath(new URL("./gemini-task-run.mjs", import.meta.url));
 export const EGO_BROWSER_RUNNER = fileURLToPath(new URL("./ego-browser-run.mjs", import.meta.url));
@@ -323,12 +324,35 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 	writeFileSync(packet, `# ${subject}\n\n${question}\n`, { mode: 0o600 });
 	const evidence = await packEvidence(run, attachments);
 	const quality = params.quality ?? "pro";
+	const browserSettings = readBrowserAgentSettings();
+	const backend = browserSettings.effectiveBackend;
+	writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
+	const egoArgs = [];
+	if (backend === "ego") {
+		const pools = await Promise.resolve(readPools()).catch(() => []);
+		const candidates = resolveEgoCandidates({ tier: "light", pools });
+		const model = candidates[0]?.model || undefined;
+		const effort = candidates[0]?.effort || DEFAULT_EGO_THINKING;
+		const fallbackModels = candidates.length > 1
+			? candidates.slice(1).map(formatWorkerCandidateSpec).filter(Boolean).join(",")
+			: "";
+		egoArgs.push(...opt("model", model), ...opt("fallback-models", fallbackModels), ...opt("effort", effort));
+	}
+	const workerNode = resolveWorkerNode();
 	return {
-		command: "outpost",
-		args: ["send", `--quality=${quality}`, `--run=${run}`, ...opt("to", params.thread),
-			...(params.artifact ? [`--artifact=${join(run, "artifact.zip")}`] : []),
-			...evidence.map((path) => `--attach=${path}`), "--", packet],
-		recovery: { run, quality },
+		command: workerNode.command,
+		stripElectronNode: workerNode.stripElectronNode,
+		args: [
+			DEEP_RESEARCH_RUNNER,
+			`--run=${run}`,
+			`--packet=${packet}`,
+			`--quality=${quality}`,
+			`--backend=${backend}`,
+			...opt("thread", params.thread),
+			...evidence.map((path) => `--attach=${path}`),
+			...egoArgs,
+		],
+		recovery: { run, quality, backend },
 	};
 }
 
@@ -545,7 +569,12 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			const result = outpostResult(job);
 			if (result.ok) return result;
 			if (job.phase === "send" && recoverableOutpost.has(result.status)) {
-				spawnPhase(job, "recover", "outpost", ["recover", result.receipt]);
+				const workerNode = resolveWorkerNode();
+				spawnPhase(
+					job, "recover", workerNode.command,
+					[DEEP_RESEARCH_RUNNER, "--recover", result.receipt],
+					{ stripElectronNode: workerNode.stripElectronNode },
+				);
 				return;
 			}
 			return { ...result, ok: false, diagnostic: stderr(job),

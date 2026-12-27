@@ -12,7 +12,7 @@ import { computerUseSupportedOnPlatform } from "./src/research/computer-use-conf
 import { registerResearchTools } from "./src/research/index.mjs";
 import { saveWorkerResult, workerFiles } from "./src/research/worker-control.mjs";
 import { importHarnessModule, resolveHarnessRoot } from "./src/harness-root.mjs";
-import { COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, GEMINI_TASK_RUNNER, RESEARCH_COMPLETION, BROWSER_AGENT, WORKER_STOP, researchArtifacts, researchJobs } from "./src/research/jobs.mjs";
+import { COMPUTER_USE, DEEP_RESEARCH, DEEP_RESEARCH_RUNNER, GEMINI_TASK, GEMINI_TASK_RUNNER, RESEARCH_COMPLETION, BROWSER_AGENT, WORKER_STOP, researchArtifacts, researchJobs } from "./src/research/jobs.mjs";
 
 const asideId = "OKVEKoXp6OTEmbpS";
 const outpostId = "outpost-fixture-request";
@@ -226,8 +226,10 @@ test("separate research questions in one conversation run in parallel", async (t
 	]);
 	assert.ok(started.every((result) => result.details.status === "running"));
 	assert.equal(new Set(started.map((result) => result.details.id)).size, 4);
-	assert.deepEqual(calls.map((call) => `${call.command} ${call.args[0]}`).sort(),
-		["aside exec", "aside exec", "outpost send", "outpost send"]);
+	assert.deepEqual(
+		calls.map((call) => (call.args[0] === DEEP_RESEARCH_RUNNER ? "deep-research-run" : `${call.command} ${call.args[0]}`)).sort(),
+		["aside exec", "aside exec", "deep-research-run", "deep-research-run"],
+	);
 	for (const result of started) {
 		assert.doesNotMatch(result.content[0].text, /second run/);
 		assert.match(result.content[0].text, /different question can run alongside/);
@@ -265,7 +267,9 @@ test("an interrupted Outpost reopens on its original conversation and only recov
 	assert.ok(calls[0].args.includes(`--attach=${archive}`));
 	assert.equal(execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" }).trim(), "1-explicit input.txt");
 	assert.equal(execFileSync("unzip", ["-p", archive, "1-explicit input.txt"], { encoding: "utf8" }), "evidence");
-	assert.ok(calls[0].args.includes(`--artifact=${join(run, "artifact.zip")}`));
+	assert.equal(calls[0].args[0], DEEP_RESEARCH_RUNNER);
+	assert.ok(calls[0].args.includes(`--run=${run}`));
+	assert.ok(calls[0].args.includes("--quality=pro"));
 	assert.equal((await first.submit(transcript, DEEP_RESEARCH, params, cwd, "research-call")).existing, true);
 	const path = join(run, "result.json");
 	put(path, receipt({ ok: false, status: "submitted_pending" }));
@@ -280,14 +284,14 @@ test("an interrupted Outpost reopens on its original conversation and only recov
 	assert.equal(calls.length, 1, "must not recover while the sender is still alive");
 	pids.delete(calls[0].pid);
 	await until(() => calls.length === 2);
-	assert.deepEqual(calls[1].args, ["recover", path]);
+	assert.deepEqual(calls[1].args, [DEEP_RESEARCH_RUNNER, "--recover", path]);
 	writeFileSync(join(run, "response.md"), "original Pro response");
 	put(path, receipt());
 	calls[1].finish();
 	assert.equal(deliveries.length, 1);
 	assert.equal(deliveries[0].owner.id, job.id);
 	assert.equal(readFileSync(deliveries[0].result.response, "utf8"), "original Pro response");
-	assert.equal(calls.filter((call) => call.args[0] === "send").length, 1);
+	assert.equal(calls.filter((call) => !call.args.includes("--recover")).length, 1);
 	assert.equal((await afterRestart.submit(transcript, DEEP_RESEARCH, params, cwd, "research-call")).existing, true);
 	assert.equal(calls.length, 2);
 });
