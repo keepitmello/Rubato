@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off anyUnknownInErrorContext:off -- the driver declares its requirements as any.
-// The Rubato driver on upstream's Pi adapter: the picker's options upstream Pi has no field for
-// (reasoning effort, Fast) reach the bridge's connection as one `rubato_selection` record after
+// The Rubato driver on upstream's Pi adapter: the picker's reasoning effort and speed
+// reach the bridge's connection as one `rubato_selection` record after
 // the model is set (pi-adapter-edits.mjs selectionRecord; the bridge applies it,
 // rpc-connection.mjs applySelection). The bridge here is a stub module that records what the
 // adapter sends.
@@ -68,7 +68,7 @@ export function createBridge() {
     },
   };
 }`;
-const records = () => (globalThis as unknown as { rubatoDriverTestRecords: Array<{ type: string; model?: unknown; options?: unknown }> })
+const records = () => (globalThis as unknown as { rubatoDriverTestRecords: Array<{ type: string; model?: unknown; options?: unknown; message?: string }> })
   .rubatoDriverTestRecords;
 
 let savedBridgeModule: string | undefined;
@@ -144,6 +144,17 @@ it.effect("the picker's reasoning effort and Fast reach the bridge after the mod
   assert.isTrue(selection < types.indexOf("prompt"), JSON.stringify(types));
   assert.deepStrictEqual(sent[selection]!.options, options);
 }).pipe(Effect.scoped, Effect.provide(layer)));
+
+for (const tier of ["priority", "ultrafast", "default"]) {
+  it.effect(`speed ${tier} goes through the bridge and only the user's message is prompted`, () => Effect.gen(function* () {
+    const options = [{ id: "serviceTier", value: tier }];
+    const sent = yield* startTurn(options);
+    const requests = sent.filter(({ type }) => type === "rubato_selection" || type === "prompt");
+    assert.deepStrictEqual(requests.map(({ type }) => type), ["rubato_selection", "prompt"]);
+    assert.deepStrictEqual(requests[0]!.options, options);
+    assert.strictEqual(requests[1]!.message, "Hello");
+  }).pipe(Effect.scoped, Effect.provide(layer)));
+}
 
 // A thread on an engine-hosted Antigravity route carries the route's effort as `thought_level`. The
 // record names the model it goes with, so the bridge's connection keeps that effort on the route

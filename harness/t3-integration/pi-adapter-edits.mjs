@@ -825,7 +825,7 @@ export const piAdapterEdits = {
         '  }) => Effect.Effect<string, import("./rpc.ts").PiRpcError>;',
         '  /** Answers T3\'s history handoffs natively (true) or leaves them inline (false). */',
         '  readonly injectHistory?: ProviderAdapter.ProviderAdapterSessionRuntime["injectHistory"];',
-        '  /** One more record after the model and thinking level, for options upstream Pi has no field for. */',
+        '  /** Let the connection handle picker options instead of T3\'s service-tier extension. */',
         '  readonly selectionRecord?: (modelSelection: ModelSelection) => PiRpcRecord | null;',
         '  /**',
         '   * Set when the connection can close without anything being wrong (Rubato: the engine',
@@ -1004,8 +1004,12 @@ export const piAdapterEdits = {
     [
       '        const requestedTier = getModelSelectionStringOptionValue(modelSelection, "serviceTier");\n',
       [
-        '        const extra = options.selectionRecord?.(modelSelection) ?? null;',
-        '        if (extra !== null) yield* request(extra);',
+        '        // Rubato handles speed in the bridge. Without T3\'s extension its slash command starts a chat turn.',
+        '        if (options.selectionRecord) {',
+        '          const extra = options.selectionRecord(modelSelection);',
+        '          if (extra !== null) yield* request(extra);',
+        '          return;',
+        '        }',
         '',
       ].join('\n'),
     ],
