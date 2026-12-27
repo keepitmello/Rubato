@@ -25,10 +25,8 @@ import {
 } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import {
   type WorkingAgent,
-  type WorkingAgentBoard,
   type WorkingAgentGroup,
   workingAgentGroups,
-  workingAgentsBySession,
 } from "@t3tools/shared/rubatoWorkingAgents";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
@@ -55,7 +53,9 @@ import { awaitPrepared, postRubato, rubatoFetch } from "../companions/rubatoHttp
 import { startRoomPoll } from "../companions/roomPoll";
 import { dismissMobileWorkingLeads, useMobileWorkingDismissed } from "./threadListVisibility";
 import {
+  type PhoneWorkingBoard,
   companionIconSvg,
+  createWorkingBoardReader,
   reconcileWorkingAgentRows,
   selectWorkingAgentRows,
   withCompanionWork,
@@ -132,14 +132,14 @@ export function useWorkingAgentsPoll(
       byEnvironment.set(environmentId, [...(byEnvironment.get(environmentId) ?? []), root]);
     }
     if (byEnvironment.size === 0) return;
+    const readBoard = createWorkingBoardReader();
     return startRoomPoll(POLL_MS, async (signal) => {
       const next = new Map<string, readonly WorkingAgent[]>();
       await Promise.allSettled(
         [...byEnvironment].map(async ([environmentId, cwds]) => {
-          const board = await postRubato<WorkingAgentBoard>(
-            environmentId as EnvironmentId, "/rubato/status-board", "read", { cwds }, { timeoutMs: 4_000, signal },
-          );
-          const bySession = workingAgentsBySession(board);
+          const bySession = await readBoard(environmentId, (version) => postRubato<PhoneWorkingBoard>(
+            environmentId as EnvironmentId, "/rubato/status-board", "read", { cwds, version }, { timeoutMs: 4_000, signal },
+          ));
           await askThreads(environmentId as EnvironmentId, [...bySession.keys()], signal).catch(() => undefined);
           for (const [sessionId, agents] of bySession) {
             const thread = threadOfSession.get(threadKey(environmentId, sessionId));

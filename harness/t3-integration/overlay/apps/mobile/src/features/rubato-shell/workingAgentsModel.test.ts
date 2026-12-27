@@ -3,6 +3,7 @@ import { type WorkingAgent, workingAgentsBySession, workingMember } from "@t3too
 
 import {
   companionIconSvg,
+  createWorkingBoardReader,
   reconcileWorkingAgentRows,
   selectWorkingAgentRows,
   withCompanionWork,
@@ -12,6 +13,32 @@ import {
 
 const thread = (key: string) => ({ type: "list-thread", key });
 const shelf = (type: string, count = 1) => ({ type, key: type, count, expanded: true, disabled: false });
+
+it("uses each Mac's last board version without losing rows when nothing changed", async () => {
+  const read = createWorkingBoardReader();
+  const node = { lifecycle: "live", turnOpen: true, model: null, task: null, narration: null, pendingTool: null };
+  const groups = [{ kind: "agents", members: [{ ...node, open: { hostSessionId: "s", agentId: "a" } }] }];
+  const first = await read("mac", async version => {
+    expect(version).toBeUndefined();
+    return { version: "one", groups };
+  });
+  expect(first.get("s")?.[0]?.id).toBe("a");
+  await read("pc", async version => {
+    expect(version).toBeUndefined();
+    return { version: "other", groups: [] };
+  });
+  expect(await read("mac", async version => {
+    expect(version).toBe("one");
+    return { version: "one", unchanged: true };
+  })).toBe(first);
+  expect((await read("mac", async () => ({ version: "two", groups: [] }))).size).toBe(0);
+  // A host without version support always returns a full answer.
+  expect((await read("mac", async () => ({ groups }))).get("s")?.[0]?.id).toBe("a");
+  await read("mac", async version => {
+    expect(version).toBeUndefined();
+    return { groups: [] };
+  });
+});
 
 it("a board change only replaces the affected thread roster and matching lead shelf", () => {
   const base: WorkingAgent = { id: "a", hostSessionId: "s", team: null, name: null, model: null, doing: "read", cwd: null };
