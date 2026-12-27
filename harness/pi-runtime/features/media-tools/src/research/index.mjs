@@ -164,17 +164,18 @@ export function registerResearchTools(pi, jobs = researchJobs(), { platform = pr
 			try {
 				signal?.throwIfAborted();
 				const transcript = ctx.sessionManager.getSessionFile();
+				const ownerSessionId = ctx.sessionManager.getSessionId?.();
 				if (!transcript) {
 					// No saved conversation to bring the result back to (for example an MCP bridge
 					// session), so the caller waits and receives it as this tool's result.
-					const { job, result } = await jobs.run(name, params, ctx.cwd, signal);
+					const { job, result } = await jobs.run(name, params, ctx.cwd, signal, ownerSessionId);
 					return {
 						content: [{ type: "text", text: completion(job, result) }],
 						details: { id: job.id, tool: name, ...result },
 						...(result.ok ? {} : { isError: true }),
 					};
 				}
-				const job = await jobs.submit(transcript, name, params, ctx.cwd, toolCallId, signal);
+				const job = await jobs.submit(transcript, name, params, ctx.cwd, toolCallId, signal, ownerSessionId);
 				return {
 					content: [{ type: "text", text: job.existing
 						? `${label} (${job.id}) was already queued in this conversation. Rubato did not send it again.`

@@ -442,7 +442,7 @@ export async function runEgoBrowserWorker({ acquireApp = acquireEgoApp } = {}) {
 		outcome = { ok: false, error: workerError(error, prompt) };
 	} finally {
 		try {
-			const keepBrowser = outcome?.stopped && dir && existsSync(workerFiles(dir).stop)
+			const keepBrowser = dir && existsSync(workerFiles(dir).stop)
 				&& readFileSync(workerFiles(dir).stop, "utf8") === "keep-browser";
 			await lease?.release({ preserveApp: keepBrowser || outcome?.shutdownConfirmed === false });
 		}

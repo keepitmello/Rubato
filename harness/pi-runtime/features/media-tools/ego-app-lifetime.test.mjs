@@ -59,6 +59,7 @@ function fixture(t) {
 			writeFileSync(${JSON.stringify(ready)}, "");
 			while (!existsSync(${JSON.stringify(done)})) await setTimeout(20);
 			if (${JSON.stringify(mode)} === "failure") throw Error("test provider failed");
+			if (${JSON.stringify(mode)} === "late-takeover") writeFileSync(${JSON.stringify(workerFiles(dir).stop)}, "keep-browser");
 			console.log(JSON.stringify({ type:"agent_end", messages:[{
 				role:"assistant", stopReason:"stop", content:[{ type:"text", text:"done" }],
 			}] }));
@@ -138,6 +139,16 @@ test("stopping an Ego worker for manual takeover preserves the app", async t => 
 	assert.equal(readFileSync(f.log, "utf8"), "boot\n");
 });
 
+test("manual takeover still wins when the provider exits before its next stop poll", async t => {
+	const f = fixture(t);
+	const worker = f.start("late", "late-takeover", "darwin");
+	await ready(worker);
+	worker.finish();
+	await worker.receipt;
+	assert.equal(readFileSync(f.log, "utf8"), "boot\n");
+	assert.equal(existsSync(f.appFile), true);
+});
+
 test("pre-existing app and a replacement process are not closed", async t => {
 	const f = fixture(t);
 	writeFileSync(f.appFile, JSON.stringify({ ...app, fromCli: false }));
@@ -156,6 +167,80 @@ test("pre-existing app and a replacement process are not closed", async t => {
 	await managed.receipt;
 	assert.equal(readFileSync(f.log, "utf8"), "boot\n");
 	assert.equal(existsSync(f.appFile), true);
+});
+
+test("shared Ego reclaims only the departing worker's abandoned agent tabs and bounds lease history", async t => {
+	const f = fixture(t);
+	const spaces = new Map();
+	const finished = [];
+	const AsyncFunction = (async () => {}).constructor;
+	const opts = {
+		env: f.env, platform: "darwin", listApps: async () => [app],
+		quit: () => assert.fail("borrowed app"),
+		runCleanup: async script => {
+			let empty;
+			await new AsyncFunction("listTaskSpaces", "taskSpace", "console", script)(
+				async () => [...spaces.values()],
+				async id => ({
+					tabs: async () => spaces.get(id).tabs,
+					finish: async options => {
+						assert.deepEqual(options, { keep: [] });
+						finished.push(id);
+						spaces.delete(id);
+					},
+				}),
+				{ log: text => { empty = text.endsWith(":true"); } },
+			);
+			return empty;
+		},
+	};
+	const add = async (id, ownership = "agent", openedBy = "agent") => {
+		const lease = await acquireEgoApp(opts);
+		spaces.set(id, { id, name: lease.space, ownership, tabs: [{ openedBy }] });
+		return lease;
+	};
+	const ongoing = await add(1);
+	const abandoned = await add(2);
+	const mixed = await add(3, "agent", "user");
+	const handedOff = await add(4, "user");
+	const takeover = await add(5);
+	const state = () => JSON.parse(readFileSync(join(f.home, ".rubato", "ego-app-lifetime.json"), "utf8"));
+	await abandoned.release();
+	await abandoned.release();
+	assert.deepEqual(finished, [2]);
+	await mixed.release();
+	await handedOff.release();
+	await takeover.release({ preserveApp: true });
+	assert.deepEqual(state().spaces, [ongoing.space]);
+	await ongoing.release();
+	assert.deepEqual(finished, [2, 1]);
+	assert.deepEqual([...spaces.keys()], [3, 4, 5]);
+	assert.deepEqual(state(), { tasks: [], owned: null, spaces: [] });
+});
+
+test("the next release recovers a dead worker's space only in the same Rubato-owned app", async t => {
+	const f = fixture(t);
+	let apps = [];
+	let cleaned;
+	const opts = {
+		env: f.env, platform: "darwin", listApps: async () => apps,
+		boot: async () => { apps = [app]; },
+		canClose: async names => { cleaned = names; return true; },
+		quit: async () => { apps = []; },
+		live: pid => pid === process.pid,
+	};
+	const dead = await acquireEgoApp({ ...opts, pid: -1 });
+	const next = await acquireEgoApp(opts);
+	await next.release();
+	assert.deepEqual(cleaned, [dead.space, next.space]);
+	assert.deepEqual(apps, []);
+
+	apps = [app];
+	const borrowed = await acquireEgoApp({ ...opts, pid: -1 });
+	const current = await acquireEgoApp(opts);
+	await current.release();
+	assert.deepEqual(cleaned, [current.space]);
+	assert.deepEqual(apps, [app]);
 });
 
 test("a hand-off preserves the app; a new task cannot start during the last task's teardown", async t => {

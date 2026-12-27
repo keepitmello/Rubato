@@ -121,20 +121,23 @@ async function bootEgo(env) {
 	return runEgo(`console.log(${JSON.stringify(`${marker}true`)});`, env);
 }
 
-async function canCloseEgo(env, spaces) {
-	// Do not undo a hand-off or close unknown/user-created tabs. Abandoned
-	// spaces from these workers can be left behind on an error or timeout.
-	return runEgo(`
-		const managed = new Set(${JSON.stringify(spaces)});
+function cleanupSpaceScript(names) {
+	// A killed provider cannot run its own finally. Reclaim only its assigned
+	// space, even in a borrowed browser or while another worker is running.
+	return `
+		const names = new Set(${JSON.stringify(names)});
 		const spaces = await listTaskSpaces();
-		let safe = Array.isArray(spaces);
-		for (const space of spaces ?? []) {
-			if (space.ownership !== "agent" || !managed.has(space.name)) { safe = false; break; }
-			const tabs = await (await taskSpace(space.id)).tabs();
-			if (!Array.isArray(tabs) || tabs.some(t => t.openedBy !== "agent")) { safe = false; break; }
+		if (!Array.isArray(spaces)) throw new Error("Cannot inspect Ego task spaces.");
+		for (const space of spaces) {
+			if (!names.has(space.name) || space.ownership !== "agent" || space.id == null) continue;
+			const task = await taskSpace(space.id);
+			const tabs = await task.tabs();
+			if (!Array.isArray(tabs) || tabs.some(t => t.openedBy !== "agent")) continue;
+			await task.finish({ keep: [] });
 		}
-		console.log(${JSON.stringify(marker)} + JSON.stringify(safe));
-	`, env);
+		const remaining = await listTaskSpaces();
+		console.log(${JSON.stringify(marker)} + JSON.stringify(Array.isArray(remaining) && remaining.length === 0));
+	`;
 }
 
 async function quitEgo(app, env, platform, listApps) {
@@ -170,49 +173,57 @@ async function quitEgo(app, env, platform, listApps) {
 export async function acquireEgoApp({
 	env = process.env, platform = process.platform,
 	pid = process.pid, live = isAlive, listApps = () => listEgo(env, platform),
-	boot = () => bootEgo(env), canClose = spaces => canCloseEgo(env, spaces),
+	boot = () => bootEgo(env), runCleanup = script => runEgo(script, env),
+	canClose = names => runCleanup(cleanupSpaceScript(names)),
 	quit = app => quitEgo(app, env, platform, listApps),
 } = {}) {
 	const space = `Rubato-${randomUUID()}`;
 	if (!["darwin", "win32"].includes(platform)) return { space, release: async () => {} };
 	const file = leaseFile(env, platform);
 	const active = state => state.tasks.filter(task => live(task.pid));
-	await withLock(file, platform, async () => {
+	const app = await withLock(file, platform, async () => {
 		const state = await readLease(file);
 		state.tasks = active(state);
-		if (!state.tasks.length) {
-			const before = await listApps();
-			if (!before.some(app => sameProcess(state.owned, app))) {
-				state.owned = null;
-				state.spaces = [];
-			}
-			if (!before.length) {
-				// The vendor CLI starts the browser against the normal signed-in
-				// profile. Track only a single process carrying its bootstrap flag.
-				await boot().catch(() => {});
-				const after = await listApps();
-				if (after.length === 1 && after[0].fromCli) state.owned = after[0];
-			}
+		let apps = await listApps();
+		if (!apps.some(app => sameProcess(state.owned, app))) {
+			state.owned = null;
+			state.spaces = state.tasks.map(task => task.space);
+		}
+		if (!state.tasks.length && !apps.length) {
+			// The vendor CLI starts the browser against the normal signed-in
+			// profile. Track only a single process carrying its bootstrap flag.
+			await boot().catch(() => {});
+			apps = await listApps();
+			if (apps.length === 1 && apps[0].fromCli) state.owned = apps[0];
 		}
 		state.tasks.push({ pid, space });
 		state.spaces.push(space);
 		await saveLease(file, state);
+		return apps.length === 1 ? apps[0] : null;
 	});
 
 	return { space, release: ({ preserveApp = false } = {}) => withLock(file, platform, async () => {
 		const state = await readLease(file);
 		if (!state.tasks.some(task => task.space === space)) return;
 		state.tasks = active(state).filter(task => task.space !== space);
+		const activeSpaces = state.tasks.map(task => task.space);
 		try {
 			if (preserveApp) state.owned = null;
-			if (!state.tasks.length && state.owned) {
+			else if (app) {
 				const apps = await listApps();
-				if (apps.length === 1 && apps[0].fromCli && sameProcess(state.owned, apps[0]) && await canClose(state.spaces)) {
-					await quit(state.owned);
+				if (apps.length === 1 && sameProcess(app, apps[0])) {
+					// A force-killed worker may have left a space in our own app.
+					// Never sweep other workers' spaces in a borrowed browser.
+					const names = sameProcess(state.owned, app)
+						? state.spaces.filter(name => !activeSpaces.includes(name)) : [space];
+					const empty = await canClose(names);
+					if (empty && !state.tasks.length && apps[0].fromCli && sameProcess(state.owned, apps[0])) {
+						await quit(state.owned);
+					}
 				}
-				state.owned = null;
-				state.spaces = [];
 			}
+			if (!state.tasks.length) state.owned = null;
+			state.spaces = activeSpaces;
 		} finally {
 			await saveLease(file, state);
 		}
@@ -221,12 +232,13 @@ export async function acquireEgoApp({
 
 // PiP polls must not be what starts or reopens the app. A capture which has
 // begun is allowed to finish before the last worker shuts the browser down.
-export async function withEgoWorkerFrame(fn, { env = process.env, platform = process.platform, takeover = false } = {}) {
+export async function withEgoWorkerFrame(fn, { env = process.env, platform = process.platform, takeover = false, workerPid } = {}) {
 	if (!["darwin", "win32"].includes(platform)) return fn();
 	const file = leaseFile(env, platform);
 	return withLock(file, platform, async () => {
 		const state = await readLease(file);
-		if (!state.tasks.some(task => isAlive(task.pid)) && !(takeover && (await listEgo(env, platform)).length)) return null;
-		return fn();
+		const lease = state.tasks.find(task => (workerPid == null || task.pid === workerPid) && isAlive(task.pid));
+		if (!lease && !(takeover && (await listEgo(env, platform)).length)) return null;
+		return fn(lease?.space);
 	});
 }

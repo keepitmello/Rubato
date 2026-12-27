@@ -291,7 +291,7 @@ test("workerOnly blocks idle personal Aside capture, excludes personal tabs, rea
   const id = "a".repeat(32);
   const dir = path.join(home, ".rubato", "research", "inline", id);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, "job.json"), JSON.stringify({ id, dir, pid: process.pid, name: "browser_agent", backend: "aside" }));
+  writeFileSync(path.join(dir, "job.json"), JSON.stringify({ id, dir, pid: process.pid, name: "browser_agent", backend: "aside", asideTitle: `Rubato-${id}` }));
   try {
     const seenScripts = [];
     const svc = createBrowserMirrorService({
@@ -299,6 +299,9 @@ test("workerOnly blocks idle personal Aside capture, excludes personal tabs, rea
       platform: "darwin",
       readSettings: () => ({ effectiveBackend: "aside" }),
       execFile: async (_cmd, args) => {
+        const session = { id: "aside-job-1", title: `Rubato-${id}`, activeTabTargetId: "worker-tab-2", status: "running" };
+        if (args[1] === "list") return { stdout: JSON.stringify({ sessions: [session] }) };
+        if (args[1] === "inspect") return { stdout: JSON.stringify({ session }) };
         seenScripts.push(args[2] ?? "");
         return {
           stdout:
@@ -329,10 +332,10 @@ test("workerOnly blocks idle personal Aside capture, excludes personal tabs, rea
     svc.sessionStart({
       id,
       backend: "aside",
-      workerDir: dir,
+      threadId: "mine", workerDir: dir,
       excludeTargetIds: ["personal-tab-1"],
     });
-    const activeFrame = await svc.captureFrame({ backend: "aside", workerOnly: true, force: true });
+    const activeFrame = await svc.captureFrame({ threadId: "mine", sessionId: id, backend: "aside", workerOnly: true, force: true });
     assert.equal(activeFrame.ok, true);
     assert.equal(seenScripts.length, 1);
     assert.match(seenScripts[0], /personal-tab-1/);
@@ -347,11 +350,11 @@ test("workerOnly blocks idle personal Aside capture, excludes personal tabs, rea
     assert.equal(prog.ok, true);
     assert.equal(prog.done, false);
     assert.equal(prog.steps[0]?.summary, "navigate: https://worker.example");
-    assert.equal(svc.getStatus().activeSteps?.[0]?.summary, "navigate: https://worker.example");
+    assert.equal(svc.getStatus({ threadId: "mine" }).activeSteps?.[0]?.summary, "navigate: https://worker.example");
 
     // Once worker-result.json appears on disk, stale running sessions are automatically reaped.
     writeFileSync(path.join(dir, "worker-result.json"), JSON.stringify({ ok: true, model: "agy/gemini-4-neon" }));
-    const after = svc.getStatus();
+    const after = svc.getStatus({ threadId: "mine" });
     assert.equal(after.activeSession, null);
     const progDone = svc.getWorkerProgress({ progressPath });
     assert.equal(progDone.done, true);
@@ -364,4 +367,147 @@ test("workerOnly blocks idle personal Aside capture, excludes personal tabs, rea
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+function scopedWorkers(t, backend, options = {}) {
+  const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), "rubato-scoped-mirror-")));
+  const svc = createBrowserMirrorService({ env: { HOME: home }, platform: "darwin", ...options });
+  t.after(() => { svc.dispose(); rmSync(home, { recursive: true, force: true }); });
+  function start(letter, threadId = letter, pid = process.pid) {
+    const id = letter.repeat(32);
+    const dir = path.join(home, ".rubato", "research", "inline", id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "job.json"), JSON.stringify({
+      dir, id, name: "browser_agent", backend, pid, asideTitle: `Rubato-${id}`, target: ["--host=local"],
+    }));
+    assert.ok(svc.sessionStart({ id, threadId, backend, workerDir: dir, excludeTargetIds: ["personal"] }).ok);
+    return { threadId, sessionId: id, backend, workerOnly: true };
+  }
+  return { home, svc, start };
+}
+
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+
+test("Aside isolates concurrent captures, even with personal and other workers' tabs opened after launch", async t => {
+  const sessions = ["a", "b", "c"].map(letter => ({ id: `session-${letter}`, title: `Rubato-${letter.repeat(32)}`,
+    status: "running", activeTabTargetId: letter, browserBinding: { anchorTargetId: "anchor" } }));
+  const attached = [];
+  const gates = new Map();
+  const { svc, start } = scopedWorkers(t, "aside", {
+    execFile: async (cmd, args) => {
+      assert.equal(cmd, "aside");
+      assert.ok(args.includes("--host=local"));
+      if (args[1] === "list") return { stdout: JSON.stringify({ sessions }) };
+      if (args[1] === "inspect") return { stdout: JSON.stringify({ session: sessions.find(row => row.id === args.at(-1)) }) };
+      const tabs = ["personal", "new-user-tab", "a", "b", "c"].map(targetId => ({ targetId,
+        url: `https://${targetId}.example`, active: targetId === "new-user-tab", focusedWindow: true }));
+      let stdout;
+      const run = new AsyncFunction("listBrowserTabs", "attachBrowserTab", "console", "setTimeout", args.at(-1));
+      await run(() => tabs, async id => {
+        attached.push(id);
+        if (gates.has(id)) await gates.get(id).promise;
+        return { screenshot: () => Buffer.from(id), title: () => id };
+      }, { log: text => { stdout = text; } }, () => {});
+      return { stdout };
+    },
+  });
+  const a = start("a"), b = start("b");
+  assert.equal(svc.getStatus(a).activeSession.id, a.sessionId);
+  assert.deepEqual(svc.getStatus(b).recentSessions.map(session => session.id), [b.sessionId]);
+  assert.equal(svc.getStatus({ threadId: "other" }).activeSession, null);
+  assert.equal(svc.getStatus().activeSession, null);
+  for (const request of [{ ...a, threadId: b.threadId }, { ...b, backend: "ego" }, { workerOnly: true }]) {
+    assert.equal((await svc.captureFrame(request)).ok, false);
+    assert.equal((await svc.sendInput({ ...request, action: "click" })).ok, false);
+    assert.equal((await svc.startRecording(request)).ok, false);
+  }
+  gates.set("a", Promise.withResolvers());
+  const first = svc.captureFrame({ ...a, targetId: "new-user-tab" });
+  const second = await svc.captureFrame(b);
+  assert.equal(second.targetId, "b");
+  assert.deepEqual(second.tabs.map(tab => tab.targetId), ["b"]);
+  gates.get("a").resolve();
+  assert.equal((await first).targetId, "a");
+  assert.equal((await svc.captureFrame(a)).targetId, "a");
+  assert.equal(svc.getStatus(b).latestFrameMeta.targetId, "b");
+  assert.deepEqual(attached.sort(), ["a", "b"]);
+  const c = start("c", "a");
+  assert.equal(svc.getStatus(a).activeSession.id, c.sessionId);
+  const pending = svc.captureFrame(c);
+  await svc.sessionStop({ id: c.sessionId });
+  assert.equal((await pending).ok, false);
+  assert.equal(svc.getStatus(a).activeSession.id, a.sessionId);
+  for (const target of ["personal", "anchor", null, "missing"]) {
+    sessions[0].activeTabTargetId = target;
+    assert.equal((await svc.captureFrame({ ...a, force: true })).ok, false);
+  }
+  assert.deepEqual(attached, ["a", "b"]);
+  await svc.sessionStop({ id: a.sessionId });
+  assert.equal((await svc.captureFrame(a)).ok, false);
+  assert.equal(svc.getStatus(a).latestFrameMeta, null);
+  assert.equal(svc.getStatus(b).activeSession.id, b.sessionId);
+});
+
+test("Ego resolves the exact worker lease, never another space or a user tab, and stops only its owner", async t => {
+  const stopped = [], captured = [];
+  const { home, svc, start } = scopedWorkers(t, "ego", {
+    stopWorkerFn: async dir => { stopped.push(path.basename(dir)); return { stopped: true }; },
+    execFile: async (cmd, args) => {
+      assert.equal(cmd, "ego-browser");
+      const spaces = ["a", "b", "foreign"].map((name, id) => ({ id, name, ownership: "agent" }));
+      const script = args.at(-1).replace(/^import .*;$/gm, "");
+      const run = new AsyncFunction("listTaskSpaces", "taskSpace", "console", "fs", "os", "path", script);
+      let stdout;
+      await run(() => spaces, async id => ({ tabs: async () => [
+        { targetId: "private", openedBy: "user", active: true },
+        { targetId: spaces[id].name, openedBy: "agent", page: { screenshot: () => captured.push(id) } },
+      ] }), { log: text => { stdout = text; } }, { readFileSync: () => Buffer.from("image"), unlinkSync() {} }, os, path);
+      return { stdout };
+    },
+  });
+  const a = start("a"), b = start("b", "b", process.ppid);
+  const lease = path.join(home, ".rubato", "ego-app-lifetime.json");
+  const save = tasks => writeFileSync(lease, JSON.stringify({ tasks }));
+  const other = { pid: process.ppid, space: "b" };
+  save([other]);
+  assert.equal((await svc.captureFrame(a)).ok, false);
+  assert.deepEqual(captured, []);
+  save([other, { pid: process.pid, space: "a" }]);
+  const frame = await svc.captureFrame(a);
+  assert.deepEqual(frame.tabs.map(tab => tab.targetId), ["a"]);
+  assert.deepEqual(captured, [0]);
+  assert.equal((await svc.captureFrame(b)).targetId, "b");
+  const click = await svc.sendInput({ ...a, action: "click" });
+  assert.equal(click.ok, false);
+  assert.deepEqual(stopped, [a.sessionId]);
+  assert.equal(svc.getStatus(b).activeSession.id, b.sessionId);
+  assert.equal(svc.getStatus({ threadId: "a" }).activeSession, null);
+  assert.equal(svc.getStatus(a).takeover, true);
+});
+
+test("recording cannot cross threads and auto-finalizes when its worker ends", async t => {
+  const saved = Promise.withResolvers();
+  const { svc, start } = scopedWorkers(t, "aside", {
+    execFile: async (cmd, args) => {
+      if (cmd === "ffmpeg") {
+        saved.resolve(args.at(-1));
+        return { stdout: "" };
+      }
+      const session = { id: "session-a", title: `Rubato-${"a".repeat(32)}`, activeTabTargetId: "only-a", status: "running" };
+      if (args[1] === "list") return { stdout: JSON.stringify({ sessions: [session] }) };
+      if (args[1] === "inspect") return { stdout: JSON.stringify({ session }) };
+      return { stdout: MARKER + JSON.stringify({ ok: true, targetId: "only-a", base64: TINY_PNG_B64 }) };
+    },
+  });
+  const a = start("a"), b = start("b");
+  assert.equal((await svc.startRecording(a)).ok, true);
+  await svc.captureFrame(a);
+  assert.equal(svc.getStatus(a).recording.active, true);
+  assert.equal(svc.getStatus(b).recording.active, false);
+  assert.equal((await svc.stopRecording({ ...a, threadId: "b" })).ok, false);
+  assert.equal(svc.getStatus(a).recording.active, true);
+  await svc.sessionStop({ id: a.sessionId });
+  assert.match(await saved.promise, /\.mp4$/);
+  assert.equal(svc.getStatus(a).recording.active, false);
+  assert.equal(svc.getStatus(b).activeSession.id, b.sessionId);
 });

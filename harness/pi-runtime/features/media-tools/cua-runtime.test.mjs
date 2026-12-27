@@ -278,7 +278,7 @@ test('an unconfirmed provider exit retains ownership and refuses takeover throug
 	const root = fixture(t), transcript = join(root, 'session.jsonl'), id = 'desktop-job';
 	const dir = join(researchArtifacts(transcript), id);
 	mkdirSync(dir, { recursive: true });
-	writeFileSync(join(dir, 'job.json'), JSON.stringify({ id, backend: 'cua', dir }));
+	writeFileSync(join(dir, 'job.json'), JSON.stringify({ id, name: COMPUTER_USE, backend: 'cua', dir }));
 	const options = { root, dir, timeoutMs: 10000, call: async () => ({}) };
 	const stopped = await withDesktop(options, async (_, onChild) => {
 		onChild(process.pid);

@@ -41,7 +41,7 @@ export function useRubatoChatSurfaces(
       onAddAgents,
       agentsAvailable: thread !== null,
       liveAgentCount: showingAgents ? 0 : agentPanelModel.activeBadgeCount,
-      onAddBrowserMirror: openBrowserMirrorOverlay,
+      onAddBrowserMirror: () => { if (thread) openBrowserMirrorOverlay(thread.environmentId, thread.threadId); },
       browserMirrorAvailable: thread !== null,
     },
   };
@@ -57,7 +57,7 @@ export function RubatoChatHosts({ threadKey, thread, server, embedded }: {
     <>
       <RubatoColdCacheConfirmHost threadKey={threadKey} />
       <RubatoCompanionModelSwitchHost />
-      {!embedded && <RubatoBrowserMirrorOverlay environmentId={thread?.environmentId ?? null} enabled={server} />}
+      {!embedded && server && thread && <RubatoBrowserMirrorOverlay environmentId={thread.environmentId} threadId={thread.threadId} />}
     </>
   );
 }

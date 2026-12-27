@@ -225,7 +225,7 @@ export function RubatoTimelineWorkerCard({
           {isBrowser && !isDone ? (
             <button
               type="button"
-              onClick={openBrowserMirrorOverlay}
+              onClick={() => { if (environmentId) openBrowserMirrorOverlay(environmentId, projectedItem.sourceThreadId); }}
               className="rounded px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               {msg("View", "보기")}

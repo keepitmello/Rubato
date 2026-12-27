@@ -34,24 +34,19 @@ import {
 import { cn } from "~/lib/utils";
 import { subscribeUiLanguage, uiLanguage, uiText } from "~/rubatoI18n";
 import {
-  closeBrowserMirrorOverlay,
   postBrowserMirror,
-  toggleBrowserMirrorMinimized,
-  useBrowserMirrorAutoOpen,
-  useBrowserMirrorOverlayState,
-  type BrowserMirrorBackend,
+  useBrowserMirrorOverlay,
   type BrowserMirrorFrame,
   type BrowserMirrorRecordStopResult,
   type BrowserMirrorStatus,
 } from "../state/rubatoBrowserMirror";
 
 export interface RubatoBrowserMirrorOverlayProps {
-  readonly environmentId: EnvironmentId | null;
-  readonly enabled: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
 }
 
 const FRAME_POLL_RUNNING_MS = 900;
-const FRAME_POLL_IDLE_MS = 2_200;
 const PIP_SIZE = { width: 400, height: 270 };
 const EXPANDED_SIZE = { width: 760, height: 500 };
 const MIN_WIDTH = 300;
@@ -74,17 +69,25 @@ function shortHost(rawUrl?: string): string {
   }
 }
 
-export function RubatoBrowserMirrorOverlay({
-  environmentId,
-  enabled,
-}: RubatoBrowserMirrorOverlayProps) {
-  useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
-  useBrowserMirrorAutoOpen(environmentId, enabled);
-  const overlay = useBrowserMirrorOverlayState();
+export function RubatoBrowserMirrorOverlay(props: RubatoBrowserMirrorOverlayProps) {
+  return <ThreadMirror key={JSON.stringify([props.environmentId, props.threadId])} {...props} />;
+}
 
-  const [status, setStatus] = useState<BrowserMirrorStatus | null>(null);
+function ThreadMirror({ environmentId, threadId }: RubatoBrowserMirrorOverlayProps) {
+  const overlay = useBrowserMirrorOverlay(environmentId, threadId);
+  const { status } = overlay;
+  if (!status?.activeSession) return null;
+  return <WorkerMirror key={status.activeSession.id} environmentId={environmentId} threadId={threadId}
+    overlay={overlay} status={status} />;
+}
+
+function WorkerMirror({ environmentId, threadId, overlay, status }: RubatoBrowserMirrorOverlayProps & {
+  overlay: ReturnType<typeof useBrowserMirrorOverlay>;
+  status: BrowserMirrorStatus;
+}) {
+  useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   const [frame, setFrame] = useState<BrowserMirrorFrame | null>(null);
-  const [backend, setBackend] = useState<BrowserMirrorBackend>("ego");
+  const { id: sessionId, backend } = status.activeSession!;
   const [interactive, setInteractive] = useState(true);
   const [showControls, setShowControls] = useState(false);
   const [urlInput, setUrlInput] = useState("");
@@ -101,65 +104,36 @@ export function RubatoBrowserMirrorOverlay({
 
   const imgRef = useRef<HTMLImageElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const backendRef = useRef<BrowserMirrorBackend>(backend);
-  backendRef.current = backend;
-
   const isRunning = status?.activeSession?.status === "running";
   const isRecording = status?.recording?.active === true;
   const isExpanded = size.width >= 600 || size.height >= 400;
 
-  const refreshStatusAndFrame = useCallback(
-    async (signal?: AbortSignal, forceFrame = false) => {
-      if (!environmentId) return;
-      try {
-        const nextStatus = await postBrowserMirror<BrowserMirrorStatus>(
-          environmentId,
-          "status",
-          {},
-          signal,
-        );
-        if (signal?.aborted) return;
-        setStatus(nextStatus);
-        const eff = nextStatus.effectiveBackend;
-        if (eff !== backendRef.current) {
-          setBackend(eff);
-          backendRef.current = eff;
-        }
-        const nextFrame = await postBrowserMirror<BrowserMirrorFrame>(
-          environmentId,
-          "frame",
-          { backend: backendRef.current, force: forceFrame, workerOnly: true },
-          signal,
-        );
-        if (signal?.aborted) return;
-        setFrame(nextFrame);
-        if (nextFrame.ok && typeof nextFrame.url === "string") {
-          setUrlInput((prev) => (prev ? prev : nextFrame.url ?? ""));
-        }
-      } catch {
-        // Ignore transient poll errors while PiP is open.
-      }
-    },
-    [environmentId],
-  );
+  const refreshFrame = useCallback(async (signal: AbortSignal, force = false) => {
+    try {
+      const next = await postBrowserMirror<BrowserMirrorFrame>(environmentId, "frame",
+        { threadId, sessionId, backend, force, workerOnly: true }, signal);
+      if (signal.aborted) return;
+      setFrame(next);
+      if (next.ok && next.url) setUrlInput((prev) => prev || next.url || "");
+    } catch {
+      if (!signal.aborted) setFrame(null);
+    }
+  }, [environmentId, threadId, sessionId, backend]);
 
-  // Poll frames only while PiP overlay is open (and not minimized).
   useEffect(() => {
-    if (!overlay.open || overlay.minimized || !environmentId) return;
+    if (overlay.minimized) return;
     const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const loop = async () => {
-      await refreshStatusAndFrame(abort.signal, false);
-      if (abort.signal.aborted) return;
-      const delay = isRunning || isRecording ? FRAME_POLL_RUNNING_MS : FRAME_POLL_IDLE_MS;
-      timer = setTimeout(() => void loop(), delay);
+      await refreshFrame(abort.signal);
+      if (!abort.signal.aborted) timer = setTimeout(() => void loop(), FRAME_POLL_RUNNING_MS);
     };
     void loop();
     return () => {
       abort.abort();
-      if (timer !== null) clearTimeout(timer);
+      clearTimeout(timer);
     };
-  }, [overlay.open, overlay.minimized, environmentId, refreshStatusAndFrame, isRunning, isRecording]);
+  }, [overlay.minimized, refreshFrame]);
 
   // Recording elapsed timer.
   useEffect(() => {
@@ -182,13 +156,12 @@ export function RubatoBrowserMirrorOverlay({
         const res = await postBrowserMirror<{ ok: boolean; error?: string }>(
           environmentId,
           "input",
-          { action, backend: backendRef.current, ...payload },
+          { ...payload, action, backend, threadId, sessionId },
         );
         if (!res.ok) {
           console.error("[RubatoBrowserMirrorPanel] input failed", action, res.error);
           setToast({ text: uiText("Could not send browser input. Try again.") });
         }
-        await refreshStatusAndFrame(undefined, true);
       } catch (error) {
         console.error("[RubatoBrowserMirrorPanel] input error", action, error);
         setToast({ text: uiText("Could not send browser input. Try again.") });
@@ -196,22 +169,15 @@ export function RubatoBrowserMirrorOverlay({
         setBusyAction(null);
       }
     },
-    [environmentId, refreshStatusAndFrame],
+    [environmentId, threadId, sessionId, backend],
   );
-
-  const handleToggleBackend = () => {
-    const next: BrowserMirrorBackend = backend === "aside" ? "ego" : "aside";
-    setBackend(next);
-    backendRef.current = next;
-    void sendInput("selectBackend", { backend: next });
-  };
 
   const handleToggleExpand = () => setSize(isExpanded ? PIP_SIZE : EXPANDED_SIZE);
 
   // Only the initiating pointer may move the card. Interruptions (including a
   // lost pointerup outside the window) end the gesture at its last position.
   const gesture = useRef<AbortController | null>(null);
-  useEffect(() => () => gesture.current?.abort(), [overlay.open, overlay.minimized, environmentId]);
+  useEffect(() => () => gesture.current?.abort(), [overlay.minimized, environmentId]);
   const beginDrag = (event: PointerEvent<HTMLDivElement>, resize: boolean) => {
     if (event.button !== 0 || (event.target as Element).closest("button, input")) return;
     const rect = cardRef.current?.getBoundingClientRect();
@@ -289,7 +255,7 @@ export function RubatoBrowserMirrorOverlay({
         const res = await postBrowserMirror<BrowserMirrorRecordStopResult>(
           environmentId,
           "record-stop",
-          {},
+          { threadId, sessionId },
         );
         if (res.ok && res.path) {
           setToast({ text: uiText("Recording saved"), copyPath: res.path });
@@ -298,9 +264,8 @@ export function RubatoBrowserMirrorOverlay({
           setToast({ text: uiText("Could not stop recording. Try again.") });
         }
       } else {
-        await postBrowserMirror(environmentId, "record-start", { backend: backendRef.current });
+        await postBrowserMirror(environmentId, "record-start", { backend, threadId, sessionId });
       }
-      await refreshStatusAndFrame(undefined, false);
     } catch (error) {
       console.error("[RubatoBrowserMirrorPanel] record toggle error", error);
       setToast({
@@ -337,7 +302,6 @@ export function RubatoBrowserMirrorOverlay({
     }
   };
 
-  if (!overlay.open || !environmentId) return null;
 
   const hostLabel = shortHost(frame?.url || urlInput);
   const dataUrl =
@@ -357,7 +321,7 @@ export function RubatoBrowserMirrorOverlay({
         <button
           type="button"
           data-mirror-action="restore"
-          onClick={toggleBrowserMirrorMinimized}
+          onClick={overlay.toggle}
           className="flex items-center gap-2 text-foreground hover:opacity-90"
         >
           <Globe className="size-3.5 text-muted-foreground" />
@@ -370,7 +334,7 @@ export function RubatoBrowserMirrorOverlay({
         </button>
         <button
           type="button"
-          onClick={closeBrowserMirrorOverlay}
+          onClick={overlay.close}
           data-mirror-action="close"
           className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
           title={uiText("Close")}
@@ -444,15 +408,7 @@ export function RubatoBrowserMirrorOverlay({
               <span className="truncate font-medium text-white/90">
                 {hostLabel || uiText("Browser worker")}
               </span>
-              <button
-                type="button"
-                onClick={handleToggleBackend}
-                data-mirror-action="switch-backend"
-                title={uiText("Switch between Aside and Ego")}
-                className="shrink-0 text-white/45 transition-colors hover:text-white/85"
-              >
-                · {backend === "aside" ? "Aside" : "Ego"}
-              </button>
+              <span className="shrink-0 text-white/45">· {backend === "aside" ? "Aside" : "Ego"}</span>
             </div>
 
             <div className="flex shrink-0 items-center gap-0.5">
@@ -526,7 +482,7 @@ export function RubatoBrowserMirrorOverlay({
               </button>
               <button
                 type="button"
-                onClick={toggleBrowserMirrorMinimized}
+                onClick={overlay.toggle}
                 data-mirror-action="minimize"
                 title={uiText("Minimize")}
                 className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
@@ -535,7 +491,7 @@ export function RubatoBrowserMirrorOverlay({
               </button>
               <button
                 type="button"
-                onClick={closeBrowserMirrorOverlay}
+                onClick={overlay.close}
                 data-mirror-action="close"
                 title={uiText("Close")}
                 className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"

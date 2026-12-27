@@ -18,6 +18,7 @@ import {
 	resolveEgoCandidates,
 	resolveWorkerNode,
 } from "./browser-agent-config.mjs";
+import { activeAside, stopOwnedAside } from "./aside-session.mjs";
 import { importHarnessModule } from "../harness-root.mjs";
 let cachedNotifyBrowserMirror;
 async function notifyBrowserMirror(...args) {
@@ -96,7 +97,7 @@ export const researchArtifacts = (sessionFile) => join(`${sessionFile.replace(/\
 // keep their files here and the tool call waits for the result instead.
 export const inlineResearchRoot = () => join(homedir(), ".rubato", "research", "inline");
 
-const activeAside = new Set(["running", "working", "queued", "starting", "waiting", "streaming", "in_progress"]);
+
 const recoverableOutpost = new Set(["submitted_pending", "submit_unknown", "submitted_response_unavailable"]);
 const isId = (id) => typeof id === "string" && /^[\w-]{8,80}$/.test(id);
 const text = (path) => {
@@ -186,6 +187,13 @@ async function packEvidence(run, attachments) {
 	}
 }
 
+async function asideSession(command, job, id) {
+	const { stdout } = await exec("aside", ["session", command, "--json", ...job.target, ...(id ? [id] : [])], {
+		cwd: job.cwd, env: workerEnv("aside"), timeout: 5_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
+	});
+	return JSON.parse(stdout);
+}
+
 export async function prepareResearch(name, params, cwd, run, options = {}) {
 	const readPools = typeof options.readPools === "function" ? options.readPools : defaultReadWorkerPools;
 	if (name === BROWSER_AGENT) {
@@ -242,12 +250,13 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 		}
 		writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 		const asideEffort = params.effort || undefined;
+		const asideTitle = `Rubato-${basename(run)}`;
 		return {
 			command: "aside",
-			args: ["exec", "--json", "--timeout=45m", ...target,
+			args: ["exec", "--json", "--timeout=45m", `--title=${asideTitle}`, ...target,
 				...opt("profile", params.profile), ...opt("effort", asideEffort),
 				...opt("model", params.model), "--", prompt],
-			recovery: { backend: "aside", tier, target },
+			recovery: { backend: "aside", tier, target, asideTitle, ...(params.profile && { asideProfile: params.profile }) },
 		};
 	}
 	if (name === COMPUTER_USE) {
@@ -356,6 +365,22 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 	};
 }
 
+function workerEnv(command) {
+	const env = { ...process.env };
+	delete env.OUTPOST_FORCE;
+	if (process.platform === "win32" && command === "aside") {
+		const pathKey = Object.keys(env).findLast((k) => k.toUpperCase() === "PATH") ?? "PATH";
+		const parts = String(env[pathKey] ?? "").split(";").filter(Boolean);
+		for (const dir of [...asideCliSearchDirs({ platform: "win32", env })].reverse()) {
+			if (existsSync(dir) && !parts.some((p) => p.toLowerCase() === dir.toLowerCase())) {
+				parts.unshift(dir);
+			}
+		}
+		env[pathKey] = parts.join(";");
+	}
+	return env;
+}
+
 // The child retains its output files when the Pi process exits. A reopened
 // conversation can wait for that PID or recover from the original engine receipt.
 function launch(command, args, cwd, stdout, stderr, done, options = {}) {
@@ -363,18 +388,7 @@ function launch(command, args, cwd, stdout, stderr, done, options = {}) {
 	try {
 		const err = openSync(stderr, "w", 0o600);
 		try {
-			const env = { ...process.env };
-			delete env.OUTPOST_FORCE;
-			if (process.platform === "win32" && command === "aside") {
-				const pathKey = Object.keys(env).findLast((k) => k.toUpperCase() === "PATH") ?? "PATH";
-				const parts = String(env[pathKey] ?? "").split(";").filter(Boolean);
-				for (const dir of [...asideCliSearchDirs({ platform: "win32", env })].reverse()) {
-					if (existsSync(dir) && !parts.some((p) => p.toLowerCase() === dir.toLowerCase())) {
-						parts.unshift(dir);
-					}
-				}
-				env[pathKey] = parts.join(";");
-			}
+			const env = workerEnv(command);
 			if (options?.stripElectronNode) {
 				delete env.ELECTRON_RUN_AS_NODE;
 			} else if (command === process.execPath && process.versions?.electron) {
@@ -386,7 +400,7 @@ function launch(command, args, cwd, stdout, stderr, done, options = {}) {
 			child.once("error", (error) => done({ error: error.code ?? error.message }));
 			child.once("close", (code, signal) => done({ code, signal }));
 			child.unref();
-			return child.pid ?? null;
+			return child;
 		} finally { closeSync(err); }
 	} finally { closeSync(out); }
 }
@@ -413,9 +427,10 @@ function asideResult(path, acceptAnswer = () => true) {
 }
 
 function asideId(stderrPath) {
-	// Only accept Aside's session announcement, not incidental IDs in tool logs.
-	const lines = text(stderrPath).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
-	return lines.match(/^\s*(?:aside\s+)?session(?:\s+id)?\s*[:= ]\s*([\w-]{8,80})\s*$/im)?.[1];
+	// Only the initial CLI announcement is authoritative. A later line can be
+	// untrusted tool output.
+	const lines = text(stderrPath).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").trimStart();
+	return lines.split(/\r?\n/, 1)[0].match(/^(?:aside\s+)?session(?:\s+id)?\s*[:= ]\s*([\w-]{8,80})\s*$/i)?.[1];
 }
 
 function geminiTaskResult(path, acceptAnswer = () => true) {
@@ -522,9 +537,13 @@ function outpostResult(job) {
 	return { receipt, outpostId: result.id, status: result.status ?? "unverified_model_or_response" };
 }
 
-export function researchJobs({ start = launch, isAlive = alive, now = Date.now, interval = 1_000, inlineRoot = inlineResearchRoot, notifyMirror = notifyBrowserMirror } = {}) {
+export function researchJobs({ start = launch, isAlive = alive, now = Date.now, interval = 1_000, inlineRoot = inlineResearchRoot, notifyMirror = notifyBrowserMirror, queryAside = asideSession } = {}) {
 	const jobs = new Map();
 	const waiters = new Map();
+	const asideOwners = new WeakMap();
+	const registrations = new WeakMap();
+	const detached = new WeakSet();
+	let generation = 0;
 	let sessionFile;
 	let notify;
 	let timer;
@@ -540,13 +559,41 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 		save(at(job, "job.json"), job);
 		const exitPath = exit(job);
 		const done = (value) => {
-			if (!existsSync(exitPath)) save(exitPath, value);
+			if (existsSync(exitPath)) return;
+			try { save(exitPath, value); }
+			catch (error) { if (error.code !== "ENOENT") throw error; }
+			// Saved jobs outlive their watcher. End a completed preview without
+			// delivering the answer to whichever conversation is open now.
+			if (detached.has(job) && !jobs.has(job.id)) {
+				const parse = job.backend === "ego" ? egoBrowserResult : asideResult;
+				const result = parse(stdout(job), () => value.code === 0);
+				if (job.backend === "ego" || result.ok) stopMirror(job, result);
+			}
 			tick();
 		};
-		job.pid = options
+		const child = options
 			? start(command, args, job.cwd, stdout(job), stderr(job), done, options)
 			: start(command, args, job.cwd, stdout(job), stderr(job), done);
+		job.pid = child?.pid ?? (typeof child === "number" ? child : null);
+		if (job.name === BROWSER_AGENT && job.backend === "aside" && phase === "send") asideOwners.set(job, {});
+		if (asideOwners.has(job)) asideOwners.get(job).client = child;
 		save(at(job, "job.json"), job);
+	}
+
+	async function cancelAside(job) {
+		// Killing `aside exec` only disconnects the CLI. Stop this invocation's session
+		// on its original account/host, never a guessed active tab or a replayed job.
+		const { client } = asideOwners.get(job);
+		try {
+			const sent = asideResult(at(job, "send.stdout"));
+			if (sent.ok) return;
+			await stopOwnedAside(job, queryAside, sent.sessionId);
+		} catch {
+			throw new Error("Aside session shutdown is not confirmed. Wait for it to finish before taking over the browser.");
+		} finally {
+			// ChildProcess tracks exit; never signal a stale numeric PID or the shared app.
+			if (client?.exitCode === null && client.signalCode === null) client.kill();
+		}
 	}
 
 	function advance(job) {
@@ -691,6 +738,21 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			spawnPhase(job, `inspect-${attempt}`, "aside", ["session", "inspect", "--json", ...job.target, id]);
 			return;
 		}
+		const timeoutWithoutId = !id && job.phase === "send" && now() - job.started >= 45 * 60_000;
+		if ((inspecting && result.active) || timeoutWithoutId) {
+			// `aside exec --timeout` stops waiting, not working. Only the live owner
+			// may stop a session; a reopened transcript could refer to a resumed one.
+			const owner = asideOwners.get(job);
+			if (owner && (timeoutWithoutId || result.sessionId === id)) {
+				if (!owner.stop) {
+					owner.stop = cancelAside(job);
+					void owner.stop.then(() => { owner.stopped = true; }, () => { owner.stopped = false; }).then(tick);
+				}
+				if (owner.stopped === undefined) return;
+			}
+			return { ok: false, sessionId: id, stopped: !!owner?.stopped, shutdownConfirmed: !!owner?.stopped,
+				error: "Aside exceeded its recovery deadline." };
+		}
 		return { ok: false, sessionId: id, diagnostic: stderr(job),
 			error: ended?.error ?? "Aside did not return a final answer. No second browser task was started." };
 	}
@@ -707,26 +769,57 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				}
 			} catch (error) {
 				result = { ok: false, error: error.message };
-				save(at(job, "final.json"), result);
+				try { save(at(job, "final.json"), result); } catch { /* Still release the waiter and mirror. */ }
 			}
 			// Drop it before notification, which can synchronously ask about pending work.
 			jobs.delete(id);
-			if (job.name === BROWSER_AGENT && notifyMirror) {
-				void notifyMirror("session-stop", {
-					id: job.id,
-					status: result?.stopped ? "stopped" : result?.ok ? "completed" : "failed",
-					asideSessionId: result?.sessionId ?? job.sessionId,
-					error: result?.error,
-				});
-			}
+			stopMirror(job, result);
 			const waiting = waiters.get(id);
-			if (waiting) { waiters.delete(id); waiting({ job, result }); }
+			if (waiting) { waiters.delete(id); waiting.done({ job, result }); }
 			else notify?.(job, result);
 		}
+		unwatchIfIdle();
+	}
+
+	function unwatchIfIdle() {
 		if (!jobs.size) {
 			clearInterval(timer);
 			timer = undefined;
 		}
+	}
+
+	async function mirror(action, payload) {
+		try { await notifyMirror(action, payload); }
+		catch { /* A disconnected preview must not lose the worker or its receipt. */ }
+	}
+
+	function track(job, params, ownerSessionId) {
+		jobs.set(job.id, job);
+		watch();
+		if (job.name !== BROWSER_AGENT || !notifyMirror) return;
+		registrations.set(job, mirror("session-start", {
+			id: job.id,
+			...(ownerSessionId && { ownerSessionId }),
+			backend: job.backend ?? "aside",
+			prompt: typeof params?.prompt === "string" ? params.prompt : "",
+			workerDir: job.dir,
+			...(job.pid ? { workerPid: job.pid } : {}),
+			...(job.backend === "aside" ? { snapshotTabs: true } : {}),
+		}));
+	}
+
+	function stopMirror(job, result) {
+		if (job.name !== BROWSER_AGENT || !notifyMirror) return;
+		const payload = {
+			id: job.id,
+			status: result?.stopped ? "stopped" : result?.ok ? "completed" : "failed",
+			asideSessionId: result?.sessionId ?? job.sessionId,
+			error: result?.error,
+		};
+		// A fast exit can race the bridge. Order notifications without holding up delivery.
+		const started = registrations.get(job);
+		if (started) void started.then(() => mirror("session-stop", payload));
+		else void mirror("session-stop", payload);
 	}
 
 	function watch() {
@@ -751,13 +844,14 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(missing);
 			}
 			const job = jobs.get(id) ?? json(record);
-			if (job?.id !== id || job.dir !== dir || !["ego", "cua", "aside"].includes(job.backend)) throw new Error(missing);
+			if (job?.id !== id || job.dir !== dir || ![BROWSER_AGENT, COMPUTER_USE].includes(job.name)
+				|| !["ego", "cua", "aside"].includes(job.backend)) throw new Error(missing);
 			// A final error can mean the runner lost its child. Only a receipt, an
 			// explicit shutdown confirmation or a completed Aside answer permits takeover.
 			let result;
 			if (job.backend === "aside") {
 				result = json(final);
-				if (result?.ok !== true) throw new Error("This tool cannot stop a live Aside session. Wait for its completion before taking over the browser.");
+				if (result?.ok !== true && result?.shutdownConfirmed !== true) throw new Error("This tool cannot stop a live Aside session. Wait for its completion before taking over the browser.");
 			} else if (!existsSync(files.result) && existsSync(final)) {
 				result = json(final);
 				if (result?.shutdownConfirmed !== true) result = { shutdownConfirmed: false };
@@ -772,13 +866,13 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 		close() {
 			clearInterval(timer);
 			timer = undefined;
-			for (const [id, waiting] of waiters) {
-				waiting({ job: jobs.get(id), result: { ok: false, error: "The Rubato session closed before the research finished." } });
-			}
-			waiters.clear();
+			generation++;
+			const cleanup = Array.from(waiters.values(), waiting => waiting.cancel());
+			for (const job of jobs.values()) if (job.name === BROWSER_AGENT) detached.add(job);
 			jobs.clear();
 			sessionFile = undefined;
 			notify = undefined;
+			return Promise.all(cleanup);
 		},
 		open(path, deliver, announced = new Set()) {
 			this.close();
@@ -797,7 +891,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			}
 			watch();
 		},
-		async submit(path, name, params, cwd, toolCallId, signal) {
+		async submit(path, name, params, cwd, toolCallId, signal, ownerSessionId) {
 			if (!path || path !== sessionFile) throw new Error("Open a saved Rubato conversation to start research.");
 			const id = (name === DEEP_RESEARCH || name === COMPUTER_USE) && toolCallId
 				? createHash("sha256").update(toolCallId).digest("hex").slice(0, 32) : randomUUID();
@@ -824,74 +918,66 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			}
 			const job = { id, name, dir, cwd, ...request.recovery };
 			spawnPhase(job, "send", request.command, request.args, request.stripElectronNode ? { stripElectronNode: true } : undefined);
-			if (name === BROWSER_AGENT && notifyMirror) {
-				await notifyMirror("session-start", {
-					id,
-					backend: job.backend ?? "aside",
-					prompt: typeof params?.prompt === "string" ? params.prompt : "",
-					workerDir: dir,
-					...(job.pid ? { workerPid: job.pid } : {}),
-					...(job.backend === "aside" ? { snapshotTabs: true } : {}),
-				});
-			}
-			jobs.set(id, job);
-			watch();
+			track(job, params, ownerSessionId);
 			return { id, ...(job.run ? { run: job.run } : {}), ...(job.backend === "aside" ? { backend: job.backend } : {}),
 				...(["ego", "cua", "aside"].includes(job.backend) ? { progress: workerFiles(dir).progress } : {}) };
 		},
 		// For a session without a transcript: run the job and resolve with { job, result }.
-		async run(name, params, cwd, signal) {
+		async run(name, params, cwd, signal, ownerSessionId) {
+			const owner = generation;
 			signal?.throwIfAborted();
 			const id = randomUUID();
 			const dir = join(inlineRoot(), id);
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 			let request;
-			try { request = await prepareResearch(name, params, cwd, dir); signal?.throwIfAborted(); }
+			try {
+				request = await prepareResearch(name, params, cwd, dir);
+				signal?.throwIfAborted();
+				if (owner !== generation) throw new Error("The Rubato session closed before the research started.");
+			}
 			catch (error) { rmSync(dir, { recursive: true, force: true }); throw error; }
 			const job = { id, name, dir, cwd, ...request.recovery };
-			let identity;
-			const outcome = new Promise((done, fail) => {
-				waiters.set(id, done);
-				signal?.addEventListener("abort", () => {
-					if (!waiters.delete(id)) return;
-					jobs.delete(id);
-					if (name === COMPUTER_USE) {
-						void cancelInlineDesktop(dir, identity).then(() => fail(signal.reason), fail);
-						return;
-					}
-					if (name === BROWSER_AGENT && job.backend === "ego") {
-						// In particular, terminating the runner directly on Windows skips
-						// the shared Ego app lease release.
-						const exited = () => Boolean(job.pid) && !isAlive(job.pid);
-						void cancelInlineDesktop(dir, identity, { timeoutMs: 90_000, exited, kind: "Browser" })
-							.then(() => fail(signal.reason), fail);
-						return;
-					}
-					// A browser task nobody waits for should not keep running; an Outpost request
-					// may already be sent, so it finishes on its own receipt.
-					if (name === BROWSER_AGENT && job.pid) {
-						try { process.kill(process.platform === "win32" ? job.pid : -job.pid); } catch { /* already gone */ }
-					}
-					fail(signal.reason);
-				}, { once: true });
-			});
 			spawnPhase(job, "send", request.command, request.args, request.stripElectronNode ? { stripElectronNode: true } : undefined);
-			if ((name === COMPUTER_USE || job.backend === "ego") && job.pid) identity = processIdentity(job.pid);
-			if (name === BROWSER_AGENT && notifyMirror) {
-				// Observe cancellation immediately, even while the local bridge is slow.
-				await Promise.race([outcome, notifyMirror("session-start", {
-					id,
-					backend: job.backend ?? "aside",
-					prompt: typeof params?.prompt === "string" ? params.prompt : "",
-					workerDir: dir,
-					...(job.pid ? { workerPid: job.pid } : {}),
-					...(job.backend === "aside" ? { snapshotTabs: true } : {}),
-				})]);
-				if (!waiters.has(id)) return outcome;
+			let identity;
+			if ((name === COMPUTER_USE || job.backend === "ego") && job.pid) {
+				try { identity = processIdentity(job.pid); }
+				catch { /* Still track the worker; without identity, only cooperative stop is safe. */ }
 			}
-			jobs.set(id, job);
-			watch();
-			return outcome;
+			return new Promise((done, fail) => {
+				const detach = () => signal?.removeEventListener("abort", cancel);
+				async function cancel() {
+					if (!waiters.delete(id)) return;
+					detach();
+					jobs.delete(id);
+					unwatchIfIdle();
+					const result = { ok: false, stopped: name === COMPUTER_USE || name === BROWSER_AGENT, error: signal?.aborted
+						? "The research was cancelled." : "The Rubato session closed before the research finished." };
+					try {
+						if (name === COMPUTER_USE) await cancelInlineDesktop(dir, identity);
+						if (name === BROWSER_AGENT && job.backend === "ego") {
+							// Terminating the outer runner skips shared Ego app lease release on Windows.
+							const exited = () => Boolean(job.pid) && !isAlive(job.pid);
+							await cancelInlineDesktop(dir, identity, { timeoutMs: 90_000, exited, kind: "Browser" });
+						}
+						if (asideOwners.has(job)) await (asideOwners.get(job).stop ?? cancelAside(job));
+					} catch (error) {
+						result.stopped = false;
+						result.error = error.message;
+						result.shutdownConfirmed = false;
+					} finally {
+						if (name === COMPUTER_USE || name === BROWSER_AGENT) {
+								try { save(at(job, "final.json"), result); } catch { /* Still close the preview. */ }
+							}
+						stopMirror(job, result);
+					}
+					if (signal?.aborted) fail(result.shutdownConfirmed === false ? new Error(result.error) : signal.reason);
+					else done({ job, result });
+				}
+				waiters.set(id, { done(value) { detach(); done(value); }, cancel });
+				signal?.addEventListener("abort", cancel, { once: true });
+				track(job, params, ownerSessionId);
+				if (signal?.aborted) void cancel();
+			});
 		},
 	};
 }

@@ -132,7 +132,7 @@ export function buildSubmitPrompt({ targetUrl, quality, runId, packetPath, attac
 	].join("\n");
 }
 
-export function buildBackendPollScript({ conversationId, projectGizmoId, runId, backend }) {
+export function buildBackendPollScript({ conversationId, projectGizmoId, runId, backend, space }) {
 	const pollArg = {
 		conversationId: conversationId || "",
 		projectGizmoId: projectGizmoId || "",
@@ -292,7 +292,7 @@ export function buildBackendPollScript({ conversationId, projectGizmoId, runId, 
 		return [
 			`const pollArg = ${JSON.stringify(pollArg)};`,
 			`const pageEvalFn = ${pageEvalFn.toString()};`,
-			`const task = await taskSpace("deep-research-poll");`,
+			`const task = await taskSpace(${JSON.stringify(space)});`,
 			`try {`,
 			`  const page = await task.newPage();`,
 			`  await page.goto("https://chatgpt.com/");`,
@@ -501,8 +501,8 @@ async function runSubmitViaWorker(opts, runId, targetUrl, isContinuation, signal
 	return { conversationUrl, explicitError, rawAnswer: workerAnswer.slice(0, 1000) };
 }
 
-async function runSinglePoll({ conversationId, projectGizmoId, runId, backend, signal }) {
-	const script = buildBackendPollScript({ conversationId, projectGizmoId, runId, backend });
+async function runSinglePoll({ conversationId, projectGizmoId, runId, backend, space, signal }) {
+	const script = buildBackendPollScript({ conversationId, projectGizmoId, runId, backend, space });
 	if (backend === "ego") {
 		const res = await spawnCollect("ego-browser", ["nodejs"], {
 			input: script,
@@ -518,8 +518,10 @@ async function runSinglePoll({ conversationId, projectGizmoId, runId, backend, s
 	return parsePollOutput(`${res.stdout}\n${res.stderr}`);
 }
 
-async function main() {
-	const opts = parseCliArgs(process.argv.slice(2));
+export async function runDeepResearch({
+	acquireApp = acquireEgoApp, pollOnce = runSinglePoll, argv = process.argv.slice(2),
+} = {}) {
+	const opts = parseCliArgs(argv);
 	let runDir = opts.run;
 	let receiptPath = "";
 	let existing = null;
@@ -547,8 +549,7 @@ async function main() {
 		}
 	}
 
-	const config = loadProjectConfig();
-	const projectUrl = opts.projectUrl || config.projectUrl;
+	const projectUrl = opts.projectUrl || loadProjectConfig().projectUrl;
 	const isContinuation = Boolean(opts.thread && extractConversationId(opts.thread));
 	const targetUrl = isContinuation ? opts.thread : projectUrl;
 	const projectGizmoId = extractProjectGizmoId(projectUrl);
@@ -556,11 +557,11 @@ async function main() {
 
 	const controller = new AbortController();
 	const unwatchStop = watchWorkerStop(runDir, () => controller.abort());
-	let releaseEgo = null;
+	let egoLease;
 
 	try {
 		if (opts.backend === "ego") {
-			releaseEgo = await acquireEgoApp().catch(() => null);
+			egoLease = await acquireApp();
 		}
 
 		let conversationUrl = existing?.conversationUrl || (isContinuation ? targetUrl : "");
@@ -627,11 +628,12 @@ async function main() {
 			const convId = extractConversationId(conversationUrl);
 			let poll = null;
 			try {
-				poll = await runSinglePoll({
+				poll = await pollOnce({
 					conversationId: convId,
 					projectGizmoId,
 					runId,
 					backend: opts.backend,
+					space: egoLease?.space,
 					signal: controller.signal,
 				});
 			} catch (err) {
@@ -719,12 +721,12 @@ async function main() {
 		process.exitCode = 1;
 	} finally {
 		unwatchStop();
-		if (typeof releaseEgo === "function") await releaseEgo().catch(() => {});
+		await egoLease?.release();
 	}
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	main().catch((err) => {
+	runDeepResearch().catch((err) => {
 		process.stderr.write(`${workerError(err)}\n`);
 		process.exitCode = 1;
 	});

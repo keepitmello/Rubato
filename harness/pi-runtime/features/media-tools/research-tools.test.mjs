@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { getEventListeners } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -36,9 +37,11 @@ function fixture(t) {
 	const otherTranscript = join(cwd, "another.jsonl");
 	const calls = [];
 	const pids = new Set();
-	const jobHarness = (notifyMirror = null) => {
+	const jobHarness = (notifyMirror = null, options = {}) => {
 		const harness = researchJobs({
 			notifyMirror,
+			queryAside: () => ({ sessions: [] }),
+			...options,
 			interval: 10,
 			inlineRoot: () => join(cwd, "inline"),
 			isAlive: (pid) => pids.has(pid),
@@ -73,7 +76,8 @@ test("native research tools expose browser_agent and supported-OS computer_use d
 	const rpcHandlers = new Map();
 	const entries = [];
 	const sent = [];
-	const ctx = { cwd, sessionManager: { getSessionFile: () => transcript, getEntries: () => entries } };
+	const mirror = [];
+	const ctx = { cwd, sessionManager: { getSessionFile: () => transcript, getSessionId: () => "pi-owner", getEntries: () => entries } };
 	registerResearchTools({
 		on: (event, cb) => hooks.set(event, cb),
 		registerTool: (value) => tools.set(value.name, value),
@@ -82,7 +86,7 @@ test("native research tools expose browser_agent and supported-OS computer_use d
 			sent.push({ message, options });
 			entries.push({ type: "custom_message", ...message });
 		},
-	}, jobHarness());
+	}, jobHarness((action, payload) => mirror.push({ action, ...payload })));
 	assert.deepEqual([...tools.keys()], [WORKER_STOP, BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, "device_list", "device_open", "device_screenshot", "device_close", "peer_links", "peer_capabilities", "peer_delegate", "peer_task_status", "peer_task_cancel", "peer_thread_read", "peer_thread_send", "peer_projects", "peer_work_location"]);
 	const directNames = new Set([BROWSER_AGENT, ...(computerUseSupportedOnPlatform() ? [COMPUTER_USE] : [])]);
 	for (const tool of tools.values()) {
@@ -108,6 +112,7 @@ test("native research tools expose browser_agent and supported-OS computer_use d
 	const task = "find the source; echo do not run this as shell";
 	const result = await tools.get(BROWSER_AGENT).execute("call-1", { prompt: task, effort: "high" }, undefined, undefined, ctx);
 	assert.equal(result.details.status, "running");
+	assert.equal(mirror[0].ownerSessionId, "pi-owner");
 	assert.doesNotMatch(result.content[0].text, /worker_stop|continue_id/);
 	const stop = () => tools.get(WORKER_STOP).execute("stop", { id: result.details.id });
 	const unsupported = await stop();
@@ -143,7 +148,7 @@ test("stop uses only local, verified receipts, even after reopening a conversati
 	const record = { id, dir, name: COMPUTER_USE, backend: "cua" };
 	put(join(other, "job.json"), { ...record, dir: other });
 	saveWorkerResult(other, { stopped: true });
-	for (const invalid of [null, { ...record, dir: other }, { ...record, id: "wrong-job" }]) {
+	for (const invalid of [null, { ...record, name: undefined }, { ...record, name: DEEP_RESEARCH, backend: "ego" }, { ...record, dir: other }, { ...record, id: "wrong-job" }]) {
 		put(join(dir, "job.json"), invalid);
 		await assert.rejects(jobs.stop(id), /belongs to this conversation/);
 	}
@@ -348,8 +353,8 @@ printf '%s\\n' '${JSON.stringify({ session: { id: asideId, status: "idle" }, ans
 	const previousPath = process.env.PATH;
 	process.env.PATH = `${bin}:${previousPath ?? ""}`;
 	t.after(() => { process.env.PATH = previousPath; });
-	const before = researchJobs({ interval: 10 });
-	const after = researchJobs({ interval: 10 });
+	const before = researchJobs({ interval: 10, notifyMirror: null });
+	const after = researchJobs({ interval: 10, notifyMirror: null });
 	t.after(() => { before.close(); after.close(); });
 	before.open(transcript, () => assert.fail("the original watcher is closed"));
 	const { id } = await before.submit(transcript, BROWSER_AGENT, { prompt: "check persistence" }, cwd);
@@ -359,6 +364,47 @@ printf '%s\\n' '${JSON.stringify({ session: { id: asideId, status: "idle" }, ans
 	await until(() => delivered.length === 1);
 	assert.equal(delivered[0].job.id, id);
 	assert.equal(readFileSync(delivered[0].result.response, "utf8"), "durable answer");
+});
+
+test("inline cancellation stops the exact Aside session and releases the waiting CLI process", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const { cwd } = fixture(t);
+	const bin = join(cwd, "bin");
+	mkdirSync(bin);
+	writeFileSync(join(bin, "aside"), `#!/bin/sh
+if [ "$1" = exec ]; then
+  for arg in "$@"; do case "$arg" in --title=*) echo "\${arg#--title=}" > title;; esac; done
+  echo $$ > pid
+  exec /bin/sleep 20
+fi
+read -r title < title
+case "$2" in
+  list) printf '{"sessions":[{"id":"${asideId}","title":"%s"}]}' "$title"; exit 0;;
+  inspect) printf '{"session":{"id":"${asideId}","title":"%s","status":"running"}}' "$title"; exit 0;;
+  stop) printf '%s\\n' "$@" > command;;
+  *) exit 1;;
+esac
+printf '%s\\n' '${JSON.stringify({ session: { id: asideId, status: "idle" } })}'
+`, { mode: 0o700 });
+	const previousPath = process.env.PATH;
+	process.env.PATH = bin;
+	t.after(() => { process.env.PATH = previousPath; });
+	const jobs = researchJobs({ inlineRoot: () => join(cwd, "inline"), notifyMirror: null });
+	t.after(() => jobs.close());
+	const controller = new AbortController();
+	const task = jobs.run(BROWSER_AGENT, { prompt: "read", account: "u1", host: "local" }, cwd, controller.signal);
+	await until(() => existsSync(join(cwd, "pid")));
+	const pid = Number(readFileSync(join(cwd, "pid"), "utf8"));
+	assert.ok(pid > 1);
+	controller.abort();
+	await assert.rejects(task, { name: "AbortError" });
+	assert.deepEqual(readFileSync(join(cwd, "command"), "utf8").trim().split("\n"),
+		["session", "stop", "--json", "--account=u1", "--host=local", asideId]);
+	await until(() => {
+		try { process.kill(pid, 0); return false; }
+		catch (error) { return error.code === "ESRCH"; }
+	});
 });
 
 function inlineTools(t, notifyMirror) {
@@ -373,7 +419,9 @@ function inlineTools(t, notifyMirror) {
 }
 
 test("a session with no saved transcript waits and returns the browser result", async (t) => {
-	const { calls, tools, ctx } = inlineTools(t);
+	const events = [];
+	const { calls, tools, ctx } = inlineTools(t, (action, payload) => events.push({ action, ...payload }));
+	ctx.sessionManager.getSessionId = () => "bridge-owner";
 	const pending = tools.get(BROWSER_AGENT).execute("call", { prompt: "read the page" }, undefined, undefined, ctx);
 	await until(() => calls.length === 1);
 	put(calls[0].out, { session: { id: asideId, status: "idle" }, answer: "page says hello" });
@@ -382,6 +430,7 @@ test("a session with no saved transcript waits and returns the browser result", 
 	assert.equal(result.isError, undefined);
 	assert.match(result.content[0].text, /browser_agent completed\./);
 	assert.match(result.content[0].text, /page says hello/);
+	assert.equal(events[0].ownerSessionId, "bridge-owner");
 	assert.equal(calls.length, 1);
 });
 
@@ -403,6 +452,181 @@ test("cancelling a waiting browser task does not wait for mirror registration", 
 	abort.abort();
 	const result = await pending;
 	assert.equal(result.isError, true);
+});
+
+test("inline browser completion releases its abort listener and orders mirror teardown after a slow start", async (t) => {
+	const { cwd, calls, jobHarness } = fixture(t);
+	const events = [];
+	let registered;
+	const jobs = jobHarness((action, payload) => {
+		events.push({ action, ...payload });
+		if (action === "session-start") return new Promise(resolve => { registered = resolve; });
+	});
+	const controller = new AbortController();
+	const pending = jobs.run(BROWSER_AGENT, { prompt: "read" }, cwd, controller.signal);
+	await until(() => calls.length === 1);
+	put(calls[0].out, { session: { id: asideId, status: "idle" }, answer: "done" });
+	calls[0].finish();
+	assert.equal((await pending).result.ok, true);
+	assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+	assert.equal(jobs.active, 0);
+	assert.equal(events.length, 1);
+	registered();
+	await until(() => events.length === 2);
+	assert.equal(events[1].action, "session-stop");
+	assert.equal(events[1].id, events[0].id);
+	assert.equal(events[1].status, "completed");
+});
+
+test("a rejected mirror bridge does not lose a worker or register it on another transcript", async (t) => {
+	const { cwd, calls, transcript, otherTranscript, jobHarness } = fixture(t);
+	const jobs = jobHarness(async () => { throw new Error("offline"); });
+	const delivered = [];
+	jobs.open(transcript, (_, result) => delivered.push(result));
+	await jobs.submit(transcript, BROWSER_AGENT, { prompt: "read" }, cwd);
+	calls[0].finish(1);
+	assert.equal(delivered[0].ok, false);
+	assert.equal(jobs.active, 0);
+	const delayed = jobHarness(() => new Promise(() => {}));
+	delayed.open(transcript, () => assert.fail("closed transcript"));
+	await delayed.submit(transcript, BROWSER_AGENT, { prompt: "new task" }, cwd);
+	delayed.open(otherTranscript, () => assert.fail("wrong transcript"));
+	calls[1].finish(1);
+	assert.equal(delayed.active, 0);
+});
+
+test("a detached saved Aside job ends its preview without delivering to the next transcript", async (t) => {
+	const { cwd, transcript, otherTranscript, calls, jobHarness } = fixture(t);
+	const events = [];
+	const jobs = jobHarness((action, payload) => events.push({ action, ...payload }));
+	jobs.open(transcript, () => assert.fail("closed conversation"));
+	const { id } = await jobs.submit(transcript, BROWSER_AGENT, { prompt: "read" }, cwd);
+	jobs.open(otherTranscript, () => assert.fail("wrong conversation"));
+	assert.equal(events.length, 1);
+	put(calls[0].out, { session: { id: asideId, status: "idle" }, answer: "done" });
+	calls[0].finish();
+	await until(() => events.length === 2);
+	assert.equal(events[1].action, "session-stop");
+	assert.equal(events[1].status, "completed");
+	assert.equal(events[1].id, id);
+});
+
+function fakeAside(stops) {
+	return (command, job, id) => {
+		const title = job.asideTitle;
+		if (command === "list") return { sessions: [{ title, id: asideId + job.target[0].slice(-1) }] };
+		if (command === "stop") stops.push([job.target, id, job.cwd]);
+		return { session: { title, id, status: command === "stop" ? "interrupted" : "running" } };
+	};
+}
+
+test("inline Aside abort and close stop only the matched session on its original account and host", async (t) => {
+	const { cwd, calls, jobHarness } = fixture(t);
+	const stops = [], events = [];
+	const jobs = jobHarness((action, payload) => events.push({ action, ...payload }), {
+		queryAside: fakeAside(stops),
+	});
+	const controllers = [new AbortController(), new AbortController()];
+	const tasks = controllers.map((controller, i) => jobs.run(BROWSER_AGENT,
+		{ prompt: "read", account: `u${i}`, host: "local" }, cwd, controller.signal));
+	await until(() => calls.length === 2);
+	controllers[0].abort();
+	await assert.rejects(tasks[0], { name: "AbortError" });
+	assert.equal(jobs.active, 1);
+	assert.deepEqual(stops, [[["--account=u0", "--host=local"], `${asideId}0`, cwd]]);
+	jobs.close();
+	assert.equal((await tasks[1]).result.stopped, true);
+	assert.equal(getEventListeners(controllers[1].signal, "abort").length, 0);
+	assert.deepEqual(stops[1], [["--account=u1", "--host=local"], `${asideId}1`, cwd]);
+	for (const call of calls) call.finish(1);
+	assert.equal(events.length, 4);
+	assert.deepEqual(events.slice(2).map(e => [e.action, e.id, e.status]), events.slice(0, 2).map(e => ["session-stop", e.id, "stopped"]));
+});
+
+test("Aside cancellation refuses ambiguous, unrelated, changed, or wrong-profile sessions", async (t) => {
+	const { cwd, calls, jobHarness } = fixture(t);
+	const stops = [];
+	for (const [i, scenario] of ["missing", "duplicate", "renamed", "profile", "other-id"].entries()) {
+		const jobs = jobHarness(null, { queryAside(command, job, id) {
+			const candidate = { title: job.asideTitle, id: asideId };
+			if (command === "list") return { sessions: scenario === "missing" ? [{ ...candidate, title: "other" }]
+				: scenario === "duplicate" ? [candidate, candidate] : [candidate] };
+			if (command === "stop") stops.push(id);
+			return { session: { ...candidate, status: "running", id: scenario === "other-id" ? "different-session" : id,
+				title: scenario === "renamed" ? "new title" : candidate.title,
+				browserBinding: { profileId: scenario === "profile" ? "other" : "expected" } } };
+		} });
+		const task = jobs.run(BROWSER_AGENT, { prompt: "read", profile: "expected" }, cwd);
+		await until(() => calls.length > i);
+		writeFileSync(calls[i].err, `tool: read page\nSession: ${asideId}\n`);
+		jobs.close();
+		assert.equal((await task).result.shutdownConfirmed, false);
+	}
+	assert.deepEqual(stops, []);
+});
+
+test("saved and inline jobs forward ownerSessionId and bind the CLI title to the exact job UUID", async (t) => {
+	const { cwd, calls, transcript, jobHarness } = fixture(t);
+	const starts = [];
+	const jobs = jobHarness((action, payload) => { if (action === "session-start") starts.push(payload); });
+	jobs.open(transcript, () => {});
+	const params = { prompt: "read", profile: "work" };
+	await jobs.submit(transcript, BROWSER_AGENT, params, cwd, "call", undefined, "saved-owner");
+	const pending = jobs.run(BROWSER_AGENT, params, cwd, undefined, "inline-owner");
+	await until(() => starts.length === 2);
+	assert.deepEqual(starts.map(start => start.ownerSessionId), ["saved-owner", "inline-owner"]);
+	for (const [i, start] of starts.entries()) {
+		const record = JSON.parse(readFileSync(join(start.workerDir, "job.json"), "utf8"));
+		assert.equal(record.asideTitle, `Rubato-${start.id}`);
+		assert.equal(record.asideProfile, params.profile);
+		assert.ok(calls[i].args.includes(`--title=${record.asideTitle}`));
+		calls[i].finish(1);
+	}
+	await pending;
+});
+
+test("an active Aside recovery deadline stops the owned session once but never a recovered transcript", async (t) => {
+	const { cwd, calls, transcript, jobHarness } = fixture(t);
+	let now = 0;
+	const stops = [], results = [];
+	const options = { now: () => now, queryAside: fakeAside(stops) };
+	for (const recovered of [false, true]) {
+		let jobs = jobHarness(null, options);
+		const open = () => jobs.open(transcript, (job, result) => results.push({ job, result }), new Set(results.map(r => r.job.id)));
+		open();
+		await jobs.submit(transcript, BROWSER_AGENT, { prompt: "read", host: "local" }, cwd);
+		const sent = calls.at(-1);
+		const active = { session: { id: asideId, status: "running" } };
+		put(sent.out, active);
+		sent.finish(1);
+		const inspection = calls.at(-1);
+		if (recovered) {
+			jobs.close();
+			jobs = jobHarness(null, options);
+			open();
+		}
+		now += 46 * 60_000;
+		put(inspection.out, active);
+		inspection.finish();
+		await until(() => jobs.active === 0);
+		assert.equal(results.at(-1).result.shutdownConfirmed, !recovered);
+		assert.deepEqual(stops, [[["--host=local"], asideId, cwd]]);
+		jobs.close();
+	}
+});
+
+test("a timed-out Aside CLI without a receipt still releases its own remote session", async t => {
+	const { cwd, transcript, calls, jobHarness } = fixture(t);
+	let now = 0;
+	const stops = [], results = [];
+	const jobs = jobHarness(null, { now: () => now, queryAside: fakeAside(stops) });
+	jobs.open(transcript, (_, result) => results.push(result));
+	await jobs.submit(transcript, BROWSER_AGENT, { prompt: "read", host: "local" }, cwd);
+	now += 46 * 60_000;
+	calls[0].finish(1);
+	await until(() => results.length === 1);
+	assert.equal(results[0].shutdownConfirmed, true);
+	assert.deepEqual(stops, [[["--host=local"], `${asideId}l`, cwd]]);
 });
 
 test("the browser tool steers models to choose a tier instead of guessing raw model IDs", () => {

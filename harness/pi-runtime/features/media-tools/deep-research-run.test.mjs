@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,6 +12,7 @@ import {
 	loadProjectConfig,
 	parseCliArgs,
 	parsePollOutput,
+	runDeepResearch,
 } from "./src/research/deep-research-run.mjs";
 
 test("buildSubmitPrompt targets GPT-6.3 Astra Pro and Max cleanly", () => {
@@ -66,8 +67,9 @@ test("buildBackendPollScript generates valid Aside and ego scripts and parsePoll
 		projectGizmoId: "g-p-12345678",
 		runId: "run12345678",
 		backend: "ego",
+		space: "Rubato-test",
 	});
-	assert.match(egoScript, /taskSpace\("deep-research-poll"\)/);
+	assert.match(egoScript, /taskSpace\("Rubato-test"\)/);
 	assert.match(egoScript, /task\.finish\(\{ keep: \[\] \}\)/);
 
 	const parsed = parsePollOutput(
@@ -79,6 +81,31 @@ test("buildBackendPollScript generates valid Aside and ego scripts and parsePoll
 		modelSlug: "gpt-6.3-astra-wm",
 		responseText: "Hello",
 	});
+});
+
+test("Deep Research polls in its assigned Ego space and releases the lease on success or write failure", async t => {
+	const dir = mkdtempSync(join(tmpdir(), "deep-research-lease-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const receipt = join(dir, "result.json");
+	writeFileSync(receipt, JSON.stringify({ backend: "ego", id: "test", projectUrl: "https://example.test/" }));
+	const events = [];
+	const run = () => runDeepResearch({
+		argv: ["--recover", receipt, "--timeout-ms=1000"],
+		acquireApp: async () => ({
+			space: "Rubato-poll",
+			release: async () => { events.push("release"); },
+		}),
+		pollOnce: async ({ space }) => {
+			events.push(space);
+			return { finished: true, responseText: "answer" };
+		},
+	});
+	await run();
+	assert.equal(readFileSync(join(dir, "response.md"), "utf8"), "answer\n");
+	rmSync(join(dir, "response.md"));
+	mkdirSync(join(dir, "response.md"));
+	await assert.rejects(run(), { code: /^(EISDIR|EPERM|EACCES)$/ });
+	assert.deepEqual(events, ["Rubato-poll", "release", "Rubato-poll", "release"]);
 });
 
 test("loadProjectConfig reads CONSULT_CHATGPT_URL from env file and parseCliArgs handles flags", (t) => {

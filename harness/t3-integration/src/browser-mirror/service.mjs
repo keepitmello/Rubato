@@ -12,6 +12,7 @@ import {
   defaultBackendForPlatform,
   readBrowserAgentSettings,
 } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
+import { activeAside, inspectOwnedAside, stopOwnedAside } from "../../../pi-runtime/features/media-tools/src/research/aside-session.mjs";
 import { withEgoWorkerFrame } from "../../../pi-runtime/features/media-tools/src/research/ego-app-lifetime.mjs";
 import { readWorkerProgressSteps, stopWorker, UNCONFIRMED_SHUTDOWN, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
 import { resolveFfmpegCommand } from "../../../pi-runtime/features/media-tools/src/read-media/ffmpeg.mjs";
@@ -68,8 +69,8 @@ function withLocalBinEnv(baseEnv = process.env, platform = process.platform) {
   return withStandardToolEnv(baseEnv, { platform, extraPathDirs });
 }
 
-export function buildEgoCaptureScript({ targetId = null, spaceId = null } = {}) {
-  const optsJson = JSON.stringify({ targetId, spaceId });
+export function buildEgoCaptureScript({ targetId = null, spaceId = null, spaceName = null } = {}) {
+  const optsJson = JSON.stringify({ targetId, spaceId, spaceName });
   return `
 import fs from "node:fs";
 import os from "node:os";
@@ -80,9 +81,9 @@ const spaces = await listTaskSpaces();
 if (!Array.isArray(spaces) || spaces.length === 0) {
   console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, error: "No active Ego Browser task space yet." }));
 } else {
-  const agentSpaces = spaces.filter((s) => s.ownership === "agent");
+  const agentSpaces = spaces.filter((s) => s.ownership === "agent" && (!opts.spaceName || s.name === opts.spaceName));
   const candidates = opts.spaceId != null
-    ? spaces.filter((s) => s.id === opts.spaceId)
+    ? agentSpaces.filter((s) => s.id === opts.spaceId)
     : [...agentSpaces].reverse();
   let chosen = null;
   let task = null;
@@ -93,7 +94,7 @@ if (!Array.isArray(spaces) || spaces.length === 0) {
       const tabsRes = await t.tabs();
       chosen = s;
       task = t;
-      rawTabs = Array.isArray(tabsRes) ? tabsRes : [];
+      rawTabs = Array.isArray(tabsRes) ? tabsRes.filter(t => !opts.spaceName || t.openedBy === "agent") : [];
       break;
     } catch {
       // Ended or unassigned space; try next candidate.
@@ -115,7 +116,7 @@ if (!Array.isArray(spaces) || spaces.length === 0) {
   if (!tab) {
     console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, spaceId: chosen.id, tabs: [], error: "No open tab in Ego Browser." }));
   } else {
-    const targetPage = tab.page || (await task.pages())[0] || (await task.adopt(tab.page));
+    const targetPage = tab.page || (tab.label && await task.page(tab.label));
     const tmp = path.join(os.tmpdir(), "rubato-ego-frame-" + process.pid + "-" + Date.now() + ".png");
     try {
       const shotPath = await targetPage.screenshot({ path: tmp });
@@ -152,25 +153,26 @@ if (!Array.isArray(spaces) || spaces.length === 0) {
 `.trim();
 }
 
-export function buildEgoInputScript(action, payload = {}, { targetId = null, spaceId = null } = {}) {
-  const optsJson = JSON.stringify({ action, payload, targetId, spaceId });
+export function buildEgoInputScript(action, payload = {}, { targetId = null, spaceId = null, spaceName = null } = {}) {
+  const optsJson = JSON.stringify({ action, payload, targetId, spaceId, spaceName });
   return `
 const opts = ${optsJson};
 const spaces = await listTaskSpaces();
 if (!Array.isArray(spaces) || spaces.length === 0) {
   console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, error: "No active Ego Browser task space." }));
 } else {
-  const agentSpaces = spaces.filter((s) => s.ownership === "agent");
-  const chosen = (opts.spaceId != null ? spaces.find((s) => s.id === opts.spaceId) : null) || agentSpaces[agentSpaces.length - 1] || spaces[spaces.length - 1];
+  const agentSpaces = spaces.filter((s) => s.ownership === "agent" && (!opts.spaceName || s.name === opts.spaceName));
+  const chosen = opts.spaceId != null ? agentSpaces.find((s) => s.id === opts.spaceId) : agentSpaces.at(-1);
+  if (!chosen) throw new Error("No active Ego Browser task space.");
   const task = await taskSpace(chosen.id);
-  const rawTabs = await task.tabs();
+  const rawTabs = (await task.tabs()).filter(t => !opts.spaceName || t.openedBy === "agent");
   const tab = (opts.targetId ? rawTabs.find((t) => String(t.targetId ?? t.label ?? "") === opts.targetId) : null)
     || rawTabs.find((t) => t.active)
     || rawTabs[0];
   if (!tab) {
     console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, error: "No open tab in Ego Browser." }));
   } else {
-    const targetPage = tab.page || (await task.pages())[0] || (await task.adopt(tab.page));
+    const targetPage = tab.page || (tab.label && await task.page(tab.label));
     const p = opts.payload || {};
     switch (opts.action) {
       case "click":
@@ -216,20 +218,20 @@ export function buildAsideCaptureScript({ targetId = null, excludeTargetIds = []
   return `
 const opts = ${optsJson};
 const rawTabs = await listBrowserTabs();
-const list = Array.isArray(rawTabs) ? rawTabs : [];
-const tabs = list.map((t) => ({
+const excluded = new Set(opts.excludeTargetIds);
+const workerList = (Array.isArray(rawTabs) ? rawTabs : []).filter((t) => {
+  const id = String(t.targetId ?? t.id ?? "");
+  return id && !excluded.has(id) && (!opts.targetId || id === opts.targetId);
+});
+const tabs = workerList.map((t) => ({
   targetId: String(t.targetId ?? t.id ?? ""),
   title: String(t.title ?? ""),
   url: String(t.url ?? ""),
   active: Boolean(t.active),
 }));
-const excluded = new Set(Array.isArray(opts.excludeTargetIds) ? opts.excludeTargetIds.map(String) : []);
-const workerList = opts.targetId
-  ? list
-  : list.filter((t) => !excluded.has(String(t.targetId ?? t.id ?? "")));
 const httpTabs = workerList.filter((t) => typeof t.url === "string" && /^https?:/i.test(t.url));
 const ordered = opts.targetId
-  ? list.filter((t) => String(t.targetId ?? t.id ?? "") === opts.targetId)
+  ? workerList
   : [
       ...httpTabs.filter((t) => t.active && t.focusedWindow),
       ...httpTabs.filter((t) => t.active && !t.focusedWindow),
@@ -246,10 +248,14 @@ const candidates = ordered.filter((t) => {
 if (candidates.length === 0) {
   console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, tabs: [], error: excluded.size > 0 ? "Waiting for the worker’s Aside tab…" : "No open tab in Aside Browser." }));
 } else {
-  const withTimeout = (promise, ms) => Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error("attach timeout")), ms)),
-  ]);
+  const withTimeout = async (promise, ms) => {
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("attach timeout")), ms);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
   let captured = null;
   let lastErr = "No responsive tab in Aside Browser.";
   for (const cand of candidates) {
@@ -290,8 +296,8 @@ const opts = ${optsJson};
 const rawTabs = await listBrowserTabs();
 const list = Array.isArray(rawTabs) ? rawTabs : [];
 const httpTabs = list.filter((t) => typeof t.url === "string" && /^https?:/i.test(t.url));
-const preferred = (opts.targetId ? list.find((t) => String(t.targetId ?? t.id ?? "") === opts.targetId) : null)
-  || httpTabs.find((t) => t.active && t.focusedWindow)
+const preferred = opts.targetId ? list.find((t) => String(t.targetId ?? t.id ?? "") === opts.targetId)
+  : httpTabs.find((t) => t.active && t.focusedWindow)
   || httpTabs.find((t) => t.active)
   || httpTabs[httpTabs.length - 1]
   || list[list.length - 1];
@@ -348,15 +354,42 @@ export function createBrowserMirrorService({
   stopWorkerFn = stopWorker,
 } = {}) {
   const sessions = new Map();
-  let activeSessionId = null;
   let autoOpenSeq = 0;
-  let selectedBackendOverride = null;
-  let selectedTargetId = null;
-  let selectedSpaceId = null;
-  let latestFrame = null;
-  let captureInFlight = null;
-  let egoTakeover = false;
-  let lastCaptureError = null;
+  // Never put a frame or an in-flight promise in the public session history.
+  const views = new WeakMap();
+  function newView() {
+    return { latestFrame: null, captureInFlight: null, lastCaptureError: null,
+      selectedBackend: null, selectedTargetId: null, spaceId: null, spaceName: null,
+      recording: { active: false, startedAt: null, frameCount: 0, lastPath: null,
+        lastDurationMs: null, lastFrameCount: 0, lastError: null } };
+  }
+  const manual = newView();
+  const invalid = { ok: false, empty: true, tabs: [], error: "Invalid browser worker." };
+
+  function activeFor(threadId) {
+    return [...sessions.values()].reverse().find(entry => entry.threadId === threadId && entry.status === "running");
+  }
+
+  function resolveView(input) {
+    if (input.threadId === undefined && input.sessionId === undefined && !input.workerOnly) return manual;
+    const entry = sessions.get(input.sessionId);
+    if (!entry?.threadId || entry.threadId !== input.threadId || (input.backend && entry.backend !== input.backend)) return null;
+    reap(entry);
+    const view = views.get(entry);
+    return entry.status === "running" || view?.takeover ? view : null;
+  }
+
+  function finish(entry, status) {
+    const view = views.get(entry);
+    entry.status = status;
+    entry.updatedAt = entry.finishedAt = now();
+    if (!view) return;
+    clearTimeout(view.cacheExpiry);
+    view.latestFrame = null;
+    if (view.recording.active) void stopRecordingView(view).catch(() => {});
+    if (!view.takeover && !view.stopping) views.delete(entry);
+    trimSessions();
+  }
 
   function isPidAlive(pid) {
     if (!Number.isSafeInteger(pid) || pid < 1) return false;
@@ -368,32 +401,39 @@ export function createBrowserMirrorService({
     }
   }
 
-  function reapStaleActiveSession() {
-    const active = activeSessionId ? sessions.get(activeSessionId) : null;
-    if (!active || active.status !== "running") return;
-    const ts = now();
-    const hasResult = Boolean(
-      active.workerDir && (
-        existsSync(workerFiles(active.workerDir).result)
-        || existsSync(path.join(active.workerDir, "final.json"))
-      ),
-    );
-    // Aside exec may exit while jobs.mjs inspects the still-running remote session; only reap ego/cua on PID exit.
-    const pidDead = active.backend !== "aside" && typeof active.workerPid === "number" && !isPidAlive(active.workerPid);
-    const expired = ts - (active.updatedAt ?? active.startedAt ?? ts) > 45 * 60_000;
-    if (hasResult || pidDead || expired) {
-      active.status = "completed";
-      active.updatedAt = ts;
-      active.finishedAt = ts;
-      activeSessionId = null;
-    }
+  function reap(entry) {
+    if (entry.status !== "running" || views.get(entry)?.stopping) return;
+    const done = entry.workerDir && (existsSync(workerFiles(entry.workerDir).result) || existsSync(path.join(entry.workerDir, "final.json")));
+    const dead = entry.workerPid && !isPidAlive(entry.workerPid);
+    if (done || dead || now() - entry.startedAt > 45 * 60_000) finish(entry, "completed");
   }
 
-  function snapshotAsidePersonalTabs(entry) {
+  function asideArgs(job, profile = true) {
+    const target = Array.isArray(job?.target) ? job.target.filter(arg => /^--(?:host|account)=/.test(arg)) : [];
+    return [...target, ...(profile && job?.asideProfile ? [`--profile=${job.asideProfile}`] : [])];
+  }
+
+  async function queryAside(command, job, id) {
+    const { stdout } = await execFile("aside", ["session", command, "--json", ...asideArgs(job, false), ...(id ? [id] : [])], {
+      env: withLocalBinEnv(env, platform), timeout: CAPTURE_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
+    });
+    return JSON.parse(stdout);
+  }
+
+  async function asideTab(entry, job) {
+    const session = await inspectOwnedAside(job, queryAside, entry.asideSessionId);
+    if (!session || !activeAside.has(session.status)) return null;
+    entry.asideSessionId = session.id;
+    const target = session.activeTabTargetId;
+    if (typeof target !== "string" || target === session.browserBinding?.anchorTargetId || entry.excludeTargetIds.includes(target)) return null;
+    return target;
+  }
+
+  function snapshotAsidePersonalTabs(entry, job) {
     if (entry.backend !== "aside") return;
     entry.snapshotState = "pending";
     const script = `const list = await listBrowserTabs(); console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ids: Array.isArray(list) ? list.map((t) => String(t.targetId ?? t.id ?? "")).filter(Boolean) : [] }));`;
-    void execFile("aside", ["repl", "--", script], {
+    void execFile("aside", ["repl", ...asideArgs(job), "--", script], {
       env: withLocalBinEnv(env, platform),
       timeout: 3_500,
       maxBuffer: 2 * 1024 * 1024,
@@ -413,20 +453,6 @@ export function createBrowserMirrorService({
       });
   }
 
-  const recording = {
-    active: false,
-    id: null,
-    dir: null,
-    ext: "jpg",
-    startedAt: null,
-    frameCount: 0,
-    timer: null,
-    lastPath: null,
-    lastDurationMs: null,
-    lastFrameCount: 0,
-    lastError: null,
-  };
-
   function resolveDefaultBackend() {
     try {
       return readSettings({ env, platform }).effectiveBackend ?? defaultBackendForPlatform(platform);
@@ -435,16 +461,8 @@ export function createBrowserMirrorService({
     }
   }
 
-  function resolveEffectiveBackend(requested) {
-    if (requested === "ego" || requested === "aside") return requested;
-    if (selectedBackendOverride === "ego" || selectedBackendOverride === "aside") {
-      return selectedBackendOverride;
-    }
-    const active = activeSessionId ? sessions.get(activeSessionId) : null;
-    if (active && (active.backend === "ego" || active.backend === "aside")) {
-      return active.backend;
-    }
-    return resolveDefaultBackend();
+  function resolveEffectiveBackend(view, requested) {
+    return view.entry?.backend ?? (["ego", "aside"].includes(requested) ? requested : view.selectedBackend ?? resolveDefaultBackend());
   }
 
   function resolveRecordingsDir() {
@@ -458,7 +476,7 @@ export function createBrowserMirrorService({
     const ordered = [...sessions.values()].sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0));
     while (sessions.size > MAX_RECENT_SESSIONS && ordered.length > 0) {
       const oldest = ordered.shift();
-      if (oldest && oldest.id !== activeSessionId) sessions.delete(oldest.id);
+      if (oldest && oldest.status !== "running") sessions.delete(oldest.id);
     }
   }
 
@@ -486,86 +504,87 @@ export function createBrowserMirrorService({
       finishedAt: null,
       error: null,
     };
-    if (input.workerDir != null) {
-      const job = browserJob(entry);
+    const job = browserJob(entry);
+    if (input.workerDir != null || entry.threadId) {
       if (!job || input.backend !== job.backend) return { ok: false, error: "Invalid browser worker." };
       entry.workerPid = job.pid;
     }
+    for (const previous of sessions.values()) reap(previous);
+    if (sessions.get(id)?.status === "running") return invalid;
+    const view = newView();
+    view.entry = entry;
+    view.selectedBackend = backend;
+    views.set(entry, view);
     sessions.set(id, entry);
-    if (backend === "ego") {
-      egoTakeover = false;
-      selectedSpaceId = null;
-    }
-    activeSessionId = id;
-    selectedBackendOverride = backend;
-    autoOpenSeq += 1;
-    latestFrame = null;
+    entry.autoOpenSeq = ++autoOpenSeq;
     trimSessions();
-    if (input.snapshotTabs === true && entry.excludeTargetIds.length === 0) snapshotAsidePersonalTabs(entry);
+    if (entry.threadId && input.snapshotTabs === true && entry.excludeTargetIds.length === 0) snapshotAsidePersonalTabs(entry, job);
     return { ok: true, session: entry, autoOpenSeq };
   }
 
   async function sessionStop(input = {}) {
-    const id = typeof input.id === "string" && input.id.trim() ? input.id.trim() : activeSessionId;
+    const id = typeof input.id === "string" && input.id.trim() ? input.id.trim() : null;
     const entry = id ? sessions.get(id) : null;
-    const ts = now();
     if (entry) {
       if (typeof input.asideSessionId === "string" && input.asideSessionId.trim()) {
         entry.asideSessionId = input.asideSessionId.trim();
       }
       if (input.killBackend === true && entry.status === "running") {
+        const view = views.get(entry);
+        if (!view || view.stopping) return invalid;
+        view.stopping = true;
         try {
           const job = browserJob(entry);
-          if (!job || (job.backend === "ego" && !job.live)) throw new Error("Invalid browser worker.");
+          if (!job?.live) throw new Error("Invalid browser worker.");
           if (entry.backend === "ego") {
             const receipt = await stopWorkerFn(job.dir, { keepBrowser: true });
             if (receipt?.shutdownConfirmed === false) throw new Error(UNCONFIRMED_SHUTDOWN);
-            egoTakeover = receipt?.stopped === true;
+            view.takeover = Boolean(receipt?.stopped && view.spaceName && view.spaceId != null);
           } else {
-            if (!job.sessionId || entry.asideSessionId !== job.sessionId) throw new Error("Cannot stop Aside yet. Wait for the task to finish.");
-            await execFile("aside", ["session", "stop", entry.asideSessionId], {
-              env: withLocalBinEnv(env, platform),
-              timeout: INPUT_TIMEOUT_MS,
-              windowsHide: true,
-            });
+            if (!entry.asideSessionId || !view.latestFrame?.targetId) throw new Error("Cannot stop Aside yet. Wait for the task to finish.");
+            const targetId = view.latestFrame.targetId;
+            await stopOwnedAside(job, queryAside, entry.asideSessionId);
+            view.selectedTargetId = targetId;
+            view.takeover = true;
           }
         } catch (error) {
           return { ok: false, error: error instanceof Error ? error.message : String(error) };
+        } finally {
+          view.stopping = false;
         }
       }
-      entry.status = entry.status === "stopped" ? "stopped" : input.status === "failed"
-        ? "failed"
-        : input.status === "stopped"
-          ? "stopped"
-          : "completed";
-      entry.updatedAt = ts;
-      entry.finishedAt = ts;
       entry.error = typeof input.error === "string" && input.error.trim() ? input.error.trim() : null;
-      if (activeSessionId === entry.id) activeSessionId = null;
-
+      finish(entry, entry.status === "stopped" || input.status === "stopped" ? "stopped" : input.status === "failed" ? "failed" : "completed");
     }
     return { ok: true, session: entry ?? null };
   }
 
-  function getStatus() {
-    reapStaleActiveSession();
-    const activeSession = activeSessionId ? sessions.get(activeSessionId) ?? null : null;
-    const recentSessions = [...sessions.values()]
+  function getStatus(input = {}) {
+    const threadId = input.threadId ?? null;
+    const owned = [...sessions.values()].filter(entry => entry.threadId === threadId);
+    for (const entry of owned) reap(entry);
+    // A stopped worker stays visible only to an already open interactive view.
+    const held = owned.find(entry => entry.id === input.sessionId && views.get(entry)?.takeover);
+    const activeSession = held ?? activeFor(threadId) ?? null;
+    const recentSessions = owned
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
       .slice(0, 8);
+    const view = activeSession ? views.get(activeSession) : threadId ? newView() : manual;
+    const { selectedTargetId, latestFrame, lastCaptureError, recording } = view;
     const activeSteps = activeSession && browserJob(activeSession)
       ? readWorkerProgressSteps(activeSession.workerDir, 8)
       : [];
     return {
       ok: true,
       activeSession,
+      takeover: !!view.takeover,
       activeSteps,
       recentSessions,
       defaultBackend: resolveDefaultBackend(),
-      effectiveBackend: resolveEffectiveBackend(),
-      selectedBackend: selectedBackendOverride,
+      effectiveBackend: resolveEffectiveBackend(view),
+      selectedBackend: view.selectedBackend,
       selectedTargetId,
-      autoOpenSeq,
+      autoOpenSeq: activeSession?.autoOpenSeq ?? 0,
       lastCaptureError,
       latestFrameMeta: latestFrame
         ? {
@@ -673,11 +692,18 @@ export function createBrowserMirrorService({
     };
   }
 
-  async function runCaptureOnce(backend, excludeTargetIds = []) {
+  async function runCaptureOnce(view, backend, spaceName) {
+    const { entry, selectedTargetId, spaceId } = view;
+    if (entry && (view.stopping || (!view.takeover && entry.status !== "running"))) return invalid;
+    if (entry && backend === "ego") {
+      if (view.takeover) spaceName = view.spaceName;
+      if (!spaceName || (view.spaceName && view.spaceName !== spaceName)) return invalid;
+      view.spaceName = spaceName;
+    }
     const runEnv = withLocalBinEnv(env, platform);
     let stdout = "";
     if (backend === "ego") {
-      const script = buildEgoCaptureScript({ targetId: selectedTargetId, spaceId: selectedSpaceId });
+      const script = buildEgoCaptureScript({ targetId: selectedTargetId, spaceId, spaceName });
       const res = await execFile("ego-browser", ["nodejs", "-e", script], {
         env: runEnv,
         timeout: CAPTURE_TIMEOUT_MS,
@@ -686,8 +712,14 @@ export function createBrowserMirrorService({
       });
       stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
     } else {
-      const script = buildAsideCaptureScript({ targetId: selectedTargetId, excludeTargetIds });
-      const res = await execFile("aside", ["repl", "--", script], {
+      const job = entry && browserJob(entry);
+      if (entry && !job) return invalid;
+      const targetId = entry && !view.takeover ? await asideTab(entry, job) : selectedTargetId;
+      if (entry && (!targetId || (!view.takeover && entry.status !== "running"))) {
+        return { ok: false, empty: true, backend, tabs: [], error: "Waiting for the worker’s Aside tab…" };
+      }
+      const script = buildAsideCaptureScript({ targetId, excludeTargetIds: entry?.excludeTargetIds });
+      const res = await execFile("aside", ["repl", ...asideArgs(job), "--", script], {
         env: runEnv,
         timeout: CAPTURE_TIMEOUT_MS,
         maxBuffer: 24 * 1024 * 1024,
@@ -708,7 +740,12 @@ export function createBrowserMirrorService({
         error: typeof parsed.error === "string" ? parsed.error : `Failed to capture ${backend} browser frame.`,
       };
     }
-    if (typeof parsed.spaceId === "number") selectedSpaceId = parsed.spaceId;
+    if (entry && (view.stopping || views.get(entry) !== view)) return invalid;
+    if (entry && !view.takeover) {
+      reap(entry);
+      if (entry.status !== "running") return invalid;
+    }
+    if (typeof parsed.spaceId === "number") view.spaceId = parsed.spaceId;
     const frame = {
       ok: true,
       backend,
@@ -722,13 +759,20 @@ export function createBrowserMirrorService({
       tabs: Array.isArray(parsed.tabs) ? parsed.tabs : [],
       capturedAt: now(),
     };
-    latestFrame = frame;
-    lastCaptureError = null;
-    await appendRecordingFrameIfNeeded(frame);
+    // The short frame cache is only for coalescing polls. Never retain image
+    // bytes after a viewer switches threads or closes an interactive takeover.
+    view.latestFrame = frame;
+    clearTimeout(view.cacheExpiry);
+    view.cacheExpiry = setTimeout(() => {
+      if (view.latestFrame) view.latestFrame = { ...view.latestFrame, base64: undefined };
+    }, FRAME_CACHE_MS);
+    view.cacheExpiry.unref?.();
+    view.lastCaptureError = null;
+    await appendRecordingFrameIfNeeded(view.recording, frame);
     return frame;
   }
 
-  async function appendRecordingFrameIfNeeded(frame) {
+  async function appendRecordingFrameIfNeeded(recording, frame) {
     if (!recording.active || !recording.dir || !frame?.base64) return;
     try {
       const ext = frame.mimeType === "image/png" ? "png" : "jpg";
@@ -742,89 +786,65 @@ export function createBrowserMirrorService({
   }
 
   async function captureFrame(input = {}) {
-    reapStaleActiveSession();
-    const backend = resolveEffectiveBackend(input.backend);
-    if (typeof input.targetId === "string" && input.targetId.trim()) {
-      selectedTargetId = input.targetId.trim();
+    const view = resolveView(input);
+    if (!view) return { ...invalid, backend: input.backend ?? resolveDefaultBackend() };
+    const { entry, latestFrame } = view;
+    const backend = resolveEffectiveBackend(view, input.backend);
+    if (!entry) {
+      view.selectedBackend = backend;
+      if (input.targetId) view.selectedTargetId = input.targetId;
     }
-    if (input.backend === "ego" || input.backend === "aside") {
-      selectedBackendOverride = input.backend;
+    if (entry && backend === "aside" && entry.snapshotState !== "ready") {
+      return { ok: false, empty: true, backend, tabs: [], error: entry.snapshotState === "failed"
+        ? "Mirroring paused because personal Aside tabs cannot be distinguished." : "Checking which Aside tab the worker opened…" };
     }
-    const active = activeSessionId ? sessions.get(activeSessionId) : null;
-    if (backend === "aside" && input.workerOnly === true && (!active || active.status !== "running")) {
-      return {
-        ok: false,
-        empty: true,
-        backend: "aside",
-        tabs: [],
-        error: "No active Aside worker.",
-      };
-    }
-    if (backend === "aside" && input.workerOnly === true && !selectedTargetId && active?.snapshotState !== "ready") {
-      return {
-        ok: false,
-        empty: true,
-        backend: "aside",
-        tabs: [],
-        error: active?.snapshotState === "failed"
-          ? "Mirroring paused because personal Aside tabs cannot be distinguished."
-          : "Checking which Aside tab the worker opened…",
-      };
-    }
-    const excludeTargetIds = backend === "aside" && active?.status === "running" && Array.isArray(active.excludeTargetIds)
-      ? active.excludeTargetIds
-      : [];
-    const force = input.force === true;
-    if (!force && latestFrame && latestFrame.backend === backend && now() - latestFrame.capturedAt < FRAME_CACHE_MS) {
-      return latestFrame;
-    }
-    if (captureInFlight) return captureInFlight;
-    const capture = () => runCaptureOnce(backend, excludeTargetIds);
-    captureInFlight = (backend === "ego" && input.workerOnly === true
-      ? withEgoWorkerFrame(capture, { env, platform, takeover: egoTakeover }).then(frame => frame ?? {
+    if (!input.force && latestFrame?.base64 && latestFrame.backend === backend && now() - latestFrame.capturedAt < FRAME_CACHE_MS) return latestFrame;
+    if (view.captureInFlight) return view.captureInFlight;
+    const capture = space => runCaptureOnce(view, backend, space);
+    view.captureInFlight = (backend === "ego" && entry
+      ? withEgoWorkerFrame(capture, { env, platform, workerPid: entry.workerPid, takeover: view.takeover }).then(frame => frame ?? {
         ok: false, empty: true, backend, tabs: [], error: "No active Ego Browser task space yet.",
-      })
-      : capture())
-      .catch((error) => {
-        const message = error instanceof Error ? error.message : String(error);
-        lastCaptureError = message;
-        return { ok: false, backend, error: message, tabs: latestFrame?.tabs ?? [] };
-      })
-      .finally(() => {
-        captureInFlight = null;
-      });
-    return captureInFlight;
+      }) : capture())
+      .catch(error => {
+        view.lastCaptureError = error instanceof Error ? error.message : String(error);
+        return { ok: false, backend, error: view.lastCaptureError, tabs: [] };
+      }).finally(() => { view.captureInFlight = null; });
+    return view.captureInFlight;
   }
 
   async function sendInput(input = {}) {
+    const view = resolveView(input);
+    if (!view) return invalid;
+    const active = view.entry;
+    if (view.stopping || (view.takeover && !view.latestFrame)) return invalid;
     const action = typeof input.action === "string" ? input.action.trim() : "";
+    if (active && (action === "selectBackend" || action === "selectTab")) return invalid;
     if (!action) return { ok: false, error: "action is required." };
 
     if (action === "selectBackend") {
       if (input.backend === "ego" || input.backend === "aside") {
-        selectedBackendOverride = input.backend;
-        selectedTargetId = null;
-        latestFrame = null;
-        return { ok: true, backend: selectedBackendOverride };
+        view.selectedBackend = input.backend;
+        view.selectedTargetId = null;
+        view.latestFrame = null;
+        return { ok: true, backend: view.selectedBackend };
       }
       return { ok: false, error: "backend must be 'ego' or 'aside'." };
     }
 
     if (action === "selectTab") {
-      selectedTargetId = typeof input.targetId === "string" && input.targetId.trim() ? input.targetId.trim() : null;
-      latestFrame = null;
-      return { ok: true, targetId: selectedTargetId };
+      view.selectedTargetId = typeof input.targetId === "string" && input.targetId.trim() ? input.targetId.trim() : null;
+      view.latestFrame = null;
+      return { ok: true, targetId: view.selectedTargetId };
     }
 
-    const backend = resolveEffectiveBackend(input.backend);
+    const backend = resolveEffectiveBackend(view, input.backend);
 
     if (action === "steer") {
       const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
       if (!prompt) return { ok: false, error: "prompt is required for steer." };
-      const active = activeSessionId ? sessions.get(activeSessionId) : null;
       if (backend === "aside" && active?.asideSessionId) {
         try {
-          await execFile("aside", ["session", "steer", active.asideSessionId, "--", prompt], {
+          await execFile("aside", ["session", "steer", ...asideArgs(browserJob(active), false), active.asideSessionId, "--", prompt], {
             env: withLocalBinEnv(env, platform),
             timeout: INPUT_TIMEOUT_MS,
             windowsHide: true,
@@ -844,7 +864,7 @@ export function createBrowserMirrorService({
 
     // The mirror is not a second controller while a worker is active. Stop first,
     // then refresh the view; never dispatch a click against the pre-stop snapshot.
-    const running = [...sessions.values()].filter((entry) => entry.backend === backend && entry.status === "running");
+    const running = (active ? [active] : [...sessions.values()].filter(entry => !entry.threadId)).filter(entry => entry.backend === backend && entry.status === "running");
     if (running.length) {
       const stopped = await Promise.all(running.map((entry) => sessionStop({ id: entry.id, status: "stopped", killBackend: true })));
       const failed = stopped.find((result) => !result.ok);
@@ -855,7 +875,7 @@ export function createBrowserMirrorService({
     try {
       let stdout = "";
       if (backend === "ego") {
-        const script = buildEgoInputScript(action, input, { targetId: selectedTargetId, spaceId: selectedSpaceId });
+        const script = buildEgoInputScript(action, input, { targetId: view.selectedTargetId, spaceId: view.spaceId, spaceName: view.spaceName });
         const res = await execFile("ego-browser", ["nodejs", "-e", script], {
           env: runEnv,
           timeout: INPUT_TIMEOUT_MS,
@@ -863,15 +883,15 @@ export function createBrowserMirrorService({
         });
         stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
       } else {
-        const script = buildAsideInputScript(action, input, { targetId: selectedTargetId });
-        const res = await execFile("aside", ["repl", "--", script], {
+        const script = buildAsideInputScript(action, input, { targetId: view.selectedTargetId });
+        const res = await execFile("aside", ["repl", ...asideArgs(active && browserJob(active)), "--", script], {
           env: runEnv,
           timeout: INPUT_TIMEOUT_MS,
           windowsHide: true,
         });
         stdout = [res.stdout ?? "", res.stderr ?? ""].filter(Boolean).join("\n");
       }
-      latestFrame = null;
+      view.latestFrame = null;
       const parsed = parseMarkedJson(stdout);
       if (parsed && parsed.ok === false) return parsed;
       return { ok: true, action, backend };
@@ -881,6 +901,10 @@ export function createBrowserMirrorService({
   }
 
   async function startRecording(input = {}) {
+    const view = resolveView(input);
+    if (!view) return invalid;
+    const { recording } = view;
+    if (view.takeover || view.stopping || recording.saving) return invalid;
     if (recording.active) {
       return {
         ok: true,
@@ -891,6 +915,10 @@ export function createBrowserMirrorService({
     }
     const id = randomUUID().slice(0, 8);
     const dir = await mkdtemp(path.join(os.tmpdir(), `rubato-browser-rec-${id}-`));
+    if (recording.active || recording.saving || resolveView(input) !== view) {
+      await rm(dir, { recursive: true, force: true });
+      return invalid;
+    }
     recording.active = true;
     recording.id = id;
     recording.dir = dir;
@@ -899,19 +927,20 @@ export function createBrowserMirrorService({
     recording.frameCount = 0;
     recording.lastError = null;
 
-    const backend = resolveEffectiveBackend(input.backend);
-    const workerOnly = input.workerOnly !== false;
-    void captureFrame({ backend, force: true, workerOnly });
-    recording.timer = setInterval(() => {
-      if (!recording.active) return;
-      void captureFrame({ backend, force: true, workerOnly });
-    }, RECORD_INTERVAL_MS);
+    const capture = () => void captureFrame({ ...input, force: true });
+    capture();
+    recording.timer = setInterval(capture, RECORD_INTERVAL_MS);
     recording.timer.unref?.();
-
     return { ok: true, id, startedAt: recording.startedAt };
   }
 
-  async function stopRecording() {
+  async function stopRecording(input = {}) {
+    const view = resolveView(input);
+    return view ? stopRecordingView(view) : invalid;
+  }
+
+  async function stopRecordingView(view) {
+    const { recording } = view;
     if (!recording.active) {
       return {
         ok: true,
@@ -921,11 +950,21 @@ export function createBrowserMirrorService({
         frameCount: recording.lastFrameCount,
       };
     }
+    recording.saving = true;
+    try {
+      return await saveRecording(view, recording);
+    } finally {
+      recording.saving = false;
+    }
+  }
+
+  async function saveRecording(view, recording) {
     recording.active = false;
     if (recording.timer) {
       clearInterval(recording.timer);
       recording.timer = null;
     }
+    await view.captureInFlight;
     const dir = recording.dir;
     const frameCount = recording.frameCount;
     const startedAt = recording.startedAt ?? now();
@@ -941,7 +980,7 @@ export function createBrowserMirrorService({
 
     const outDir = resolveRecordingsDir();
     await mkdir(outDir, { recursive: true });
-    const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-").slice(0, 19) + "-" + recording.id;
     const mp4Path = path.join(outDir, `browser-agent-${stamp}.mp4`);
     const fps = Math.max(1, Math.min(10, Math.round((frameCount / (durationMs / 1000)) * 10) / 10));
 
@@ -1004,11 +1043,16 @@ export function createBrowserMirrorService({
     startRecording,
     stopRecording,
     dispose() {
-      if (recording.timer) {
+      for (const view of [manual, ...[...sessions.values()].map(entry => views.get(entry))]) {
+        if (!view) continue;
+        const { recording } = view;
+        clearTimeout(view.cacheExpiry);
         clearInterval(recording.timer);
-        recording.timer = null;
+        recording.active = false;
+        if (recording.dir) void rm(recording.dir, { recursive: true, force: true }).catch(() => {});
+        view.latestFrame = null;
       }
-      recording.active = false;
+      sessions.clear();
     },
   };
 }

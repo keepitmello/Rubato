@@ -1,13 +1,13 @@
 export interface BrowserMirrorServiceLike {
   readonly sessionStart: (input?: Record<string, unknown>) => unknown;
   readonly sessionStop: (input?: Record<string, unknown>) => Promise<unknown>;
-  readonly getStatus: () => unknown;
+  readonly getStatus: (input: Record<string, unknown>) => unknown;
   readonly stopDesktopWorker: (input: Record<string, unknown>) => Promise<unknown>;
   readonly getWorkerProgress?: (input?: Record<string, unknown>) => unknown;
   readonly captureFrame: (input?: Record<string, unknown>) => Promise<unknown>;
   readonly sendInput: (input?: Record<string, unknown>) => Promise<unknown>;
   readonly startRecording: (input?: Record<string, unknown>) => Promise<unknown>;
-  readonly stopRecording: () => Promise<unknown>;
+  readonly stopRecording: (input: Record<string, unknown>) => Promise<unknown>;
 }
 
 // Only interactive users may send input: taking over first interrupts running workers.
@@ -20,7 +20,7 @@ export async function dispatchBrowserMirror(service: BrowserMirrorServiceLike, a
   if (bridge && !bridgeMayDispatch(action, body)) throw new Error("Interactive authorization required.");
   switch (action) {
     case "status":
-      return service.getStatus();
+      return service.getStatus(body);
     case "worker-stop":
       return await service.stopDesktopWorker({ progressPath: body.progressPath, locale: body.locale });
     case "worker-progress":
@@ -36,7 +36,7 @@ export async function dispatchBrowserMirror(service: BrowserMirrorServiceLike, a
     case "record-start":
       return await service.startRecording(body);
     case "record-stop":
-      return await service.stopRecording();
+      return await service.stopRecording(body);
     default:
       return { ok: false, error: `Unknown browser-mirror action: ${action}` };
   }

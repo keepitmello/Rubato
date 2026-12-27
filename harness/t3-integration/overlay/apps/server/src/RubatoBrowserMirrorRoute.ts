@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { appThreadOfSession } from "./provider/RubatoPiSessions.ts";
 import { EnvironmentAuth } from "./auth/EnvironmentAuth.ts";
 import { isLocalBridgeAuthorized } from "./RubatoDeviceRoute.ts";
 import { bridgeModuleOf, tryBridge } from "./RubatoMemory.ts";
@@ -67,6 +68,12 @@ export const rubatoBrowserMirrorRouteLayer = Layer.unwrap(
 
         if (isLocalBridgeAuthorized(request) && !bridgeMayDispatch(action, body)) {
           return HttpServerResponse.empty({ status: 401 });
+        }
+        if (action === "session-start") {
+          // Native workers know the Pi session; ACP may already know the app thread.
+          body.threadId = typeof body.ownerSessionId === "string" && body.ownerSessionId
+            ? yield* appThreadOfSession(body.ownerSessionId).pipe(Effect.orElseSucceed(() => null))
+            : null;
         }
         const currentSettings = yield* settings.getSettings.pipe(Effect.option);
         const bridgeModule = Option.isSome(currentSettings)

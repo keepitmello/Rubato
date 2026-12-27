@@ -4,18 +4,49 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { RubatoBrowserMirrorOverlay } from "../RubatoBrowserMirrorPanel";
-import { openBrowserMirrorOverlay, closeBrowserMirrorOverlay } from "~/state/rubatoBrowserMirror";
+import { openBrowserMirrorOverlay } from "~/state/rubatoBrowserMirror";
 
-vi.mock(import("~/state/rubatoBrowserMirror"), async (original) => ({
-  ...(await original()),
-  postBrowserMirror: vi.fn().mockResolvedValue({}),
-}));
+const { request } = vi.hoisted(() => ({ request: vi.fn() }));
+vi.mock("~/state/rubatoHttp", () => ({ postRubato: request }));
+const environmentId = EnvironmentId.make("mirror");
+function mirror(threadId: string) {
+  return <RubatoBrowserMirrorOverlay threadId={threadId} environmentId={environmentId} />;
+}
+function serve(owner: string, id = owner) {
+  request.mockReset().mockImplementation(async (_env, _route, action) => action === "status"
+    ? { ok: true, activeSession: { threadId: owner, id, status: "running", backend: "ego" } }
+    : { ok: true, base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", mimeType: "image/png", title: id });
+}
+
+it("never opens or fetches another thread's frame and keeps dismissal specific to the run", async () => {
+  serve("A", "job-1");
+  await using other = await render(mirror("B"));
+  expect(other.container.querySelector(".fixed")).toBeNull();
+  expect(request.mock.calls.map(args => args[2])).toEqual(["status"]);
+  {
+    await using owner = await render(mirror("A"));
+    await expect.poll(() => owner.container.querySelector("img")?.alt).toBe("job-1");
+    expect(request.mock.calls.filter(args => args[2] === "frame").every(args =>
+      args[3].threadId === "A" && args[3].sessionId === "job-1")).toBe(true);
+    await page.elementLocator(owner.container.querySelector('[data-mirror-action="close"]')!).click();
+  }
+  {
+    await using again = await render(mirror("A"));
+    expect(again.container.querySelector(".fixed")).toBeNull();
+    await act(() => openBrowserMirrorOverlay(environmentId, "B"));
+    expect(again.container.querySelector(".fixed")).toBeNull();
+  }
+  serve("A", "job-2");
+  await using next = await render(mirror("A"));
+  await expect.poll(() => next.container.querySelector("img")?.alt).toBe("job-2");
+  request.mockResolvedValue({ ok: true, activeSession: null });
+  await expect.poll(() => next.container.querySelector(".fixed"), { timeout: 3500 }).toBeNull();
+});
 
 it("keeps the browser mirror in reach after expand, minimize, restore and viewport changes", async () => {
   await page.viewport(1200, 800);
-  openBrowserMirrorOverlay();
-  using _close = { [Symbol.dispose]: closeBrowserMirrorOverlay };
-  await using app = await render(<RubatoBrowserMirrorOverlay enabled={false} environmentId={EnvironmentId.make("mirror")} />);
+  serve("layout");
+  await using app = await render(mirror("layout"));
   await page.elementLocator(app.container.querySelector('[data-mirror-action="expand"]')!).click();
   await page.elementLocator(app.container.querySelector('[data-mirror-action="minimize"]')!).click();
   await page.elementLocator(app.container.querySelector('[data-mirror-action="restore"]')!).click();
@@ -36,9 +67,8 @@ it("keeps the browser mirror in reach after expand, minimize, restore and viewpo
 
 it.each(["blur", "pointercancel"])("ends mirror resizing on %s", async (event) => {
   await page.viewport(1200, 800);
-  openBrowserMirrorOverlay();
-  using _close = { [Symbol.dispose]: closeBrowserMirrorOverlay };
-  await using app = await render(<RubatoBrowserMirrorOverlay enabled={false} environmentId={EnvironmentId.make("mirror")} />);
+  serve(event);
+  await using app = await render(mirror(event));
   const grip = app.container.querySelector('[data-mirror-action="resize"]')!;
   const card = app.container.querySelector(".fixed")!;
   const send = (type: string, clientX: number) => act(() => {
