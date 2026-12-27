@@ -17,7 +17,7 @@ const pin = JSON.parse(readFileSync(fileURLToPath(new URL('../upstream.json', im
 // a release APK and records its arguments; adb is present only when `device` is set. keytool is a
 // stub that writes the keystore; with `keys` the signing folder already holds one.
 const FINGERPRINT = JSON.stringify({ sources: [{ type: 'dir', filePath: '../../node_modules/.pnpm/x@1_abc/node_modules/x', hash: 'h1' }] });
-function run(t, { fail = false, device = false, abis, keys = false, extraEnv, withProfile = false, withCcache = false } = {}) {
+function run(t, { mode = '--apk', fail = false, device = false, abis, keys = false, extraEnv, withProfile = false, withCcache = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'rb-build-android-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'home');
@@ -101,7 +101,7 @@ exit 0`);
 [ "$4" = resolve-activity ] && printf 'priority=0 preferredOrder=0\\r\\ncom.example.rubato/.MainActivity\\r\\n'
 exit 0`);
 
-  const result = spawnSync('bash', [buildAndroid, '--apk'], {
+  const result = spawnSync('bash', [buildAndroid, mode], {
     encoding: 'utf8',
     env: {
       ...process.env,
@@ -128,7 +128,7 @@ test('an APK build keeps the APK and its log, and no native tree', (t) => {
   assert.ok(existsSync(path.join(out, 'Rubato.apk')));
   assert.ok(existsSync(path.join(out, 'android.log')));
   assert.ok(!existsSync(android), 'android/ is removed');
-  assert.match(gradle, new RegExp(`^assembleRelease -PreactNativeArchitectures=${hostAbi} `));
+  assert.match(gradle, new RegExp(`^:app:assembleRelease -PreactNativeArchitectures=${hostAbi} `));
   assert.match(install, new RegExp(`--os=${process.platform}`));
   assert.match(result.stdout, /^apk: .+Rubato\.apk$/m);
   // LiveKit Android PR #474 patch is applied before fingerprinting and Gradle.
@@ -247,6 +247,45 @@ test('CI Gradle flags (--build-cache, --profile, -PrubatoCcache) pass through an
   assert.match(result.stderr, /:app:compileReleaseKotlin/);
 });
 
+test('warming compiles native and JVM dependencies without creating a key or exporting an APK', (t) => {
+  const { result, out, gradle, adb, signing, keytool } = run(t, {
+    mode: '--warm-cache', device: true, withCcache: true,
+    extraEnv: { RUBATO_GRADLE_BUILD_CACHE: '1', RUBATO_ANDROID_CCACHE: '1' },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(gradle, /^:app:mergeReleaseNativeLibs :app:compileReleaseJavaWithJavac /);
+  assert.match(gradle, /--build-cache/);
+  assert.match(gradle, /-PrubatoCcache=/);
+  assert.doesNotMatch(gradle, /rubatoSigning|assembleRelease/);
+  assert.equal(keytool, '');
+  assert.equal(adb, '');
+  assert.ok(!existsSync(signing));
+  for (const name of ['Rubato.apk', 'Rubato.json']) assert.ok(!existsSync(path.join(out, name)));
+});
+
 test('the build script stays executable', () => {
   assert.ok(statSync(buildAndroid).mode & 0o100);
+});
+
+test('the default branch warms the same narrow Android cache tags restore', async () => {
+  const { createRequire } = await import('node:module');
+  const yaml = createRequire(new URL('../../pi-server/package.json', import.meta.url))('yaml');
+  const load = (file) => yaml.parse(readFileSync(new URL(`../../../.github/${file}`, import.meta.url), 'utf8'));
+  const warm = load('workflows/android-cache-warm.yml');
+  const job = warm.jobs['warm-android'];
+  const release = load('workflows/desktop-release.yml').jobs['build-android'];
+  assert.deepEqual(warm.on.push.branches, ['rubato/base']);
+  assert.match(job.if, /github.ref == 'refs\/heads\/rubato\/base'/);
+  assert.doesNotMatch(JSON.stringify(job), /secrets\.|--apk|upload-artifact/);
+  assert.ok(job.steps.some(step => step.run?.includes('build-android.sh --warm-cache')));
+  const setup = (j) => j.steps.find(step => step.id === 'android-setup').uses;
+  assert.equal(setup(job), setup(release));
+  const save = (j) => j.steps.find(step => step.uses?.endsWith('/android-release-save'));
+  assert.deepEqual(save(job).with, save(release).with);
+  assert.match(save(release).if, /github.ref == 'refs\/heads\/rubato\/base'/);
+  const action = load('actions/android-release-setup/action.yml');
+  const paths = action.runs.steps.find(step => step.id === 'paths').run;
+  assert.deepEqual(paths.match(/\$HOME\/[^"\n]+/g), ['$HOME/.gradle/caches/build-cache-1', '$HOME/.cache/ccache']);
+  const key = action.runs.steps.find(step => step.id === 'restore').with.key;
+  for (const file of warm.on.push.paths) assert.ok(key.includes(file));
 });

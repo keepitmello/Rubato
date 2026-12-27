@@ -1,0 +1,31 @@
+name: Save Android compiler outputs
+description: Bound Gradle task outputs before sharing cache space with desktop and iOS.
+inputs:
+  path:
+    description: Paths used by android-release-setup
+    required: true
+  key:
+    description: Primary key used by android-release-setup
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Limit Gradle outputs on the disposable hosted runner
+      shell: python
+      run: |
+        from pathlib import Path
+        # Gradle's local build cache stores one independent file per task key.
+        # Keep small reusable outputs ahead of large single-use app bundles.
+        cache = Path.home() / '.gradle/caches/build-cache-1'
+        remaining = 256 * 1024 * 1024
+        entries = (p for p in cache.glob('*') if p.is_file() and not p.is_symlink() and '.' not in p.name)
+        for entry in sorted(entries, key=lambda p: p.stat().st_size):
+            size = entry.stat().st_size
+            if size > remaining:
+                entry.unlink()
+            else:
+                remaining -= size
+    - uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}

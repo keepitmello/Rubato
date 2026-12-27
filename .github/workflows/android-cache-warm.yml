@@ -1,0 +1,68 @@
+name: Warm Android release compiler caches
+
+# A tag cannot see a previous tag's cache. Compile on the default branch only,
+# without signing secrets, and leave APK packaging to desktop-release.yml.
+on:
+  push:
+    branches: [rubato/base]
+    paths:
+      - 'harness/t3-integration/upstream.json'
+      - 'harness/t3-integration/mobile/deps-lock.json'
+      - 'harness/t3-integration/mobile/deps-edits.mjs'
+      - 'harness/t3-integration/mobile/rubato-android.gradle'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-cache-warm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm-android:
+    if: ${{ github.ref == 'refs/heads/rubato/base' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      T3_UPSTREAM_REPO: https://github.com/pingdotgg/t3code.git
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.14.0'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - id: android-setup
+        uses: ./.github/actions/android-release-setup
+      - id: pnpm
+        if: ${{ steps.android-setup.outputs.cache-hit != 'true' }}
+        run: |
+          echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+          echo "pin=$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        if: ${{ steps.android-setup.outputs.cache-hit != 'true' }}
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: ${{ runner.os }}-pnpm-${{ steps.pnpm.outputs.pin }}
+          restore-keys: ${{ runner.os }}-pnpm-
+      - name: Compile Android dependencies
+        if: ${{ steps.android-setup.outputs.cache-hit != 'true' }}
+        env:
+          RUBATO_ANDROID_ABIS: arm64-v8a
+          RUBATO_GRADLE_BUILD_CACHE: '1'
+          RUBATO_ANDROID_CCACHE: '1'
+        run: bash harness/t3-integration/mobile/build-android.sh --warm-cache
+      - uses: ./.github/actions/android-release-save
+        if: ${{ steps.android-setup.outputs.cache-hit != 'true' }}
+        with:
+          path: ${{ steps.android-setup.outputs.cache-path }}
+          key: ${{ steps.android-setup.outputs.cache-key }}

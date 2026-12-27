@@ -4,6 +4,8 @@
 #   build-android.sh --apk     release APK, signed with Rubato's key and installed on the running
 #                              emulator or connected device when adb sees one
 #
+#   build-android.sh --warm-cache   compile release dependencies without keys or packaging
+#
 # Runs on macOS and on Windows (Git Bash). It builds in its own tree ($RUBATO_T3_MOBILE, default
 # ~/.rubato/t3-mobile): a git worktree of the desktop's T3 checkout at the pin, shared with
 # build-ios.sh. The desktop's ~/.rubato/t3-source is never touched.
@@ -23,7 +25,12 @@ T3_MOBILE="${RUBATO_T3_MOBILE:-$HOME/.rubato/t3-mobile}"
 out="$HOME/.rubato/t3-mobile-build"
 keys="${RUBATO_ANDROID_SIGNING:-$HOME/.rubato/signing/android}"
 MODE="${1:-}"
-case "$MODE" in --apk) ;; *) printf 'usage: build-android.sh --apk\n' >&2; exit 2 ;; esac
+# An unqualified assembleRelease also assembles standalone AARs for every library.
+case "$MODE" in
+  --apk) targets=(:app:assembleRelease) ;;
+  --warm-cache) targets=(:app:mergeReleaseNativeLibs :app:compileReleaseJavaWithJavac) ;;
+  *) printf 'usage: build-android.sh --apk | --warm-cache\n' >&2; exit 2 ;;
+esac
 # RUBATO_ANDROID gives the app Rubato's id and icons (shell-edits.mjs keeps them out of every other build).
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 EXPO_NO_GIT_STATUS=1 APP_VARIANT=production LANG=en_US.UTF-8 \
   RUBATO_ANDROID=1
@@ -43,7 +50,7 @@ pnpm_run() { if command -v corepack >/dev/null 2>&1; then corepack pnpm "$@"; el
 sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d' ' -f1; }
 
 # Rubato's signing key, made once. Losing it means every phone reinstalls the app to take a new build.
-if [ ! -f "$keys/keystore.properties" ]; then
+if [ "$MODE" = --apk ] && [ ! -f "$keys/keystore.properties" ]; then
   mkdir -p "$keys"; chmod 700 "$keys"
   pass="$(node -e "process.stdout.write(require('crypto').randomBytes(24).toString('hex'))")"
   "$JAVA_HOME/bin/keytool" -genkeypair -noprompt -keystore "$(np "$keys/rubato-release.jks")" -storetype PKCS12 \
@@ -120,7 +127,10 @@ printf '\n' >> android/app/proguard-rules.pro
 cat "$HERE/rubato-proguard-rules.pro" >> android/app/proguard-rules.pro
 printf '\napply from: "%s"\n' "$(np "$HERE/rubato-android.gradle")" >> android/settings.gradle
 version_code="$(( $(date +%s) / 60 ))"
-gradle_extra+=(-PrubatoVersionCode="$version_code" -PrubatoSigning="$(np "$keys/keystore.properties")")
+gradle_extra+=(-PrubatoVersionCode="$version_code")
+if [ "$MODE" = --apk ]; then
+  gradle_extra+=(-PrubatoSigning="$(np "$keys/keystore.properties")")
+fi
 if [ "${RUBATO_ANDROID_CCACHE:-}" = 1 ] && command -v ccache >/dev/null 2>&1; then
   gradle_extra+=(-PrubatoCcache="$(np "$(command -v ccache)")")
 fi
@@ -175,7 +185,7 @@ mkdir -p "$out"
 gradlew=./gradlew; [ "$windows" = 1 ] && gradlew=./gradlew.bat
 run_gradle_release() {
   local extra=("$@")
-  (cd android && "$gradlew" assembleRelease -PreactNativeArchitectures="$abis" ${gradle_extra[@]+"${gradle_extra[@]}"} ${extra[@]+"${extra[@]}"} --no-daemon \
+  (cd android && "$gradlew" "${targets[@]}" -PreactNativeArchitectures="$abis" ${gradle_extra[@]+"${gradle_extra[@]}"} ${extra[@]+"${extra[@]}"} --no-daemon \
     > "$out/android.log" 2>&1)
 }
 is_transient_gradle_failure() {
@@ -202,13 +212,14 @@ for attempt in $(seq 1 "$gradle_attempts"); do
   break
 done
 if [ "$gradle_ok" -ne 1 ]; then
-  printf '[build-android] gradlew assembleRelease failed after %ss\n' "$(( $(date +%s) - t_gradle_start ))" >&2
+  printf '[build-android] gradlew %s failed after %ss\n' "${targets[*]}" "$(( $(date +%s) - t_gradle_start ))" >&2
   preserve_gradle_diagnostics
   grep -E 'FAILURE|error:|What went wrong|\* What|e: ' "$out/android.log" | tail -30
   exit 1
 fi
-printf '[build-android] gradlew assembleRelease finished in %ss\n' "$(( $(date +%s) - t_gradle_start ))" >&2
+printf '[build-android] gradlew %s finished in %ss\n' "${targets[*]}" "$(( $(date +%s) - t_gradle_start ))" >&2
 preserve_gradle_diagnostics
+if [ "$MODE" = --warm-cache ]; then exit 0; fi
 apk="$out/Rubato.apk"
 cp android/app/build/outputs/apk/release/app-release.apk "$apk"
 APK="$(np "$apk")" CODE="$version_code" RUNTIME="$runtime" SHA="$(sha256 "$apk")" node -e '

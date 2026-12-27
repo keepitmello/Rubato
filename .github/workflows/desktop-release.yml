@@ -661,62 +661,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup ccache for Android NDK C/C++ builds
+      - name: Prepare Android build and restore compiler caches
+        id: android-setup
         if: ${{ needs.preflight.outputs.carry_android_from == '' }}
-        shell: bash
-        run: |
-          command -v ccache >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ccache)
-          mkdir -p "$HOME/.cache/ccache"
-          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
-          echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
-          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
-          echo "CCACHE_NOHASHDIR=true" >> "$GITHUB_ENV"
-          echo "CCACHE_BASEDIR=${RUNNER_TEMP}/t3-mobile" >> "$GITHUB_ENV"
-          ccache -z || true
-
-      - name: Restore Android Gradle and NDK ccache caches
-        id: restore-gradle
-        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-            ~/.android/build-cache
-            ~/.cache/ccache
-          key: android-gradle-ccache-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/build-android.sh', 'harness/t3-integration/mobile/rubato-android.gradle', 'harness/t3-integration/mobile/deps-lock.json') }}
-          restore-keys: |
-            android-gradle-ccache-${{ needs.preflight.outputs.t3_pin }}-
-            android-gradle-${{ needs.preflight.outputs.t3_pin }}-
-            android-gradle-ccache-
-            android-gradle-
-
-      - name: Install missing Android SDK components
-        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
-        shell: bash
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || command -v sdkmanager)"
-          test -x "${SDKMANAGER}" || { echo "sdkmanager not found under ${SDK_ROOT}" >&2; exit 1; }
-          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
-          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
-          MISSING=()
-          [[ -d "${SDK_ROOT}/platform-tools" ]] || MISSING+=("platform-tools")
-          [[ -d "${SDK_ROOT}/platforms/android-36" ]] || MISSING+=("platforms;android-36")
-          [[ -d "${SDK_ROOT}/build-tools/36.0.0" ]] || MISSING+=("build-tools;36.0.0")
-          [[ -d "${SDK_ROOT}/ndk/27.1.12297006" ]] || MISSING+=("ndk;27.1.12297006")
-          [[ -d "${SDK_ROOT}/cmake/3.22.1" ]] || MISSING+=("cmake;3.22.1")
-          if [[ "${#MISSING[@]}" -gt 0 ]]; then
-            "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" "${MISSING[@]}"
-          fi
-          CANARY_MISSING=()
-          [[ -d "${SDK_ROOT}/platforms/android-37" ]] || CANARY_MISSING+=("platforms;android-37")
-          [[ -d "${SDK_ROOT}/build-tools/37.0.0" ]] || CANARY_MISSING+=("build-tools;37.0.0")
-          if [[ "${#CANARY_MISSING[@]}" -gt 0 ]]; then
-            "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --channel=3 "${CANARY_MISSING[@]}" || true
-          fi
-          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
+        uses: ./.github/actions/android-release-setup
 
       - name: Restore Android signing keystore
         if: ${{ needs.preflight.outputs.carry_android_from == '' }}
@@ -737,19 +685,6 @@ jobs:
             exit 1
           fi
           echo "RUBATO_ANDROID_SIGNING=${SIGN_DIR}" >> "$GITHUB_ENV"
-
-      - name: Checkout pinned T3 source for mobile worktree
-        if: ${{ needs.preflight.outputs.carry_android_from == '' }}
-        shell: bash
-        run: |
-          T3_PIN="$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')"
-          T3_SRC="${RUNNER_TEMP}/t3-source"
-          git init -q "${T3_SRC}"
-          git -C "${T3_SRC}" remote add origin "${T3_UPSTREAM_REPO}"
-          git -C "${T3_SRC}" fetch --no-tags --depth=1 origin "${T3_PIN}"
-          git -C "${T3_SRC}" checkout --detach "${T3_PIN}"
-          echo "RUBATO_T3_SOURCE=${T3_SRC}" >> "$GITHUB_ENV"
-          echo "RUBATO_T3_MOBILE=${RUNNER_TEMP}/t3-mobile" >> "$GITHUB_ENV"
 
       - name: Build signed Rubato Android APK
         if: ${{ needs.preflight.outputs.carry_android_from == '' }}
@@ -775,16 +710,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Save Android Gradle and ccache (default branch only)
-        if: ${{ needs.preflight.outputs.carry_android_from == '' && github.ref == 'refs/heads/rubato/base' && steps.restore-gradle.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+      - name: Seed compiler caches from a default-branch rehearsal
+        if: ${{ needs.preflight.outputs.carry_android_from == '' && github.ref == 'refs/heads/rubato/base' && steps.android-setup.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/android-release-save
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-            ~/.android/build-cache
-            ~/.cache/ccache
-          key: android-gradle-ccache-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/build-android.sh', 'harness/t3-integration/mobile/rubato-android.gradle', 'harness/t3-integration/mobile/deps-lock.json') }}
+          path: ${{ steps.android-setup.outputs.cache-path }}
+          key: ${{ steps.android-setup.outputs.cache-key }}
 
       - name: Save Linux pnpm store cache (default branch only)
         if: ${{ needs.preflight.outputs.carry_android_from == '' && github.ref == 'refs/heads/rubato/base' && steps.restore-pnpm.outputs.cache-hit != 'true' }}
@@ -805,6 +736,9 @@ jobs:
 
   build-ios:
     name: Build iOS (TestFlight)
+    permissions:
+      contents: read
+      actions: read
     needs: [preflight]
     if: ${{ needs.preflight.outputs.run_ios == 'true' }}
     # The standard arm64 image ships Xcode 26 with Swift 6.2+; the
@@ -820,25 +754,8 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: '12.14.0'
-
-      - name: Get pnpm store directory
-        id: pnpm-cache
-        shell: bash
-        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-
-      # Always restore-only here so build-ios never races build-macos on macOS-pnpm-<t3_pin>.
-      - name: Restore pnpm store cache (restore-only; avoids macOS/iOS cache contention)
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
-
+      # Corepack installs the version pinned by T3. Restoring the desktop pnpm
+      # store took 185s for 2.2 GB and reused 0 of 2,322 packages on iOS.
       - name: Restore CocoaPods and React Native prebuilt caches
         id: restore-pods
         uses: actions/cache/restore@v4
@@ -853,15 +770,72 @@ jobs:
             ios-cocoapods-rn-
             ios-cocoapods-
 
-      - name: Restore Xcode compilation cache (LLVM CAS)
+      # Actions caches are ref-scoped: a new tag cannot read the last tag's cache.
+      # Use only this release workflow's successful tag pushes, never PR artifacts.
+      - name: Identify Xcode compiler cache
+        id: ios-cas
+        run: |
+          build="$(xcodebuild -version | awk '/Build version/ {print $3}')"
+          [[ "$build" =~ ^[A-Za-z0-9]+$ ]]
+          echo "name=ios-cas-v1-${RUNNER_ARCH}-$build" >> "$GITHUB_OUTPUT"
+
+      - name: Find trusted compiler cache from a previous release
+        id: ios-seed
+        if: github.ref_type == 'tag'
+        continue-on-error: true
+        uses: actions/github-script@v8
+        env:
+          CACHE_NAME: ${{ steps.ios-cas.outputs.name }}
+        with:
+          result-encoding: string
+          script: |
+            const repo = context.repo;
+            const { data: { workflow_runs } } = await github.rest.actions.listWorkflowRuns({
+              ...repo, workflow_id: 'desktop-release.yml', event: 'push', status: 'success', per_page: 12
+            });
+            for (const run of workflow_runs) {
+              if (run.head_repository?.full_name !== process.env.GITHUB_REPOSITORY ||
+                  !/^v\d+\.\d+\.\d+$/.test(run.head_branch)) continue;
+              const { data: { artifacts } } = await github.rest.actions.listWorkflowRunArtifacts({
+                ...repo, run_id: run.id, name: process.env.CACHE_NAME
+              });
+              if (!artifacts.some(a => !a.expired && a.name === process.env.CACHE_NAME)) continue;
+              const { data: tag } = await github.rest.repos.getCommit({ ...repo, ref: `refs/tags/${run.head_branch}` });
+              if (tag.sha === run.head_sha) return String(run.id);
+            }
+            return '';
+
+      - name: Download previous release compiler cache
+        id: ios-download
+        if: steps.ios-seed.outputs.result != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ steps.ios-cas.outputs.name }}
+          run-id: ${{ steps.ios-seed.outputs.result }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/ios-seed
+
+      - name: Unpack LLVM CAS before signing setup
+        id: ios-unpack
+        if: steps.ios-download.outcome == 'success'
+        continue-on-error: true
+        run: |
+          mkdir -p "$HOME/Library/Caches"
+          stage="$(mktemp -d "$HOME/Library/Caches/ios-seed.XXXXXX")"
+          gtar --zstd -xf "$RUNNER_TEMP/ios-seed/cas.tar.zst" -C "$stage"
+          rm -f "$RUNNER_TEMP/ios-seed/cas.tar.zst"
+          mv "$stage" "$HOME/Library/Caches/RubatoXcodeCAS"
+
+      - name: Restore Xcode compilation cache (branch or default branch fallback)
         id: restore-xcode-cas
+        if: steps.ios-unpack.outcome != 'success'
         uses: actions/cache/restore@v4
         with:
           path: ~/Library/Caches/RubatoXcodeCAS
-          key: xcode-cas-${{ runner.os }}-xcode26-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+          key: ${{ steps.ios-cas.outputs.name }}-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
           restore-keys: |
-            xcode-cas-${{ runner.os }}-xcode26-${{ needs.preflight.outputs.t3_pin }}-
-            xcode-cas-${{ runner.os }}-xcode26-
+            ${{ steps.ios-cas.outputs.name }}-
 
       - name: Check signing secrets and prepare temporary keychain
         shell: bash
@@ -935,12 +909,34 @@ jobs:
             ~/Library/Caches/ReactNative
           key: ios-cocoapods-rn-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
 
-      - name: Save Xcode compilation cache (default branch only)
-        if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-xcode-cas.outputs.cache-hit != 'true' }}
+      - name: Save Xcode compilation cache for branch builds
+        if: github.ref_type == 'branch' && steps.restore-xcode-cas.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/Library/Caches/RubatoXcodeCAS
-          key: xcode-cas-${{ runner.os }}-xcode26-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+          key: ${{ steps.ios-cas.outputs.name }}-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+
+      # Only compiler objects. Never upload DerivedData, the archive or signing material.
+      - name: Pack sparse LLVM CAS for the next release
+        id: ios-pack
+        shell: bash
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        continue-on-error: true
+        run: |
+          cd "$HOME/Library/Caches/RubatoXcodeCAS"
+          test -n "$(find . -type f -size +0c -print -quit)"
+          gtar -S -cf - . | zstd -1 -T0 -o "$RUNNER_TEMP/cas.tar.zst"
+
+      - name: Share compiler cache across release tags
+        if: steps.ios-pack.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.ios-cas.outputs.name }}
+          path: ${{ runner.temp }}/cas.tar.zst
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
 
   publish-mobile-ota:
     name: Publish Mobile OTA (iOS & Android JS update)

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -145,6 +146,8 @@ test('RUBATO_XCODE_CAS_PATH enables Xcode compilation caching outside DerivedDat
     extraEnv: { RUBATO_XCODE_CACHE: '1', RUBATO_XCODE_CAS_PATH: casDir },
   });
   assert.equal(result.status, 0, result.stderr);
+  assert.match(calls[0], /COMPILER_INDEX_STORE_ENABLE=NO/);
+  assert.match(calls[0], /-showBuildTimingSummary/);
   assert.match(calls[0], /COMPILATION_CACHE_ENABLE_CACHING=YES/);
   assert.match(calls[0], /COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES/);
   assert.ok(calls[0].includes(`COMPILATION_CACHE_CAS_PATH=${casDir}`));
@@ -238,4 +241,50 @@ test('fetch-ios-profiles selects latest active IOS_APP_STORE profile per bundle 
   assert.match(text, /CODE_SIGN_IDENTITY = "Apple Distribution";/);
   assert.match(text, /PROVISIONING_PROFILE_SPECIFIER = "Rubato AppStore Main";/);
   assert.ok(!text.includes('org.cocoapods.Something;\n\t\t\t\tCODE_SIGN_STYLE'));
+});
+
+test('iOS reuses compiler objects only from successful releases at the original tag commit', async () => {
+  const yaml = createRequire(new URL('../../pi-server/package.json', import.meta.url))('yaml');
+  const workflow = yaml.parse(readFileSync(new URL('../../../.github/workflows/desktop-release.yml', import.meta.url), 'utf8'));
+  const { steps, permissions } = workflow.jobs['build-ios'];
+  assert.equal(permissions.actions, 'read');
+  assert.equal(permissions.contents, 'read');
+  const step = id => steps.find(s => s.id === id);
+  assert.ok(!steps.some(s => s.with?.key?.includes('-pnpm-')));
+  assert.match(step('ios-pack').if, /github\.event_name == 'push' && github\.ref_type == 'tag'/);
+  assert.equal(step('ios-download').with['run-id'], '${{ steps.ios-seed.outputs.result }}');
+  assert.equal(step('ios-download').with.name, step('ios-seed').env.CACHE_NAME);
+  assert.equal(step('restore-xcode-cas').if, "steps.ios-unpack.outcome != 'success'");
+  const lookup = new (async () => {}).constructor('github', 'context', 'process', step('ios-seed').with.script);
+  const repo = { owner: 'example', repo: 'repo' };
+  const env = { GITHUB_REPOSITORY: 'example/repo', CACHE_NAME: 'ios-cas-test' };
+  const run = { head_repository: { full_name: env.GITHUB_REPOSITORY }, head_branch: 'v1.2.3', head_sha: 'abc' };
+  const runs = [
+    { ...run, id: 1, head_repository: { full_name: 'fork/repo' } },
+    { ...run, id: 2, head_branch: 'main' },
+    { ...run, id: 3 }, { ...run, id: 4 }, { ...run, id: 5, head_sha: 'moved' }, { ...run, id: 6 },
+  ];
+  const queried = [];
+  const actions = {
+    listWorkflowRuns(args) {
+      assert.equal(args.workflow_id, 'desktop-release.yml');
+      assert.equal(args.event, 'push');
+      assert.equal(args.status, 'success');
+      return { data: { workflow_runs: runs } };
+    },
+    listWorkflowRunArtifacts({ run_id }) {
+      queried.push(run_id);
+      const artifact = { name: run_id === 3 ? 'other-toolchain' : env.CACHE_NAME, expired: run_id === 4 };
+      return { data: { artifacts: [artifact] } };
+    },
+  };
+  const repos = { getCommit({ ref }) {
+    assert.equal(ref, `refs/tags/${run.head_branch}`);
+    return { data: { sha: run.head_sha } };
+  } };
+  const find = () => lookup({ rest: { actions, repos } }, { repo }, { env });
+  assert.equal(await find(), '6');
+  assert.deepEqual(queried, [3, 4, 5, 6]);
+  runs.pop();
+  assert.equal(await find(), '');
 });

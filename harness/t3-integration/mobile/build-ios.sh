@@ -180,6 +180,7 @@ printf '[build-ios] pod install finished in %ss\n' "$(( $(date +%s) - t_pod_star
 xcode_cache_args=()
 if [ "${RUBATO_XCODE_CACHE:-}" = 1 ] || [ -n "${RUBATO_XCODE_CAS_PATH:-}" ]; then
   xcode_cache_args+=(
+    COMPILER_INDEX_STORE_ENABLE=NO
     COMPILATION_CACHE_ENABLE_CACHING=YES
     COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
   )
@@ -249,7 +250,7 @@ if [ "${RUBATO_IOS_SIGNING_MODE:-automatic}" = manual ]; then
   archive_auth_args=()
 fi
 xcodebuild -workspace ios/Rubato.xcworkspace -scheme Rubato -configuration Release \
-  -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$out/device" \
+  -showBuildTimingSummary -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$out/device" \
   ${xcode_cache_args[@]+"${xcode_cache_args[@]}"} \
   "${archive_signing_args[@]}" CURRENT_PROJECT_VERSION="$build_number" \
   MARKETING_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ios/Rubato/Info.plist)" \
@@ -257,6 +258,10 @@ xcodebuild -workspace ios/Rubato.xcworkspace -scheme Rubato -configuration Relea
   || { print_xcode_cache_stats "$out/archive.log"; grep -E ' error: |^error:|ARCHIVE FAILED' "$out/archive.log" | tail -30; printf '%s\n' '--- archive.log tail ---' >&2; tail -n 50 "$out/archive.log" >&2; exit 1; }
 printf '[build-ios] xcodebuild archive finished in %ss\n' "$(( $(date +%s) - t_archive_start ))" >&2
 print_xcode_cache_stats "$out/archive.log"
+# Wall time above includes profile lookup. Show the compiler and script breakdown
+# separately so the next hosted run can distinguish cache misses from bundling.
+sed -n '/^Build Timing Summary$/,/^$/p' "$out/archive.log" | head -30 >&2 || true
+if [ -n "${cas_dir:-}" ]; then du -sh "$cas_dir" >&2 || true; fi
 # Keep the archive (symbols for crash reports) of the last two builds only; cleanup removes
 # the intermediates.
 ls -1dt "$out"/Rubato-*.xcarchive | tail -n +3 | while read -r old; do rm -rf "$old"; done
