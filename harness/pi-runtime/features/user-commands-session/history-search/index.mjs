@@ -15,7 +15,8 @@ export function createHistorySearchExtension() {
           ctx.ui.notify("No prompt history found", "info");
           return;
         }
-        const pages = iterateHistoryCatalogPages({ root: searchRoot, includeSubdirectories });
+        const scan = new AbortController();
+        const pages = iterateHistoryCatalogPages({ root: searchRoot, includeSubdirectories, signal: scan.signal });
         let first;
         try {
           first = await pages.next();
@@ -34,7 +35,10 @@ export function createHistorySearchExtension() {
             if (first.value.hasMore) {
               void (async () => {
                 try {
-                  for await (const page of pages) overlay.setEntries(page.entries);
+                  for await (const page of pages) {
+                    if (scan.signal.aborted) return;
+                    overlay.setEntries(page.entries);
+                  }
                 } catch {
                   // Overlay may already have closed.
                 }
@@ -43,7 +47,7 @@ export function createHistorySearchExtension() {
             return overlay;
           },
           { overlay: true, overlayOptions: { width: "90%", maxHeight: "80%", minWidth: 60, margin: 2 } },
-        );
+        ).finally(() => scan.abort());
         if (selected) ctx.ui.setEditorText(selected.text);
       },
     });

@@ -351,3 +351,56 @@ test("/diff and /files render lists and launch VS Code through a spawn mock", as
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(launches.some((launch) => launch.command === "code" && launch.args.includes("tracked.txt")), true);
 });
+
+test("closing /history stops background reads for the closed picker", async (t) => {
+  const sessionDir = join(scratch, "cancel-history-sessions");
+  mkdirSync(sessionDir);
+  const newest = Date.now();
+  const count = MAX_SESSION_PAGE_SIZE * 2 + 1;
+  for (let i = 0; i < count; i++) {
+    const timestamp = newest - i * 1000;
+    const id = "session-" + i, path = join(sessionDir, id + ".jsonl");
+    writeFileSync(path, sessionJsonl({ id, cwd: scratch, text: "question-" + i, timestamp }));
+    utimesSync(path, timestamp / 1000, timestamp / 1000);
+  }
+  const release = Promise.withResolvers(), readingNextPage = Promise.withResolvers();
+  let reads = 0, lateRenders = 0;
+  const fixture = await startSession({
+    name: "cancel-history", factories: createUserCommandSessionFactories(), sessionDir,
+    async onShow(overlay) {
+      await readingNextPage.promise;
+      const setEntries = overlay.setEntries.bind(overlay);
+      overlay.setEntries = (...args) => { lateRenders++; return setEntries(...args); };
+      overlay.handleInput("\x1b");
+    },
+  });
+  t.after(() => fixture.close());
+  const read = fsPromises.readFile;
+  let pending = [];
+  const spy = t.mock.method(fsPromises, "readFile", async function (file, ...args) {
+    if (typeof file !== "string" || dirname(file) !== sessionDir) return read.call(this, file, ...args);
+    reads++;
+    if (reads > MAX_SESSION_PAGE_SIZE) {
+      readingNextPage.resolve();
+      await release.promise;
+    }
+    const operation = read.call(this, file, ...args); pending.push(operation);
+    return operation;
+  });
+  syncBuiltinESMExports();
+  try {
+    await fixture.session.prompt("/history");
+    const readsAtClose = reads;
+    release.resolve();
+    // Drain filesystem work in batches until the loader stops scheduling new reads.
+    for (let i = 0; i < count; i++) {
+      await new Promise(setImmediate);
+      const current = pending; pending = [];
+      if (!current.length) break;
+      await Promise.allSettled(current);
+    }
+    t.diagnostic("transcript reads at close=" + readsAtClose + " after close=" + reads + " late renders=" + lateRenders);
+    assert.equal(reads, readsAtClose, "closing must not schedule more transcript reads");
+    assert.equal(lateRenders, 0);
+  } finally { release.resolve(); spy.mock.restore(); syncBuiltinESMExports(); }
+});
