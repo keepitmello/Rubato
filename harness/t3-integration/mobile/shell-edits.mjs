@@ -54,6 +54,7 @@ export const shellOverlays = [
   'apps/mobile/src/features/rubato-shell/androidUpdate.ts',
   'apps/mobile/src/features/rubato-shell/androidUpdate.test.ts',
   'apps/mobile/src/features/rubato-shell/RubatoAndroidUpdateHost.tsx',
+  'apps/mobile/src/features/rubato-shell/RubatoAndroidUpdateHost.test.ts',
 ];
 
 const RUBATO_ICON = './assets/rubato/icon.png';
