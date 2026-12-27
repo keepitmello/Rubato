@@ -60,7 +60,11 @@ function runStep(t, step, ctx) {
   mkdirSync(bin);
   const calls = path.join(home, 'calls.log');
   for (const tool of ['node', 'pnpm']) {
-    writeFileSync(path.join(bin, tool), `#!/bin/sh\nprintf '%s|CSC_LINK=%s|APPLE_API_KEY=%s\\n' "${tool} $*" "\${CSC_LINK:+set}" "\${APPLE_API_KEY:+set}" >> '${calls}'\nexit 0\n`);
+    writeFileSync(path.join(bin, tool), `#!/bin/sh
+printf '%s|CSC_LINK=%s|APPLE_API_KEY=%s\\n' "${tool} $*" "\${CSC_LINK:+set}" "\${APPLE_API_KEY:+set}" >> '${calls}'
+case "$1" in *call-runtime.mjs) exit ${ctx.callExit ?? 0} ;; esac
+exit ${tool === 'pnpm' ? ctx.pnpmExit ?? 0 : 0}
+`);
     chmodSync(path.join(bin, tool), 0o755);
   }
   const runnerTemp = path.join(home, 'runner');
@@ -99,6 +103,13 @@ test('the release workflow runs on version tags and by hand, and builds macOS ar
   }
   assert.match(JSON.stringify(android[1].steps), /gh release download/, 'Android carry-forward from the previous tag stays');
   assert.match(JSON.stringify(android[1].steps), /upload-artifact/, 'Android job still hands its APK over as a workflow artifact');
+});
+
+test('macOS cannot package if either parallel dependency fails', { skip: !posix }, (t) => {
+  const prep = stepNamed(workflow().jobs['build-macos'], /alongside T3/);
+  assert.equal(runStep(t, prep, {}).status, 0);
+  assert.equal(runStep(t, prep, { callExit: 42 }).status, 42);
+  assert.equal(runStep(t, prep, { pnpmExit: 43 }).status, 43);
 });
 
 test('only a runner acquisition failure on the newest release retries unassigned Apple jobs up to 3 times', async () => {
@@ -152,13 +163,16 @@ test('only a runner acquisition failure on the newest release retries unassigned
   ]) assert.deepEqual(await replay(scenario), []);
 });
 
-test('iOS is serialized after macOS on the standard Apple runner, release commits skip macOS PTY CI, and PREV_TAG skips unpublished tags', () => {
+test('Apple jobs start independently after preflight, release commits skip macOS PTY CI, and PREV_TAG skips unpublished tags', () => {
   const jobs = workflow().jobs;
   const ios = jobs['build-ios'];
-  assert.equal(ios['runs-on'], jobs['build-macos']['runs-on']);
-  assert.match(ios['runs-on'], /^macos-/);
-  assert.deepEqual([...ios.needs].sort(), ['build-macos', 'preflight']);
-  assert.match(String(ios.if), /needs\.build-macos\.result == 'success'/);
+  assert.equal(ios['runs-on'], 'macos-26');
+  for (const platform of ['macos', 'ios']) {
+    const job = jobs[`build-${platform}`];
+    assert.deepEqual(job.needs, ['preflight']);
+    assert.equal(job.if, `\${{ needs.preflight.outputs.run_${platform} == 'true' }}`);
+  }
+  assert.ok(!jobs['publish-release'].needs.includes('build-ios'));
   const cache = ios.steps.filter((step) => step.with?.path?.includes('RubatoXcodeCAS'));
   assert.equal(cache.length, 2);
   assert.equal(cache[0].with.key, cache[1].with.key);

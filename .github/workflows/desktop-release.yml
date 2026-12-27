@@ -190,7 +190,8 @@ jobs:
     name: Build macOS (arm64)
     needs: [preflight]
     if: ${{ needs.preflight.outputs.run_macos == 'true' }}
-    runs-on: macos-26
+    # Desktop does not require the iOS SDK. Keep the two image requests independent.
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Checkout Rubato
@@ -204,27 +205,10 @@ jobs:
         with:
           go-version: '1.26.9'
           cache: false
-      - name: Fetch and verify pinned call runtime (darwin-arm64)
-        run: node harness/t3-integration/packaging/call-runtime.mjs darwin-arm64
-
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
           version: '12.14.0'
-
-      - name: Get pnpm store directory
-        id: pnpm-cache
-        shell: bash
-        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore pnpm store cache (read-only on tags)
-        id: restore-pnpm
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
 
       - name: Restore npm and Electron binaries cache
         id: restore-electron
@@ -280,13 +264,18 @@ jobs:
           npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-online
           echo "[timing] Rubato runtime npm installs took $(( $(date +%s) - T0 ))s"
 
-      - name: Apply Rubato overlay and install T3 dependencies
+      - name: Prepare verified call runtime alongside T3 dependencies
         shell: bash
         run: |
           node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
+          # The Go build writes only to its own temp directory and GITHUB_ENV.
+          node harness/t3-integration/packaging/call-runtime.mjs darwin-arm64 &
+          call_pid=$!
           T0="$(date +%s)"
-          pnpm --dir "${T3_DIR}" install --frozen-lockfile --prefer-offline
-          echo "[timing] T3 pnpm install took $(( $(date +%s) - T0 ))s (cache-hit=${{ steps.restore-pnpm.outputs.cache-hit }})"
+          # Extracting the entire mobile + desktop pnpm store took 235s on v0.2.39.
+          pnpm --dir "${T3_DIR}" install --frozen-lockfile
+          echo "[timing] T3 pnpm install took $(( $(date +%s) - T0 ))s"
+          wait "$call_pid"
 
       - name: Build, sign/notarize (when secrets present), and verify macOS package
         shell: bash
@@ -340,18 +329,6 @@ jobs:
           RUBATO_ACCEPT_ELECTRON="${OUT_DIR}/mac-arm64/Rubato.app/Contents/MacOS/Rubato" \
             node --test --test-name-pattern="engine boots from the shipped bundle" \
             harness/t3-integration/test/release-acceptance-runtime.test.mjs
-
-      - name: Prune pnpm store before save (default branch only)
-        if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-pnpm.outputs.cache-hit != 'true' }}
-        shell: bash
-        run: pnpm store prune || true
-
-      - name: Save pnpm store cache (default branch only)
-        if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-pnpm.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-${{ needs.preflight.outputs.t3_pin }}
 
       - name: Save npm and Electron binaries cache (default branch only)
         if: ${{ github.ref == 'refs/heads/rubato/base' && steps.restore-electron.outputs.cache-hit != 'true' }}
@@ -828,13 +805,8 @@ jobs:
 
   build-ios:
     name: Build iOS (TestFlight)
-    # Run after build-macos finishes so two macos-26 jobs never compete for GitHub's
-    # hosted Apple capacity at once; publish-release never waits on iOS.
-    needs: [preflight, build-macos]
-    if: >-
-      ${{ !cancelled() && needs.preflight.result == 'success'
-      && needs.preflight.outputs.run_ios == 'true'
-      && (needs.preflight.outputs.run_macos != 'true' || needs.build-macos.result == 'success') }}
+    needs: [preflight]
+    if: ${{ needs.preflight.outputs.run_ios == 'true' }}
     # The standard arm64 image ships Xcode 26 with Swift 6.2+; the
     # separate xcode-27 pool is not needed to build or submit Rubato.
     runs-on: macos-26
