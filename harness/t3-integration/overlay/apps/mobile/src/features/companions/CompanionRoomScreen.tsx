@@ -1264,6 +1264,7 @@ function RoomBody(props: {
       {selected ? <RoomPresentation key={selected.key} environmentId={props.environmentId} companionId={props.companionId}
         card={selected} onClose={() => setPresentKey(null)} onChosen={chosen} /> : null}
       <RoomInnerSheet
+        visible={visible}
         environmentId={props.environmentId}
         companionId={props.companionId}
         selected={selectedSpan}

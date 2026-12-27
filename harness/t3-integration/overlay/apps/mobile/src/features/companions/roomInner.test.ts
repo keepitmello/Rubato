@@ -120,7 +120,7 @@ describe("activity disclosure", () => {
       ] });
       const [selectedPlace, selectedSummary] = onOpen.mock.calls[0]!;
       await act(async () => root.render(createElement(RoomInnerSheet, {
-        environmentId: "mac" as EnvironmentId, companionId: "room", onClose: vi.fn(),
+        environmentId: "mac" as EnvironmentId, companionId: "room", visible: true, onClose: vi.fn(),
         selected: { place: selectedPlace, summary: selectedSummary },
       })));
       expect(host.textContent).toContain("예약 작업");
@@ -202,4 +202,48 @@ describe("the sheet's tool rows", () => {
     expect(innerTimeRange([tool("read", "a.md", "", 2, 30), { kind: "text", text: "x", at: 12 }])).toEqual({ from: 2, to: 30 });
     expect(innerTimeRange([])).toBeNull();
   });
+});
+
+const selected = { place: { index: 0, after: 10, until: null, placement: "live" } as const, summary: null };
+
+it("pauses live item requests offscreen and resumes immediately with the same selection", async () => {
+  const post = vi.mocked(postRubato);
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = (visible: boolean) => act(async () => root.render(createElement(RoomInnerSheet, {
+    environmentId: "mac" as EnvironmentId, companionId: "test", visible, selected, onClose: () => {},
+  })));
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  post.mockReset();
+  post.mockResolvedValue({ items: [] });
+  try {
+    await render(true);
+    await tick(2500);
+    expect(post).toHaveBeenCalledTimes(2);
+    await render(false);
+    post.mockClear();
+    await tick(60_000);
+    expect(post).not.toHaveBeenCalled();
+    await render(true);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0]?.slice(0, 4)).toEqual(["mac", "/rubato/companion", "inner-items", { companionId: "test", after: 10 }]);
+    // Background the room with a request in flight. Its stale result must not restart polling.
+    let finish!: () => void;
+    post.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ items: [] }); }));
+    await tick(2500);
+    const signal = post.mock.calls[1]?.[4]?.signal;
+    await render(false);
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finish());
+    post.mockClear();
+    await tick(60_000);
+    expect(post).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    post.mockReset();
+  }
 });

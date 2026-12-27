@@ -105,6 +105,7 @@ function useRoomInnerItems(input: {
   readonly environmentId: EnvironmentId;
   readonly companionId: string;
   readonly place: RoomSpanPlace | null;
+  readonly visible: boolean;
 }): { readonly items: ReadonlyArray<RoomInnerItem> | null; readonly failed: boolean } {
   const { environmentId, companionId, place } = input;
   const [state, setState] = useState<{ readonly key: string | null; readonly items: ReadonlyArray<RoomInnerItem> | null; readonly failed: boolean }>({
@@ -114,9 +115,10 @@ function useRoomInnerItems(input: {
   });
   const requestKey = place ? `${environmentId}:${companionId}:${place.after ?? "start"}:${place.until ?? "now"}` : null;
   const live = place?.placement === "live";
+  const enabled = !live || input.visible;
 
   useEffect(() => {
-    if (!place || !requestKey) return;
+    if (!place || !requestKey || !enabled) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
@@ -154,7 +156,7 @@ function useRoomInnerItems(input: {
       controller.abort();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [environmentId, companionId, place, requestKey, live]);
+  }, [environmentId, companionId, place, requestKey, live, enabled]);
 
   if (!requestKey || state.key !== requestKey) return { items: null, failed: false };
   return { items: state.items, failed: state.failed };
@@ -225,6 +227,7 @@ export const RoomSpanLine = memo(function RoomSpanLine(props: {
 export function RoomInnerSheet(props: {
   readonly environmentId: EnvironmentId;
   readonly companionId: string;
+  readonly visible: boolean;
   readonly selected: { readonly place: RoomSpanPlace; readonly summary: RoomSpanSummary | null } | null;
   readonly onClose: () => void;
 }) {
@@ -236,6 +239,7 @@ export function RoomInnerSheet(props: {
   const { items, failed } = useRoomInnerItems({
     environmentId: props.environmentId,
     companionId: props.companionId,
+    visible: props.visible,
     place,
   });
   const blocks = useMemo(() => (items ? innerBlocks(items) : []), [items]);
