@@ -267,7 +267,7 @@ test('the build script stays executable', () => {
   assert.ok(statSync(buildAndroid).mode & 0o100);
 });
 
-test('the default branch warms the same narrow Android cache tags restore', async () => {
+test('the default branch warms the same narrow Android cache tags restore', async (t) => {
   const { createRequire } = await import('node:module');
   const yaml = createRequire(new URL('../../pi-server/package.json', import.meta.url))('yaml');
   const load = (file) => yaml.parse(readFileSync(new URL(`../../../.github/${file}`, import.meta.url), 'utf8'));
@@ -287,5 +287,23 @@ test('the default branch warms the same narrow Android cache tags restore', asyn
   const paths = action.runs.steps.find(step => step.id === 'paths').run;
   assert.deepEqual(paths.match(/\$HOME\/[^"\n]+/g), ['$HOME/.gradle/caches/build-cache-1', '$HOME/.cache/ccache']);
   const key = action.runs.steps.find(step => step.id === 'restore').with.key;
-  for (const file of warm.on.push.paths) assert.ok(key.includes(file));
+  const manifest = 'harness/t3-integration/upstream.json';
+  assert.ok(warm.on.push.paths.includes(manifest));
+  for (const file of warm.on.push.paths.filter(p => p !== manifest)) assert.ok(key.includes(file));
+  assert.ok(!key.includes(manifest), 'server overlay target hashes must not invalidate the Android compiler cache');
+  assert.ok(key.includes('${{ steps.paths.outputs.pin }}'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'rubato-android-cache-key-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.dirname(path.join(dir, manifest)), { recursive: true });
+  const output = path.join(dir, 'output');
+  function projectedPin(upstreamCommit, targets) {
+    writeFileSync(path.join(dir, manifest), JSON.stringify({ upstreamCommit, targets }));
+    writeFileSync(output, '');
+    const step = spawnSync('bash', ['-e', '-c', paths], { cwd: dir, env: { ...process.env, GITHUB_OUTPUT: output } });
+    assert.equal(step.status, 0, String(step.stderr));
+    return readFileSync(output, 'utf8').match(/^pin=(.+)$/m)?.[1];
+  }
+  assert.equal(projectedPin('pin1', {}), 'pin1');
+  assert.equal(projectedPin('pin1', { 'apps/server/ShellStream.ts': 'hash' }), 'pin1');
+  assert.equal(projectedPin('pin2', {}), 'pin2');
 });

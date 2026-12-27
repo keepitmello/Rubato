@@ -114,3 +114,27 @@ it.each([
     { action: "scroll", x: expected[0], y: expected[1], deltaY: 32 },
   ]);
 });
+
+it("pauses status and frame requests while the tab is hidden and resumes the same mirror", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const change = (state: DocumentVisibilityState) => act(() => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  serve("visibility");
+  try {
+    await using app = await render(mirror("visibility"));
+    await expect.poll(() => app.container.querySelector("img")?.alt).toBe("visibility");
+    const card = app.container.querySelector(".fixed");
+    await change("hidden");
+    request.mockClear();
+    await new Promise(resolve => setTimeout(resolve, 2_100));
+    expect(request).not.toHaveBeenCalled();
+    await change("visible");
+    await expect.poll(() => request.mock.calls.map(args => args[2])).toEqual(expect.arrayContaining(["status", "frame"]));
+    expect(app.container.querySelector(".fixed")).toBe(card);
+  } finally {
+    visibility.mockRestore();
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+});

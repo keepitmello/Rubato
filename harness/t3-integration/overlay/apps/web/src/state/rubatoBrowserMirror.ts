@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { useRubatoRoomVisible } from "../hooks/useRubatoRoomVisible";
 import { uiLanguage } from "../rubatoI18n";
 import { postRubato } from "./rubatoHttp";
 
@@ -116,6 +117,7 @@ export function openBrowserMirrorOverlay(environmentId: EnvironmentId, threadId:
 }
 
 export function useBrowserMirrorOverlay(environmentId: EnvironmentId, threadId: string) {
+  const documentVisible = useRubatoRoomVisible(true);
   const [status, setStatus] = useState<BrowserMirrorStatus | null>(null);
   const active = status?.activeSession;
   const key = JSON.stringify([environmentId, threadId]) + ":" + active?.id;
@@ -125,6 +127,7 @@ export function useBrowserMirrorOverlay(environmentId: EnvironmentId, threadId: 
   const heldId = visible ? active?.id : undefined;
   const interval = visible && !minimized ? 900 : AUTO_OPEN_POLL_MS;
   useEffect(() => {
+    if (!documentVisible) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
@@ -144,9 +147,10 @@ export function useBrowserMirrorOverlay(environmentId: EnvironmentId, threadId: 
       abort.abort();
       clearTimeout(timer);
     };
-  }, [environmentId, threadId, interval, heldId]);
+  }, [environmentId, threadId, interval, heldId, documentVisible]);
   return {
     status: visible ? status : null,
+    documentVisible,
     minimized,
     close: () => setPreference(key, "closed"),
     toggle: () => setPreference(key, minimized ? undefined : "minimized"),

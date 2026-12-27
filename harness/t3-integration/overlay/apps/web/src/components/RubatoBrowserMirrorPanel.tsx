@@ -120,7 +120,7 @@ function WorkerMirror({ environmentId, threadId, overlay, status }: RubatoBrowse
   }, [environmentId, threadId, sessionId, backend]);
 
   useEffect(() => {
-    if (overlay.minimized) return;
+    if (!overlay.documentVisible || overlay.minimized) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const loop = async () => {
@@ -132,7 +132,7 @@ function WorkerMirror({ environmentId, threadId, overlay, status }: RubatoBrowse
       abort.abort();
       clearTimeout(timer);
     };
-  }, [overlay.minimized, refreshFrame]);
+  }, [overlay.documentVisible, overlay.minimized, refreshFrame]);
 
   // Recording elapsed timer.
   useEffect(() => {
@@ -140,12 +140,13 @@ function WorkerMirror({ environmentId, threadId, overlay, status }: RubatoBrowse
       setRecordElapsedMs(0);
       return;
     }
+    if (!overlay.documentVisible) return;
     const startedAt = status.recording.startedAt;
     const tick = () => setRecordElapsedMs(Math.max(0, Date.now() - startedAt));
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [isRecording, status?.recording?.startedAt]);
+  }, [isRecording, status?.recording?.startedAt, overlay.documentVisible]);
 
   const sendInput = useCallback(
     async (action: string, payload: Record<string, unknown> = {}) => {
