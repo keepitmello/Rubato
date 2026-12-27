@@ -344,6 +344,32 @@ async function leadNode(sessionId, { agentDir, cwd, now }) {
 
 const BOARD_STATUS = new Set(['pending', 'claimed', 'in_progress', 'completed']);
 
+const fileVersion = (info) => `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+// A live team's board is polled even when none of its tasks changed. Keep just the
+// compact display rows, not the (potentially long) task descriptions or notes.
+const boardRows = new Map();
+async function boardRow(file) {
+  const info = await stat(file, { bigint: true }).catch(() => null);
+  if (!info) return null;
+  const version = fileVersion(info);
+  const held = boardRows.get(file);
+  if (held?.version === version) return held.row;
+  // Read after stat so a concurrent replacement cannot be cached under its newer stamp.
+  const item = await readJson(file);
+  if (!item) return null;
+  const row = BOARD_STATUS.has(item.status) ? {
+    id: String(item.id),
+    subject: clip(String(item.subject ?? ''), 160),
+    status: item.status,
+    owner: nonempty(item.owner),
+    blockedBy: Array.isArray(item.blockedBy) ? item.blockedBy.map(String) : [],
+    updatedAt: ms(item.updatedAt),
+  } : null;
+  boardRows.set(file, { version, row });
+  if (boardRows.size > 2048) boardRows.delete(boardRows.keys().next().value);
+  return row;
+}
+
 /**
  * A team's board: the items shown, at most BOARD_LIMITS.boardItems, open ones first so unfinished
  * work never drops out of sight; and the count over every item, which the page's work state
@@ -352,23 +378,15 @@ const BOARD_STATUS = new Set(['pending', 'claimed', 'in_progress', 'completed'])
 async function boardOf(runDir) {
   const dir = path.join(runDir, 'tasks');
   const files = (await names(dir)).filter((name) => /^\d+\.json$/.test(name));
-  const items = (await Promise.all(files.map((name) => readJson(path.join(dir, name)))))
-    .filter((item) => item && BOARD_STATUS.has(item.status))
-    .map((item) => ({
-      id: String(item.id),
-      subject: clip(String(item.subject ?? ''), 160),
-      status: item.status,
-      owner: nonempty(item.owner),
-      blockedBy: Array.isArray(item.blockedBy) ? item.blockedBy.map(String) : [],
-      updatedAt: ms(item.updatedAt),
-    }))
+  const items = (await Promise.all(files.map((name) => boardRow(path.join(dir, name)))))
+    .filter(Boolean)
     .sort((a, b) => Number(a.id) - Number(b.id));
   const open = items.filter((item) => item.status !== 'completed');
   const done = items.filter((item) => item.status === 'completed');
   const shown = new Set([...open, ...done.slice(-Math.max(0, BOARD_LIMITS.boardItems - open.length))].slice(0, BOARD_LIMITS.boardItems));
   const updated = items.reduce((at, item) => (item.updatedAt !== null && (at === null || item.updatedAt > at) ? item.updatedAt : at), null);
   return {
-    items: items.filter((item) => shown.has(item)),
+    items: items.filter((item) => shown.has(item)).map((item) => ({ ...item, blockedBy: [...item.blockedBy] })),
     summary: { total: items.length, open: open.length, updatedAt: updated },
   };
 }
@@ -387,7 +405,6 @@ const publicNode = ({ says: _says, ...node }) => node;
 // A team this board has already seen end and age off screen needs only a stat next poll.
 // Remember evidence of closure, not just age: a quiet but active team must still be shown.
 const expiredTeams = new Map();
-const teamVersion = (info) => `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
 const teamExpired = (now, info) => now - (info ? Number(info.mtimeNs) / 1e6 : 0) > BOARD_LIMITS.endedTeamMs;
 
 async function readTeam(stateDir, runId, records, options) {
@@ -396,7 +413,7 @@ async function readTeam(stateDir, runId, records, options) {
   // Take the stamp before reading: never remember an old state under its replacement's stamp.
   const info = await stat(file, { bigint: true }).catch(() => null);
   const old = teamExpired(options.now, info);
-  const version = old && info ? teamVersion(info) : null;
+  const version = old && info ? fileVersion(info) : null;
   if (version && expiredTeams.get(runDir) === version) return null;
   const [state, roster] = await Promise.all([readJson(file), readTeamMemberMap(runDir)]);
   if (!state || typeof state !== 'object') return null;

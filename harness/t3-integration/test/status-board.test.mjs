@@ -345,3 +345,38 @@ test('an upgraded team opens the same member from its lead, its member board and
   await writeFile(path.join(f.run, 'task-members.json'), JSON.stringify({ owner: 'st_2' }));
   await check('st_2');
 });
+
+test('team board polls reuse unchanged task rows and reflect edited, replaced, added and removed tasks', async t => {
+  const f = await fixture(t);
+  await writeFile(path.join(f.run, 'state.json'), JSON.stringify({ teamName: 'active', status: 'active', members: [] }));
+  const file = id => path.join(f.run, 'tasks', id + '.json');
+  const content = (id, subject, status) => JSON.stringify({ id, subject, status, description: 'task-rows-poll-fixture' });
+  const stamp = new Date(NOW);
+  await writeFile(file(1), content(1, 'first', 'completed'));
+  await utimes(file(1), stamp, stamp);
+  await writeFile(file(2), content(2, 'other', 'pending'));
+  const parse = JSON.parse;
+  let parsed = 0;
+  t.mock.method(JSON, 'parse', (text, ...rest) => {
+    if (typeof text === 'string' && text.includes('task-rows-poll-fixture')) parsed++;
+    return parse(text, ...rest);
+  });
+  const scan = async () => (await readStatusBoard({ cwds: [f.cwd], now: NOW, agentDir: f.agentDir })).groups[0];
+  const first = await scan();
+  assert.equal(first.boardSummary.open, 1);
+  assert.equal(parsed, 2);
+  assert.deepEqual(await scan(), first);
+  assert.equal(parsed, 2, 'stable tasks are not reparsed by the next poll');
+  await writeFile(file(1) + '.tmp', content(1, 'later', 'completed'));
+  await utimes(file(1) + '.tmp', stamp, stamp);
+  await rename(file(1) + '.tmp', file(1));
+  assert.equal((await scan()).board[0].subject, 'later', 'atomic same-size replacement with preserved mtime');
+  assert.equal(parsed, 3);
+  await writeFile(file(2), content(2, 'other', 'completed'));
+  await rm(file(1));
+  await writeFile(file(3), content(3, 'third', 'in_progress'));
+  const last = await scan();
+  assert.deepEqual(last.board.map(row => [row.id, row.status]), [['2', 'completed'], ['3', 'in_progress']]);
+  assert.equal(last.boardSummary.open, 1);
+  assert.equal(parsed, 5);
+});
