@@ -13,6 +13,7 @@ const native = vi.hoisted(() => ({
   setSpeaker: vi.fn(),
   refuseCallKit: true,
   history: vi.fn(),
+  hangup: vi.fn(),
   dial: vi.fn(),
   answer: vi.fn(),
   live: vi.fn(),
@@ -187,6 +188,7 @@ vi.mock("./rubatoHttp", () => ({
   postRubato: async (_env: string, _route: string, action: string, ...args: unknown[]) => {
     if (action === "calls") return native.history(...args);
     if (action === "dial") return native.dial(...args);
+    if (action === "hangup") return native.hangup(...args);
     if (action === "answer") return native.answer(...args);
     if (action === "live") return native.live(_env, ...args);
     return {};
@@ -214,6 +216,7 @@ beforeEach(() => {
   native.connectImpl = async () => {};
   native.disconnectImpl = async () => {};
   native.setMicImpl = async () => {};
+  native.hangup.mockReset();
   native.endCall.mockClear();
   native.requestEnd.mockClear();
   native.setSpeaker.mockClear();
@@ -402,6 +405,33 @@ describe("Android calls", () => {
     expect(native.getAudioOutputs).toHaveBeenCalledTimes(3);
     expect(native.events.indexOf("connect")).toBeGreaterThan(native.events.lastIndexOf("getAudioOutputs"));
     expect(readCallView().current?.speaker).toBe(true);
+  });
+
+  it("redials the same companion after hanging up while the old room is disconnecting", async () => {
+    // Like the Mac's call log, a companion is busy until its previous hangup is acknowledged.
+    let active = false;
+    let count = 0;
+    native.dial.mockImplementation(async ({ companion }: { companion: string }) => {
+      if (active) throw new Error("already on a call");
+      active = true;
+      return { call: { id: String(++count), companion, status: "active" }, url: "wss://mac", token: "t" };
+    });
+    native.hangup.mockImplementationOnce(async () => { active = false; });
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    const first = readCallView().current!.call.id;
+    let finishDisconnect!: () => void;
+    native.disconnectImpl = () => new Promise<void>(resolve => { finishDisconnect = resolve; });
+    callActions.hangUp();
+    expect(readCallView().current).toBeNull();
+    const redial = callActions.dial("mac" as never, "roo", "Roo");
+    await vi.waitFor(() => expect(native.permissionCheck).toHaveBeenCalledTimes(2));
+    finishDisconnect();
+    await redial;
+    expect(readCallView().error).toBeNull();
+    expect(readCallView().current?.call.id).toBeTruthy();
+    expect(readCallView().current?.call.id).not.toBe(first);
+    expect(native.hangup).toHaveBeenCalledWith({ callId: first });
   });
 
   it("finishes Android teardown before giving another companion the audio service", async () => {
