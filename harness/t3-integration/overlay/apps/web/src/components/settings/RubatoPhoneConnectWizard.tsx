@@ -1,4 +1,4 @@
-// Rubato: guided 3-step Android phone pairing flow in Settings > Connections & Devices.
+// Shared setup for Settings, onboarding, and the standalone Android route.
 //   1. Install Rubato.apk via direct QR (works on any network)
 //   2. Set up Tailscale on this computer and on the phone (required for away-from-home access)
 //   3. Create and scan a Tailscale HTTPS pairing QR once step 2 turns green (with 5-min expiry check)
@@ -94,7 +94,13 @@ function StepMarker({
   );
 }
 
-export function RubatoPhoneConnectWizard({ pairOnly }: { readonly pairOnly?: "ios" | "android" } = {}) {
+export function RubatoPhoneConnectWizard({ pairOnly, guided, onAccess }: {
+  readonly pairOnly?: "ios" | "android";
+  readonly guided?: "ios" | "android";
+  readonly onAccess?: () => void;
+} = {}) {
+  const [installed, setInstalled] = useState(false);
+  const ios = (guided ?? pairOnly) === "ios";
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const prepared = usePreparedConnection(primaryEnvironmentId);
   const readyEnvironmentId = Option.isSome(prepared) ? primaryEnvironmentId : null;
@@ -249,7 +255,7 @@ export function RubatoPhoneConnectWizard({ pairOnly }: { readonly pairOnly?: "io
     setBusyAction("pair");
     const result = await createPairingCredential({
       environmentId: readyEnvironmentId,
-      input: { label: pairOnly === "ios" ? "iPhone" : "Android phone", scopes },
+      input: { label: ios ? "iPhone" : "Android phone", scopes },
     });
     if (result._tag === "Success") {
       const parsedExpiry = DateTime.toEpochMillis(result.value.expiresAt);
@@ -271,7 +277,8 @@ export function RubatoPhoneConnectWizard({ pairOnly }: { readonly pairOnly?: "io
   };
 
   const apkUrl = setup?.apk.downloadUrl ?? FALLBACK_APK_URL;
-  const tailscaleAndroidUrl = setup?.tailscale.androidAppUrl ?? FALLBACK_TAILSCALE_ANDROID_URL;
+  const phoneDownload = ios ? setup?.tailscale.iosAppUrl ?? FALLBACK_TAILSCALE_DOWNLOAD_URL
+    : setup?.tailscale.androidAppUrl ?? FALLBACK_TAILSCALE_ANDROID_URL;
   const tailscaleDownloadUrl = setup?.tailscale.downloadUrl ?? FALLBACK_TAILSCALE_DOWNLOAD_URL;
   const tailscaleDnsUrl = setup?.tailscale.dnsAdminUrl ?? FALLBACK_TAILSCALE_DNS_URL;
   const isMac = setup?.platform === "darwin";
@@ -289,17 +296,17 @@ export function RubatoPhoneConnectWizard({ pairOnly }: { readonly pairOnly?: "io
           </PopoverTrigger>
           <PopoverPopup align="end">
             <div className="flex max-w-[230px] flex-col items-center gap-2.5 text-center">
-              <PopoverTitle>Tailscale for Android</PopoverTitle>
+              <PopoverTitle>{ios ? "Tailscale for iPhone" : "Tailscale for Android"}</PopoverTitle>
               <p className="text-[13px] text-muted-foreground">
-                Install Tailscale on your Android phone and sign in with the same account.
+                Install Tailscale and sign in with the same account.
               </p>
               <div className="rounded-lg bg-white p-2">
                 <QRCodeSvg
-                  value={tailscaleAndroidUrl}
+                  value={phoneDownload}
                   size={120}
                   level="M"
                   marginSize={1}
-                  title="Tailscale for Android link"
+                  title="Tailscale"
                 />
               </div>
             </div>
@@ -497,14 +504,14 @@ export function RubatoPhoneConnectWizard({ pairOnly }: { readonly pairOnly?: "io
         </div>
 
         <div className="flex flex-col items-center gap-2 rounded-lg bg-muted/25 p-3 text-center sm:w-[172px]">
-          <p className="text-xs font-medium text-foreground">On your Android phone</p>
+          <p className="text-xs font-medium text-foreground">{ios ? "On your iPhone" : "On your Android phone"}</p>
           <div className="rounded-lg bg-white p-1.5">
             <QRCodeSvg
-              value={tailscaleAndroidUrl}
+              value={phoneDownload}
               size={104}
               level="M"
               marginSize={1}
-              title="Tailscale for Android Play Store link"
+              title="Tailscale"
             />
           </div>
           <p className="text-[11px] leading-snug text-muted-foreground">
@@ -518,7 +525,7 @@ export function RubatoPhoneConnectWizard({ pairOnly }: { readonly pairOnly?: "io
   const pairingStep = (
       <div className="px-4 py-3.5">
         <div className="flex items-start gap-3">
-          {pairOnly ? null : <StepMarker step={3} done={false} muted={!tailscaleReady} />}
+          {pairOnly || guided ? null : <StepMarker step={3} done={false} muted={!tailscaleReady} />}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
@@ -607,6 +614,36 @@ export function RubatoPhoneConnectWizard({ pairOnly }: { readonly pairOnly?: "io
       </div>
   );
   if (pairOnly) return pairingStep;
+  if (guided) {
+    const download = ios ? setup?.testflightUrl : apkUrl;
+    if (!installed) return (
+      <div className="flex flex-col items-center gap-3 py-3 text-center">
+        {download && <QRCodeSvg value={download} level="M" marginSize={4} size={174}
+          title={ios ? "TestFlight" : "Rubato.apk"} />}
+        <h3 className="text-base font-semibold">Install Rubato</h3>
+        <p className="max-w-xs text-sm text-muted-foreground">
+          {ios ? download ? "Scan to install Rubato in TestFlight." : "Open your TestFlight invitation on your iPhone to install Rubato."
+            : "Scan with your phone camera to download and install Rubato.apk. Works on any network."}
+        </p>
+        {download && <div className="flex gap-2">
+          <Button variant="ghost" size="sm" onClick={() => openExternalUrl(download)}>Open download</Button>
+          <Button variant="ghost" size="sm" onClick={() => copyApkUrl(download)}>{apkCopied ? "Copied" : "Copy download link"}</Button>
+        </div>}
+        <Button onClick={() => setInstalled(true)}>Continue after installation</Button>
+      </div>
+    );
+    return <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">{tailscaleReady ? "Tailscale remote access is ready" : "Set up Tailscale for remote access"}</h3>
+        <Button variant="ghost" size="sm" disabled={loading || !readyEnvironmentId} onClick={() => void refreshStatus(false)}>
+          <RefreshCwIcon className="size-3.5" />Refresh
+        </Button>
+      </div>
+      {!readyEnvironmentId ? <p className="text-sm text-muted-foreground">Reconnect this computer to pair your phone.</p> : renderTailscaleBody()}
+      {tailscaleReady ? pairingStep : onAccess && isDesktopApp && <Button variant="outline" size="sm" onClick={onAccess}>Manage Tailscale HTTPS</Button>}
+      <Button variant="ghost" size="sm" onClick={() => setInstalled(false)}>Back to installation</Button>
+    </div>;
+  }
 
   return (
     <RubatoSettingsGroupSection

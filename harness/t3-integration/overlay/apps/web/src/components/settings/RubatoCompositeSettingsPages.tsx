@@ -7,13 +7,11 @@ import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { AppearanceSettingsPanel } from "./AppearanceSettingsPanel";
 import { ArchivedThreadsPanel } from "./ArchivedThreadsPanel";
-import { ConnectionsSettings } from "./ConnectionsSettings";
-import { BrowserSettingsPanel, DevicesSettingsPanel } from "./IntegrationsSettings";
+import { BrowserSettingsPanel } from "./IntegrationsSettings";
 import { LabsSettingsPanel } from "./LabsSettingsPanel";
 import { RubatoAboutSection } from "./RubatoAboutSection";
 import { RubatoAutoCompactSettingsRows } from "./RubatoAutoCompactSettings";
 import { RubatoBrowserAgentSettingsSection } from "./RubatoBrowserAgentSettings";
-import { RubatoPhoneConnectWizard } from "./RubatoPhoneConnectWizard";
 import { RubatoSectionScope } from "./rubatoSectionFilter";
 import { RubatoSectionSizesSection } from "./RubatoSectionSizes";
 import { SidebarMaterialSettingsRow } from "./RubatoSidebarMaterialRow";
@@ -58,23 +56,7 @@ export function RubatoBrowserPage() {
   );
 }
 
-/** Tools & Permissions › Connections & Devices */
-export function RubatoConnectionsAndDevicesPage() {
-  return (
-    <SettingsPageContainer>
-      <RubatoPhoneConnectWizard />
-      <RubatoSectionScope>
-        <ConnectionsSettings view="environments" />
-      </RubatoSectionScope>
-      <RubatoSectionScope>
-        <ConnectionsSettings view="access" />
-      </RubatoSectionScope>
-      <RubatoSectionScope>
-        <DevicesSettingsPanel />
-      </RubatoSectionScope>
-    </SettingsPageContainer>
-  );
-}
+export { RubatoConnectionsAndDevicesPage } from "./RubatoConnectionsAndDevicesPage";
 
 /** What the Sidebar tab shows instead of Display: General's sidebar section, the cards and the section sizes. */
 const SIDEBAR_SECTION_IDS = ["sidebar", "section-sizes"];

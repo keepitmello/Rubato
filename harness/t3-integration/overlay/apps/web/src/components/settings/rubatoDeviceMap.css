@@ -1,0 +1,42 @@
+.rb-device-art { display:block; flex:none; width:116px; height:76px; filter:drop-shadow(0 3px 2px var(--rb-hairline)) }
+.rb-devices { container:devices / inline-size; --device-gap:32px; --device-inset:9px }
+.rb-device-grid { display:grid; grid-template-columns:repeat(var(--device-columns), minmax(0,1fr)); align-items:start; gap:var(--device-gap) }
+.rb-device-grid[data-many] { display:flex; overflow-x:auto; scroll-snap-type:x proximity; padding:2px 2px 12px }
+.rb-device-grid[data-many] > div { flex:0 0 max(222px, (100% - 3 * var(--device-gap)) / 4); scroll-snap-align:start }
+.rb-device-card { min-width:0; border-radius:16px; background:var(--card); box-shadow:0 1px 3px var(--rb-hairline),0 0 0 .5px var(--rb-hairline) }
+.rb-device-computer { padding:7px var(--device-inset) 10px }
+.rb-device-head { position:relative; display:flex; align-items:center; flex-direction:column; text-align:center; padding:18px 0 16px; width:100%; border-radius:12px }
+.rb-device-head .rb-device-art { margin-bottom:12px }
+.rb-device-head>span { min-width:0; max-width:100%; padding:0 10px }
+.rb-device-head>span>span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.rb-device-head .rb-device-next { position:absolute; right:7px; top:10px }
+.rb-device-head:hover,.rb-device-choice:hover,.rb-folder:hover,.rb-folder:focus-within,.rb-folder[data-lit] { background:color-mix(in oklab,var(--primary) 10%,transparent) }
+.rb-device-home { display:flex; align-items:center; justify-content:center; padding:50px 32px; gap:9% }
+.rb-device-home .rb-device-head { width:auto; padding:14px }
+.rb-device-home .rb-device-art { width:224px; height:147px }
+.rb-device-phone { display:flex; align-items:center; gap:12px; padding:18px 14px; text-align:left; width:100% }
+.rb-device-phone .rb-device-art { width:58px; height:70px }
+.rb-device-choice { display:flex; align-items:center; gap:14px; padding:16px 6px; text-align:left; width:100%; border-radius:var(--rb-radius-control) }
+.rb-device-choice .rb-device-art { width:82px; height:57px }
+.rb-device-choice+.rb-device-choice,.rb-device-line { border-top:.5px solid var(--rb-hairline) }
+.rb-device-choice+.rb-device-choice { border-top-left-radius:0; border-top-right-radius:0 }
+.rb-folder { position:relative; display:flex; align-items:center; height:34px; border-radius:var(--rb-radius-control) }
+.rb-folder .rb-bridge { pointer-events:none; position:absolute; left:calc(100% + var(--device-inset)); top:50%; width:var(--device-gap); border-top:.5px solid color-mix(in oklab,var(--primary) 52%,transparent) }
+.rb-bridge svg { position:absolute; left:50%; transform:translate(-50%,-52%); padding:2px; color:var(--primary); background:var(--background) }
+.rb-folder[data-lit] .rb-bridge { border-color:var(--primary) }
+.rb-device-mobile { display:none }
+.rb-devices button { cursor:pointer }
+.rb-devices button:disabled { cursor:default }
+@container devices (max-width: 760px) {
+  .rb-device-grid,.rb-device-grid[data-many] { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; padding:0; overflow:visible }
+  .rb-device-head { flex-direction:row; text-align:left; padding:10px 3px 14px }
+  .rb-device-head .rb-device-art,.rb-device-phone .rb-device-art { width:82px; height:58px; margin:0 }
+  .rb-device-head .rb-device-next { position:static; margin-left:auto }
+  .rb-device-head>span { flex:1 }
+  .rb-device-home { flex-direction:column; padding:24px 16px 32px; text-align:center; gap:24px }
+  .rb-device-home .rb-device-head { flex-direction:column; text-align:center; gap:14px; max-width:100% }
+  .rb-device-home .rb-device-art { width:172px; height:110px }
+  .rb-device-mobile { display:flex }
+  .rb-device-wide,.rb-bridge { display:none }
+  .rb-folder { height:41px }
+}

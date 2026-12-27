@@ -301,6 +301,8 @@
     "apps/web/src/components/mcp/UseInAnotherAppDialog.tsx": "d1914bde0043be82a4854a797cabf1e7d0601734094cbbb7455a26e9d66f9a85",
     "apps/web/src/components/onboarding/WelcomePage.tsx": "0e7bb18eed7777e97ce1357f12f1b62636a63dde30bcb9d22fef49fc179e0f8f",
     "apps/web/src/components/preview/PreviewPanelShell.tsx": "a591f37e2c6ededba57ba163d43f510775d401fbcddbce68a53fdcd6b8702ba6",
+    "apps/web/src/components/settings/AccessClientsSettings.tsx": "3b99d9d89583c6f618c6848600e654b52f952de8f33537b9dff299fca6629ed0",
+    "apps/web/src/components/settings/AddEnvironmentDialog.tsx": "a92fff02378778469d8ef9a6ebd7360ebfb3b1eb53489c8e895bd1f5fad30258",
     "apps/web/src/components/settings/AppearanceSettingsPanel.tsx": "bd8810cdcac7b90da26fa0ff946a8ee4b9c689ddfbee2387eef3185f4e41dd86",
     "apps/web/src/components/settings/ConnectionsSettings.tsx": "1a3831701e39f34922f847c9af9d4a8d5e7662c95e52ab620f88cc3e39fc4fdb",
     "apps/web/src/components/settings/EnvironmentsMap.tsx": "538ae18cc5a3ecde43f74e00604467de6ea89269c5d15d1f0d95d83a11cb19a9",

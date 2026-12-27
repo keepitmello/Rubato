@@ -21,6 +21,12 @@ export const settingsLayoutOverlays = [
   'apps/web/src/components/settings/rubatoSettingsSurface.test.ts',
   'apps/web/src/components/settings/rubatoSectionFilter.tsx',
   'apps/web/src/components/settings/RubatoCompositeSettingsPages.tsx',
+  'apps/web/src/components/settings/RubatoConnectionsAndDevicesPage.tsx',
+  'apps/web/src/components/settings/RubatoConnectionsAndDevicesPage.browser.test.tsx',
+  'apps/web/src/components/settings/RubatoDeviceArt.tsx',
+  'apps/web/src/components/settings/RubatoDeviceDialogs.tsx',
+  'apps/web/src/components/settings/rubatoDeviceMap.ts',
+  'apps/web/src/components/settings/rubatoDeviceMap.css',
   'apps/web/src/components/settings/RubatoPermissionsLink.tsx',
   'apps/web/src/state/rubatoBrowserAgentSettings.ts',
   'apps/web/src/state/rubatoComputerUseSettings.ts',
@@ -42,6 +48,22 @@ export const settingsLayoutOverlays = [
 const HIDDEN_GATE = "  // Rubato: rows and sections for what Rubato does not run show nowhere (settings-layout-edits.mjs).\n";
 
 export const settingsLayoutEdits = {
+  // Reuse the same deduplicated, scoped clients and live revocation editor as Access.
+  'apps/web/src/components/settings/AccessClientsSettings.tsx': [
+    ['function useAccessClients(environmentId:', 'export '],
+    ['function ClientDetails(props:', 'export '],
+  ],
+  // The overview already chose a connection mode. Keep the upstream dialog and its validation.
+  'apps/web/src/components/settings/AddEnvironmentDialog.tsx': [
+    ['  prefill = null,\n', '  initialMode = "remote",\n'],
+    ['  readonly prefill?: AddEnvironmentPrefill | null;\n', '  readonly initialMode?: "remote" | "ssh";\n'],
+    ['useState<"remote" | "ssh">("remote")', 'useState<"remote" | "ssh">(initialMode)', 'replace'],
+  ],
+  'apps/web/src/components/settings/ConnectionsSettings.tsx': [
+    ['import { SessionPermissions } from "./SessionPermissions";\n', 'import { useRubatoNestedSettingsPage } from "./rubatoSectionFilter";\n'],
+    ['  const loadBalancingEnvironments = orderPinnedEnvironmentsFirst(\n', '  const nestedOverview = useRubatoNestedSettingsPage();\n'],
+    ['<LoadBalancingSettings environments={loadBalancingEnvironments} />', '{!nestedOverview && <LoadBalancingSettings environments={loadBalancingEnvironments} />}', 'replace'],
+  ],
   'apps/web/src/components/settings/settingsLayout.tsx': [
     ['import {\n  createContext,\n  type ComponentPropsWithoutRef,\n  type ReactNode,\n  useContext,\n  useId,\n} from "react";\n',
       'import {\n  createContext,\n  type ComponentPropsWithoutRef,\n  type ReactNode,\n  useCallback,\n  useContext,\n  useId,\n  useMemo,\n} from "react";\n',
@@ -262,6 +284,7 @@ export const settingsLayoutEdits = {
       'replace'],
   ],
   'apps/web/src/components/settings/SettingsScopeSentence.tsx': [
+    ['function AccessScopeSentence() {', 'export '],
     ['import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";\n',
       'import { RUBATO_SETTINGS_DEVICE_ONLY_PATHS } from "./rubatoSettingsRegistry";\n'
         + 'import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";\n', 'replace'],
