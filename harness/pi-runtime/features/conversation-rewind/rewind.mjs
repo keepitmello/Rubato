@@ -35,6 +35,12 @@ export function findRewindTarget(branch, { keep, skip = 0 } = {}) {
   if (!Array.isArray(keep)) throw new Error("A rewind must name the messages it keeps");
   if (!Number.isInteger(skip) || skip < 0) throw new Error("skip must be an integer >= 0");
   const kept = new Set(keep);
+  // Without a named reply, skip counts from the original beginning, not from the
+  // oldest prompt left in the hot file. Never navigate to that later prompt as a substitute.
+  if (kept.size === 0 && branch.some(entry =>
+    entry.type === "custom" && entry.customType === "rubato.archive" && entry.data?.archivedMessages > 0)) {
+    throw new Error("Cannot rewind from the beginning of this conversation because earlier messages are archived");
+  }
   let anchor = -1;
   for (let index = branch.length - 1; index >= 0; index--) {
     const entry = branch[index];
