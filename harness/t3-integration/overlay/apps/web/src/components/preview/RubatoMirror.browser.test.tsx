@@ -4,7 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { RubatoBrowserMirrorOverlay } from "../RubatoBrowserMirrorPanel";
-import { openBrowserMirrorOverlay } from "~/state/rubatoBrowserMirror";
+import { openBrowserMirrorOverlay, type BrowserMirrorFrame } from "~/state/rubatoBrowserMirror";
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock("~/state/rubatoHttp", () => ({ postRubato: request }));
@@ -12,10 +12,10 @@ const environmentId = EnvironmentId.make("mirror");
 function mirror(threadId: string) {
   return <RubatoBrowserMirrorOverlay threadId={threadId} environmentId={environmentId} />;
 }
-function serve(owner: string, id = owner) {
+function serve(owner: string, id = owner, frame: Partial<BrowserMirrorFrame> = {}) {
   request.mockReset().mockImplementation(async (_env, _route, action) => action === "status"
     ? { ok: true, activeSession: { threadId: owner, id, status: "running", backend: "ego" } }
-    : { ok: true, base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", mimeType: "image/png", title: id });
+    : { ok: true, base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", mimeType: "image/png", title: id, ...frame });
 }
 
 it("never opens or fetches another thread's frame and keeps dismissal specific to the run", async () => {
@@ -83,4 +83,34 @@ it.each(["blur", "pointercancel"])("ends mirror resizing on %s", async (event) =
   await send("pointermove", 500);
   await send("pointerup", 500);
   expect(card.getBoundingClientRect().width).toBe(width);
+});
+
+it.each([
+  { width: 800, height: 400, inside: [100, 60], expected: [200, 40], padding: [100, 265] },
+  { width: 400, height: 800, inside: [165, 140], expected: [100, 400], padding: [20, 140] },
+] as const)("maps click and wheel to the painted $width × $height viewport, not its padding", async ({
+  width, height, inside, expected, padding,
+}) => {
+  const canvas = document.createElement("canvas");
+  canvas.width = width * 2;
+  canvas.height = height * 2;
+  serve("pointer", "pointer", { width, height, base64: canvas.toDataURL("image/png").slice("data:image/png;base64,".length) });
+  await using app = await render(mirror("pointer"));
+  await expect.poll(() => app.container.querySelector("img")?.naturalWidth).toBe(canvas.width);
+  const image = app.container.querySelector("img")!;
+  Object.assign(image.style, { width: "400px", height: "280px", maxWidth: "none", maxHeight: "none", flex: "none" });
+  const rect = image.getBoundingClientRect();
+  const inputCalls = () => request.mock.calls.filter(args => args[2] === "input").map(args => args[3]);
+  const dispatch = ([x, y]: readonly [number, number]) => act(() => {
+    const options = { bubbles: true, clientX: rect.left + x, clientY: rect.top + y };
+    image.dispatchEvent(new MouseEvent("click", options));
+    image.dispatchEvent(new WheelEvent("wheel", { ...options, deltaY: 32 }));
+  });
+  await dispatch(padding);
+  expect(inputCalls()).toEqual([]);
+  await dispatch(inside);
+  expect(inputCalls()).toMatchObject([
+    { action: "click", x: expected[0], y: expected[1] },
+    { action: "scroll", x: expected[0], y: expected[1], deltaY: 32 },
+  ]);
 });
