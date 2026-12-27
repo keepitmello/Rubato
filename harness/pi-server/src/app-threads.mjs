@@ -12,6 +12,16 @@ const BUSY_RUNS = new Set(['preparing', 'queued', 'starting', 'running']);
 const ABORTED_RUNS = new Set(['interrupted', 'cancelled']);
 const LIVE_SESSIONS = new Set(['ready', 'running', 'starting']);
 
+// Both the directory and individual descriptions need the same indexed facts, not the run history.
+const THREAD_FACTS = `
+EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
+  WHERE thread_id = $id AND status = 'waiting') AS waiting,
+EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
+  WHERE thread_id = $id AND status IN (${[...BUSY_RUNS].map(s => `'${s}'`).join(',')})) AS busy,
+EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_sessions
+  WHERE thread_id = $id AND status IN (${[...LIVE_SESSIONS].map(s => `'${s}'`).join(',')})) AS provider,
+(SELECT COUNT(*) FROM orchestration_v2_projection_messages WHERE thread_id = $id) AS messageCount`;
+
 const threadStatus = (waiting, busy, provider) => waiting ? 'waiting' : busy ? 'running' : provider ? 'idle' : 'stored';
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : text);
@@ -266,15 +276,12 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
   function buildThreadSummary(db, row) {
     const payload = parseJson(row.payload_json) ?? {};
     const cwd = threadCwd(row, payload);
-    const runs = db.prepare(`
+    const latestRun = db.prepare(`
       SELECT run_id, ordinal, status, completed_at, payload_json
       FROM orchestration_v2_projection_runs
       WHERE thread_id = ? AND status != 'rolled_back'
-      ORDER BY ordinal DESC
-    `).all(row.thread_id);
-    const latestRun = runs[0] ?? null;
-    const hasWaitingRun = runs.some((r) => r.status === 'waiting');
-    const hasBusyRun = runs.some((r) => BUSY_RUNS.has(r.status));
+      ORDER BY ordinal DESC LIMIT 1
+    `).get(row.thread_id) ?? null;
     const pendingRows = db.prepare(`
       SELECT runtime_request_id
       FROM orchestration_v2_projection_runtime_requests
@@ -282,19 +289,8 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
       ORDER BY created_at ASC
     `).all(row.thread_id);
     const pending = pendingRows.map((r) => String(r.runtime_request_id));
-    const liveProvider = db.prepare(`
-      SELECT 1 AS ok
-      FROM orchestration_v2_projection_provider_sessions
-      WHERE thread_id = ? AND status IN ('ready', 'running', 'starting')
-      LIMIT 1
-    `).get(row.thread_id);
-    const msgCountRow = db.prepare(`
-      SELECT COUNT(*) AS count
-      FROM orchestration_v2_projection_messages
-      WHERE thread_id = ?
-    `).get(row.thread_id);
-
-    const status = threadStatus(pending.length || hasWaitingRun, hasBusyRun, liveProvider?.ok);
+    const state = db.prepare(`SELECT ${THREAD_FACTS}`).get({ id: row.thread_id });
+    const status = threadStatus(pending.length || state.waiting, state.busy, state.provider);
 
     return {
       sessionId: row.thread_id,
@@ -306,7 +302,7 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
       listed: isListedLineage(payload),
       updatedAt: ms(row.updated_at),
       createdAt: ms(row.created_at),
-      messageCount: Number(msgCountRow?.count ?? 0),
+      messageCount: state.messageCount,
       model: modelFromThreadPayload(payload, row.default_provider),
       pending,
       latestRun,
@@ -330,7 +326,7 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
     `).all(threadId);
 
     const runRows = !withTools ? [] : db.prepare(`
-      SELECT run_id, ordinal, status, payload_json
+      SELECT run_id, status
       FROM orchestration_v2_projection_runs
       WHERE thread_id = ? AND status != 'rolled_back'
       ORDER BY ordinal ASC
@@ -638,13 +634,7 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
           SELECT
             EXISTS(SELECT 1 FROM orchestration_v2_projection_runtime_requests
               WHERE thread_id = $id AND status = 'pending') AS pending,
-            EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
-              WHERE thread_id = $id AND status = 'waiting') AS waiting,
-            EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
-              WHERE thread_id = $id AND status IN (${[...BUSY_RUNS].map(s => `'${s}'`).join(',')})) AS busy,
-            EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_sessions
-              WHERE thread_id = $id AND status IN (${[...LIVE_SESSIONS].map(s => `'${s}'`).join(',')})) AS provider,
-            (SELECT COUNT(*) FROM orchestration_v2_projection_messages WHERE thread_id = $id) AS messageCount
+            ${THREAD_FACTS}
         `);
         const items = [];
         for (const row of rows) {
