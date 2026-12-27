@@ -72,8 +72,19 @@ export class ProgressiveTranscriptContainer extends Container {
     super.clear();
   }
 
-  invalidate() {
+  clearSettledLines() {
     this.childLineCache.clear();
+  }
+
+  handleMouse(event) {
+    const result = super.handleMouse(event);
+    // Expanding one summary can change several siblings, not just the clicked row.
+    if (event.type === "click" && result?.handled) this.clearSettledLines();
+    return result;
+  }
+
+  invalidate() {
+    this.clearSettledLines();
     super.invalidate();
   }
 
