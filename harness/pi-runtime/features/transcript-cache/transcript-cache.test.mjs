@@ -71,4 +71,23 @@ test("first paint only renders the tail; later hydration warms the head", async 
   clickFirst(first.length);
   clickFirst(container.render(40).length);
   assert.deepEqual(clicked, [5, 0], "background hydration changes click targets only after repaint");
+  const settled = container.render(40);
+  assert.strictEqual(container.render(40), settled, "unchanged history keeps the flattened lines on editor repaints");
+
+  let tail = ["streaming"];
+  container.addChild({ render: () => tail });
+  const withTail = container.render(40);
+  assert.deepEqual(withTail, [...settled, "streaming"]);
+  assert.strictEqual(container.render(40), withTail);
+  tail = ["streaming", "complete"];
+  assert.deepEqual(container.render(40), [...settled, ...tail], "an active tail still updates");
+
+  container.children.splice(0, 1, child("replacement")); // Pi also edits the list in place.
+  assert.equal(container.render(40)[0], "line-replacement");
+  assert.notStrictEqual(container.render(80), container.render(40), "layout is width-specific");
+  const beforeInvalidation = container.render(40);
+  container.invalidate();
+  const afterInvalidation = container.render(40);
+  assert.notStrictEqual(afterInvalidation, beforeInvalidation);
+  assert.deepEqual(afterInvalidation, beforeInvalidation);
 });
