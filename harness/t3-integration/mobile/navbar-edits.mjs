@@ -7,17 +7,15 @@
 //   useSystemWorkspaceTabBar.ts   the iPhone is not "compact": UIKit's tab bar shows, the picker does not
 //   WorkspaceNativeTabs.ios.tsx   tab titles; no Settings tab (made only while Settings is open, with the
 //                                 bar hidden); compose as a search-role tab that never becomes selected
+//                                 and no list reset on a late confirmation of the current tab
 //   WorkspaceToolbar.tsx          gear on the right opens Settings, a chevron on the left leaves it; no
 //                                 compose button in the header on the iPhone
-//   AdaptiveWorkspaceLayout.tsx   keep Threads tab on its list when returning from another tab on iPhone
-//                                 (prevents auto-reopening a dismissed thread key, which hid the tab bar
-//                                 and deadlocked the Home stack)
 //   createV5StackNavigator.ios.tsx release the shared native-Back pop hold when a tab slot hides or
 //                                 Home finishes appearing after a tab reset already dropped the card
-//
-// Cost per upstream bump: 18 anchors in 5 files, all here.
+
 export const mobileNavbarOverlays = [
   "apps/mobile/src/native/rubatoV5StackTabPop.test.tsx",
+  "apps/mobile/src/features/layout/workspace/rubatoPhoneTabs.test.tsx",
 ];
 
 export const mobileNavbarEdits = {
@@ -58,6 +56,12 @@ export const mobileNavbarEdits = {
       "  // The compact glass picker reserves the trailing edge for a separate compose button.\n  // Rubato: the iPhone keeps UIKit's tab bar (WorkspaceNativeTabs), as before v0.1.11.\n  return (\n    Platform.OS === \"ios\" &&\n    deviceType !== \"pad\" &&\n    deviceType !== \"phone\" &&", 'replace'],
   ],
   "apps/mobile/src/features/layout/workspace/WorkspaceNativeTabs.ios.tsx": [
+    ["            if (tab) selectTab(tab);",
+      `            // A row can select its own tab before UIKit reports the switch. Only an
+            // intentional re-tap should reset an already selected tab to its list.
+            if (phoneBar && !workspace.settingsOpen && tab && tab !== "settings" &&
+                !nativeEvent.isRepeated && workspace.isTabActive(tab)) return;
+            if (tab) selectTab(tab);`, 'replace'],
     ["import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from \"react-native-screens\";",
       "import {\n  Tabs,\n  type TabSelectedEvent,\n  type TabSelectionPreventedEvent,\n  type TabSelectionRejectedEvent,\n} from \"react-native-screens\";\nimport { useWorkspaceCompose } from \"./useWorkspaceCompose\";", 'replace'],
     ["const ISSUE_ICON = require(\"../../../../assets/icons/issue.png\");\n",
