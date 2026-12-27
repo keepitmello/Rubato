@@ -120,6 +120,27 @@ export function spanDuration(ms: number, isKorean: boolean): string {
   return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
 }
 
+function hasBackgroundActivity(summary: RoomSpanSummary | null | undefined): boolean {
+  return Boolean(summary && (summary.wakes > 0 || summary.messages > 0));
+}
+
+/** Attach only disclosures that draw a line. Passing a new empty span to every old bubble on
+ * every streamed token defeats the room row's memo even though the bubble hasn't changed. */
+export function roomActivityRows(
+  items: readonly RoomItem[], before: ReadonlyMap<string, RoomSpanPlace>, summaries: readonly (RoomSpanSummary | null)[],
+): ReadonlyMap<string, RoomSpanPlace> {
+  const rows = new Map<string, RoomSpanPlace>();
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index]!;
+    if (item.kind !== "bubble" || item.part !== 0) continue;
+    const place = before.get(item.id);
+    if (!place || !hasBackgroundActivity(summaries[place.index])) continue;
+    const previous = items[index - 1];
+    rows.set(item.side === "me" && previous?.kind === "separator" ? previous.id : item.id, place);
+  }
+  return rows;
+}
+
 /** Only background work belongs between bubbles. The live status has its own disclosure. */
 export function spanActivityLabel(
   summary: RoomSpanSummary | null | undefined,
@@ -127,7 +148,7 @@ export function spanActivityLabel(
 ): string | null {
   const label = isKorean ? "활동 보기" : "View activity";
   if (live) return label;
-  if (!summary || !(summary.wakes > 0 || summary.messages > 0)) return null;
+  if (!summary || !hasBackgroundActivity(summary)) return null;
   const elapsed = summary.from !== null && summary.to !== null ? summary.to - summary.from : 0;
   return elapsed >= 1000 ? `${label} · ${spanDuration(elapsed, isKorean)}` : label;
 }
