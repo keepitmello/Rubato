@@ -476,11 +476,34 @@ test('an install right after a prepare does not set up the sources again', (t) =
   const fingerprint = src.slice(src.indexOf('build_fingerprint() {'), src.indexOf('\n}\n', src.indexOf('build_fingerprint() {')) + 3);
   const here = path.dirname(installGui);
   const pin = JSON.parse(readFileSync(path.join(here, 'upstream.json'), 'utf8')).upstreamCommit;
-  const want = spawnSync('bash', ['-c', [`HERE='${here}'`, `PIN='${pin}'`, fingerprint, 'build_fingerprint'].join('\n')], { encoding: 'utf8' }).stdout.trim();
+  const mobile = 'apps/mobile/src/features/companions/callStore.ts';
+  const shared = 'packages/shared/src/rubatoCompanion.ts';
+  const manifestFile = path.join(t3, '.rubato-pi-overlay.json');
+  const manifest = { version: 1, upstreamCommit: pin, files: {
+    [mobile]: { installedHash: 'a'.repeat(64) }, [shared]: { installedHash: 'b'.repeat(64) },
+  } };
+  const record = () => writeFileSync(manifestFile, JSON.stringify(manifest));
+  const digest = () => {
+    const run = runShell([`HERE='${here}'`, `PIN='${pin}'`, `T3_DIR='${t3}'`, `NODE='${process.execPath}'`, fingerprint, 'build_fingerprint']);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout.trim(), /^[0-9a-f]{64}$/);
+    return run.stdout.trim();
+  };
+  record();
+  const want = digest();
   writeFileSync(path.join(t3, '.rubato-gui-build'), `${want}\n`);
+  manifest.files[mobile].installedHash = 'c'.repeat(64);
+  record();
   const result = spawnSync('bash', [installGui, '--apply'], { encoding: 'utf8', env: { ...process.env,
     RUBATO_GUI_PREPARED: '1', RUBATO_HOST_OS: 'Linux', RUBATO_T3_SOURCE: t3, RUBATO_T3_HOME: path.join(root, 'home') } });
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.match(result.stdout, /데스크톱은 이미 이 핀에 맞다/);
   assert.doesNotMatch(result.stdout, /Rubato overlay|T3 [0-9a-f]{40}/);
+  manifest.files[shared].installedHash = 'd'.repeat(64);
+  record();
+  assert.notEqual(digest(), want, 'a change to the shared desktop/phone implementation needs a new desktop bundle');
+  rmSync(manifestFile);
+  const noManifest = spawnSync('bash', [installGui, '--apply'], { encoding: 'utf8', env: { ...process.env,
+    RUBATO_GUI_PREPARED: '1', RUBATO_HOST_OS: 'Linux', RUBATO_T3_SOURCE: t3, RUBATO_T3_HOME: path.join(root, 'home') } });
+  assert.equal(noManifest.status, 1, 'a failed fingerprint must not be treated as a cache hit');
 });
