@@ -267,6 +267,33 @@ export function createCompanionMemory(options) {
     return lines;
   }
 
+  // The memory page reopens these same daily/weekly files whenever it refreshes. Keep only
+  // derived headlines (not file bodies); re-list each directory and check the file on every read.
+  const headlines = new Map();
+  async function recordHeadline(file, weekly = false) {
+    try {
+      const info = await lstat(file, { bigint: true });
+      if (!info.isFile()) return '';
+      const stamp = `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+      const cached = headlines.get(file);
+      if (cached?.stamp === stamp) return cached.title;
+      const body = await readFile(file, 'utf8');
+      const title = weekly ? firstSentence(body.replace(/^#.*$/m, '')) : dailyHeadline(body);
+      if (title.length <= 4096) {
+        if (headlines.size >= 4096 && !headlines.has(file)) headlines.delete(headlines.keys().next().value);
+        // V8 may back a sliced title with the whole Markdown body. Own just its UTF-16 code units.
+        const ownedTitle = Buffer.from(title, 'utf16le').toString('utf16le');
+        headlines.set(file, { stamp, title: ownedTitle });
+        return ownedTitle;
+      } else headlines.delete(file); // An unusually long list of headings needn't live in memory.
+      return title;
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+      headlines.delete(file);
+      return '';
+    }
+  }
+
   async function records(where) {
     const days = new Map();
     for (const name of await list(where.memory)) {
@@ -281,17 +308,18 @@ export function createCompanionMemory(options) {
       days.set(match[1], day);
     }
     const sorted = [...days.values()].sort((a, b) => b.date.localeCompare(a.date));
-    for (const day of sorted) {
-      const source = day.daily ?? day.diary;
-      day.headline = source ? dailyHeadline(await text(path.join(where.home, source))) : '';
+    // An uncached year should not serialize hundreds of independent reads or open them all at once.
+    for (let i = 0; i < sorted.length; i += 8) {
+      await Promise.all(sorted.slice(i, i + 8).map(async day => {
+        day.headline = await recordHeadline(path.join(where.home, day.daily ?? day.diary));
+      }));
     }
     const weekly = [];
     for (const name of await list(where.weekly)) {
       const match = WEEK.exec(name);
       if (!match) continue;
       const file = path.join(where.weekly, name);
-      const body = await text(file);
-      weekly.push({ week: match[1], path: rel(where, file), headline: firstSentence(body?.replace(/^#.*$/m, '') ?? '') });
+      weekly.push({ week: match[1], path: rel(where, file), headline: await recordHeadline(file, true) });
     }
     weekly.sort((a, b) => b.week.localeCompare(a.week));
     return { days: sorted, weekly };
