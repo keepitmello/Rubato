@@ -119,6 +119,7 @@ function patchSessionManagerRuntime(source) {
         return listSessionCatalogPage({
             root: defaultTree ? sessionsRoot : dir,
             includeSubdirectories: defaultTree,
+            skipArchiveDirectories: true,
             readHeader: readSessionHeaderForDiscovery,
             acceptHeader: (header) => sessionCwdMatches(getSessionHeaderCwd(header), resolvedCwd),
             buildInfo: buildSessionInfo,
@@ -135,6 +136,7 @@ function patchSessionManagerRuntime(source) {
         return listSessionCatalogPage({
             root: customSessionDir ?? getSessionsDir(),
             includeSubdirectories: customSessionDir === undefined,
+            skipArchiveDirectories: true,
             readHeader: readSessionHeaderForDiscovery,
             buildInfo: buildSessionInfo,
             onProgress: progress,
