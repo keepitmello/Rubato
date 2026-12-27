@@ -1,7 +1,23 @@
 // Phone thread list: the companion block is independent of any shelf.
-import { workingMember, type WorkingAgent } from "@t3tools/shared/rubatoWorkingAgents";
+import { workingAgentsBySession, workingMember, type WorkingAgent, type WorkingAgentBoard } from "@t3tools/shared/rubatoWorkingAgents";
 
 type AgentRows = ReadonlyMap<string, readonly WorkingAgent[]>;
+
+export type PhoneWorkingBoard = WorkingAgentBoard & { readonly version?: string; readonly unchanged?: boolean };
+
+/** One visible set of project folders. A Mac with an unchanged board need not send its logs again. */
+export function createWorkingBoardReader() {
+  const held = new Map<string, { version: string; sessions: AgentRows }>();
+  return async (environmentId: string, read: (version: string | undefined) => Promise<PhoneWorkingBoard>) => {
+    const previous = held.get(environmentId);
+    const board = await read(previous?.version);
+    if (board.unchanged && previous) return previous.sessions;
+    const sessions = workingAgentsBySession(board);
+    if (board.version) held.set(environmentId, { version: board.version, sessions });
+    else held.delete(environmentId); // An older host answers in full every time.
+    return sessions;
+  };
+}
 
 /** A board poll builds fresh arrays. Reuse each unchanged roster, not just an unchanged board. */
 export function reconcileWorkingAgentRows(previous: AgentRows, incoming: Map<string, readonly WorkingAgent[]>): AgentRows {
