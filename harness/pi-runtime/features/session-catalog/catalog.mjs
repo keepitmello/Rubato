@@ -31,13 +31,18 @@ async function filesIn(directory, signal) {
   }
 }
 
-async function candidatePaths(root, includeSubdirectories, signal) {
+async function candidatePaths(root, includeSubdirectories, skipArchiveDirectories, signal) {
   const own = await filesIn(root, signal);
   if (!includeSubdirectories) return own;
   try {
     const entries = await readdir(root, { withFileTypes: true, signal });
+    // The writer places immutable segments in <session>-archive next to <session>.jsonl.
+    // /history reads those messages; /resume must offer only writable session files.
+    const archiveDirs = new Set(skipArchiveDirectories
+      ? entries.filter((entry) => entry.name.endsWith(".jsonl")).map((entry) => entry.name.slice(0, -6) + "-archive")
+      : []);
     const directories = entries
-      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+      .filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && !archiveDirs.has(entry.name))
       .map((entry) => join(root, entry.name));
     const nested = (await Promise.all(directories.map((directory) => filesIn(directory, signal)))).flat();
     return [...own, ...nested];
@@ -47,8 +52,8 @@ async function candidatePaths(root, includeSubdirectories, signal) {
   }
 }
 
-async function discoverCandidates({ root, includeSubdirectories, readHeader, acceptHeader, signal }) {
-  const paths = await candidatePaths(root, includeSubdirectories, signal);
+async function discoverCandidates({ root, includeSubdirectories, skipArchiveDirectories, readHeader, acceptHeader, signal }) {
+  const paths = await candidatePaths(root, includeSubdirectories, skipArchiveDirectories, signal);
   // A large profile must not open every header simultaneously: EMFILE looks
   // just like an unreadable transcript and silently removes valid sessions.
   const candidates = await loadItems(paths, async (path) => {
@@ -89,6 +94,7 @@ async function loadItems(items, read, onProgress, progressOffset, progressTotal,
 export async function createSessionCatalogPager({
   root,
   includeSubdirectories = false,
+  skipArchiveDirectories = false,
   readHeader,
   acceptHeader = () => true,
   buildInfo,
@@ -98,7 +104,7 @@ export async function createSessionCatalogPager({
   if (typeof readHeader !== "function" || typeof buildInfo !== "function") {
     throw new TypeError("session catalog requires header and info readers");
   }
-  const candidates = await discoverCandidates({ root, includeSubdirectories, readHeader, acceptHeader, signal });
+  const candidates = await discoverCandidates({ root, includeSubdirectories, skipArchiveDirectories, readHeader, acceptHeader, signal });
   const read = (candidate) => buildInfo(candidate.path, signal);
   return (page = {}) => readCatalogPage(candidates, read, onProgress, signal, page);
 }

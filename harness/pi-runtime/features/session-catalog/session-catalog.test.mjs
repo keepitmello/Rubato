@@ -438,3 +438,30 @@ test("listPage of the encoded cwd folder still finds jsonl in the sessions root"
     else process.env.PI_CODING_AGENT_DIR = previous;
   }
 });
+
+test("resume lists a rolled-over conversation once, not its immutable segment", async () => {
+  const { SessionManager } = await import(pathToFileURL(join(patchedPackage, "dist/index.js")).href);
+  const agentDir = join(scratchRoot, "rollover-agent");
+  const sessions = join(agentDir, "sessions"), cwd = join(scratchRoot, "rollover-project");
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  try {
+    const live = join(sessions, "long-chat.jsonl"), segments = join(sessions, "long-chat-archive");
+    const other = join(sessions, "project-archive");
+    mkdirSync(segments, { recursive: true });
+    mkdirSync(other);
+    const record = (id, text) => sessionJsonl({ id, cwd, text, timestamp: Date.now() });
+    writeFileSync(live, record("long-chat", "latest question"));
+    // Rollover preserves the original header in the segment, including its id and cwd.
+    writeFileSync(join(segments, "0001.jsonl"), record("long-chat", "early question"));
+    const unrelated = join(other, "another.jsonl");
+    writeFileSync(unrelated, record("other-session", "unrelated question"));
+    for (const page of [await SessionManager.listPage(cwd), await SessionManager.listAllPage()]) {
+      assert.deepEqual(page.sessions.map((item) => item.path).sort(), [live, unrelated].sort());
+      assert.equal(page.total, 2);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+  }
+});
