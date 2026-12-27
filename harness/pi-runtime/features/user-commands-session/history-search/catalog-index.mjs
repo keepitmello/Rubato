@@ -165,16 +165,15 @@ export async function* iterateHistoryCatalogPages({ root, includeSubdirectories 
   if (!root) return;
   const catalog = await loadCatalogModule();
   const limit = catalog.MAX_SESSION_PAGE_SIZE ?? 200;
+  // Keep one ordered file list for this opening of /history. A new opening
+  // still discovers new files; reading the next page never reopens old headers.
+  const readPage = await catalog.createSessionCatalogPager({
+    root, includeSubdirectories, readHeader: readSessionHeader, buildInfo: buildSessionHistoryInfo,
+  });
   let offset = 0;
   const collected = [];
   while (collected.length < MAX_HISTORY_ENTRIES) {
-    const result = await catalog.listSessionCatalogPage({
-      root,
-      includeSubdirectories,
-      readHeader: readSessionHeader,
-      buildInfo: buildSessionHistoryInfo,
-      page: { offset, limit },
-    });
+    const result = await readPage({ offset, limit });
     collected.push(...flattenEntries(result.sessions));
     const entries = dedupeNewest(collected).slice(0, MAX_HISTORY_ENTRIES);
     const hasMore = result.hasMore === true && entries.length < MAX_HISTORY_ENTRIES;

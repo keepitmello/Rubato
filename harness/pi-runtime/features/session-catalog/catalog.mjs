@@ -49,35 +49,25 @@ async function candidatePaths(root, includeSubdirectories, signal) {
 
 async function discoverCandidates({ root, includeSubdirectories, readHeader, acceptHeader, signal }) {
   const paths = await candidatePaths(root, includeSubdirectories, signal);
-  const candidates = await Promise.all(paths.map(async (path) => {
-    try {
-      signal?.throwIfAborted();
-      const [stats, header] = await Promise.all([
-        stat(path),
-        Promise.resolve().then(() => readHeader(path)),
-      ]);
-      if (!header || !acceptHeader(header)) return undefined;
-      return { path, mtimeMs: stats.mtimeMs };
-    }
-    catch {
-      return undefined;
-    }
-  }));
-  return candidates
-    .filter(Boolean)
-    .sort((a, b) => b.mtimeMs - a.mtimeMs || comparePath(a, b));
+  // A large profile must not open every header simultaneously: EMFILE looks
+  // just like an unreadable transcript and silently removes valid sessions.
+  const candidates = await loadItems(paths, async (path) => {
+    const [stats, header] = await Promise.all([stat(path), Promise.resolve().then(() => readHeader(path))]);
+    return header && acceptHeader(header) ? { path, mtimeMs: stats.mtimeMs } : undefined;
+  }, undefined, 0, paths.length, signal);
+  return candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || comparePath(a, b));
 }
 
-async function loadInfos(candidates, buildInfo, onProgress, progressOffset, progressTotal, signal) {
+async function loadItems(items, read, onProgress, progressOffset, progressTotal, signal) {
   let next = 0;
   let loaded = 0;
-  const results = new Array(candidates.length);
+  const results = new Array(items.length);
   const worker = async () => {
-    while (next < candidates.length) {
+    while (next < items.length) {
       signal?.throwIfAborted();
       const index = next++;
       try {
-        results[index] = await buildInfo(candidates[index].path, signal);
+        results[index] = await read(items[index], signal);
       }
       catch {
         signal?.throwIfAborted();
@@ -87,7 +77,7 @@ async function loadInfos(candidates, buildInfo, onProgress, progressOffset, prog
       onProgress?.(progressOffset + loaded, progressTotal);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(10, candidates.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(10, items.length) }, worker));
   return results.filter(Boolean);
 }
 
@@ -96,26 +86,34 @@ async function loadInfos(candidates, buildInfo, onProgress, progressOffset, prog
  * page. A non-empty search deliberately scans candidates because message text
  * is not indexed; callers still receive a bounded result page.
  */
-export async function listSessionCatalogPage({
+export async function createSessionCatalogPager({
   root,
   includeSubdirectories = false,
   readHeader,
   acceptHeader = () => true,
   buildInfo,
   onProgress,
-  page = {},
   signal,
 }) {
   if (typeof readHeader !== "function" || typeof buildInfo !== "function") {
     throw new TypeError("session catalog requires header and info readers");
   }
+  const candidates = await discoverCandidates({ root, includeSubdirectories, readHeader, acceptHeader, signal });
+  const read = (candidate) => buildInfo(candidate.path, signal);
+  return (page = {}) => readCatalogPage(candidates, read, onProgress, signal, page);
+}
+
+export async function listSessionCatalogPage(options) {
+  const readPage = await createSessionCatalogPager(options);
+  return readPage(options.page);
+}
+
+async function readCatalogPage(candidates, read, onProgress, signal, page) {
   const offset = integer(page.offset, 0);
   const limit = Math.min(MAX_SESSION_PAGE_SIZE, Math.max(1, integer(page.limit, DEFAULT_SESSION_PAGE_SIZE)));
   const query = String(page.query ?? "").trim().toLowerCase();
-  const candidates = await discoverCandidates({ root, includeSubdirectories, readHeader, acceptHeader, signal });
-
   if (query) {
-    const infos = await loadInfos(candidates, buildInfo, onProgress, 0, candidates.length, signal);
+    const infos = await loadItems(candidates, read, onProgress, 0, candidates.length, signal);
     const matches = infos.filter((info) => includesQuery(info, query));
     const sessions = matches.slice(offset, offset + limit);
     return {
@@ -127,7 +125,7 @@ export async function listSessionCatalogPage({
   }
 
   const selected = candidates.slice(offset, offset + limit);
-  const sessions = await loadInfos(selected, buildInfo, onProgress, offset, candidates.length, signal);
+  const sessions = await loadItems(selected, read, onProgress, offset, candidates.length, signal);
   return {
     sessions,
     total: candidates.length,
