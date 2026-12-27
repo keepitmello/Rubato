@@ -78,7 +78,9 @@ export class ProgressiveTranscriptContainer extends Container {
   }
 
   renderRange(from, to, width) {
-    const lines = [];
+    const paint = to === this.children.length;
+    const previous = paint && this.childLines?.width === width ? this.childLines : undefined;
+    let same = previous !== undefined && previous.children.length === to - from;
     const children = [], parts = [];
     for (let index = from; index < to; index++) {
       const child = this.children[index];
@@ -94,13 +96,18 @@ export class ProgressiveTranscriptContainer extends Container {
         }
         if (cacheable) this.childLineCache.set(child, childLines);
       }
+      if (same && (child !== previous.children[parts.length] || childLines !== previous.parts[parts.length])) same = false;
       children.push(child);
       parts.push(childLines);
-      for (const line of childLines) lines.push(line);
     }
+    // Pi components return read-only rendered lines. Keep the flattened array when
+    // nothing changed so parent containers can also skip comparing the whole history.
+    if (same && parts.length === previous.children.length) return previous.lines;
+    const lines = [];
+    for (const part of parts) for (const line of part) lines.push(line);
     // The inherited mouse dispatcher needs only the children visible on the last paint.
     // Warming earlier rows in the background must not change that hit map.
-    if (to === this.children.length) this.childLines = { width, children, parts, lines };
+    if (paint) this.childLines = { width, children, parts, lines };
     return lines;
   }
 
