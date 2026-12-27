@@ -14,6 +14,7 @@ import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { createTerminalSession } from "@code-yeongyu/senpi-pty";
+import { loadTerminalNative } from "../terminal/src/native-prebuild.ts";
 import { loadPiFeatures } from "../../feature-catalog.mjs";
 import { resolvePiRuntime } from "../../resolve-runtime.mjs";
 import { stagePiRuntime } from "../../stage-runtime.mjs";
@@ -141,7 +142,7 @@ export default function pastePtyProbe(pi) {
     // 45s before the large paste and then failed the next wait, so the
     // recorded failure was this session being killed out from under it.
     timeoutMs: 240_000,
-  });
+  }, { nativeLoadResult: loadTerminalNative() });
   assert.equal(
     session.backend,
     "native",
