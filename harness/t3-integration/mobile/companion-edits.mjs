@@ -70,6 +70,7 @@ export const mobileCompanionOverlays = [
   `${companions}/roomLayout.test.ts`,
   `${companions}/roomInner.ts`,
   `${companions}/roomInner.test.ts`,
+  `${companions}/roomActivityRows.test.ts`,
   `${companions}/RoomInnerSheet.tsx`,
   `${companions}/roomLive.ts`,
   `${companions}/roomLaunches.ts`,
