@@ -8,9 +8,9 @@ import {
   hiddenCompanionWork,
   importedWorkSessionId,
   resolveCompanionThreadState,
-  withoutCompanionWorkThreads,
 } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import { AsyncResult } from "effect/reactivity";
+import Storage from "expo-sqlite/kv-store";
 import { useGT } from "gt-react-native";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { View } from "react-native";
@@ -27,7 +27,10 @@ import { postRubato } from "../companions/rubatoHttp";
 import { startRoomPoll } from "../companions/roomPoll";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
-import { mergeCompanionOrigins, projectKey, toggleProjectVisibility, visibleProjects } from "./threadListVisibilityModel";
+import {
+  type CheckedImports, type ListThread, decodeCheckedImports, encodeCheckedImports, mergeCompanionOrigins,
+  projectKey, toggleProjectVisibility, unclassifiedImports, visibleProjects, visibleThreadList,
+} from "./threadListVisibilityModel";
 
 const NO_PROJECTS: readonly string[] = [];
 const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en);
@@ -76,25 +79,31 @@ export function ThreadListVisibilitySettings() {
   );
 }
 
-function useCompanionLaunchSessions(visible: boolean) {
+function useCompanionLaunchSessions(visible: boolean, threads: readonly ListThread[]) {
   const active = useAppActive();
-  const { companions } = useCompanions(visible && active);
+  const { companions, answered } = useCompanions(visible && active);
   const store = useSyncExternalStore(subscribeWork, getWorkSnapshot, getWorkSnapshot);
   const sources = JSON.stringify(companions.flatMap(({ id, environmentId, sessionId }) => sessionId ? [[environmentId, id, sessionId]] : []));
+  // Only old/unclassified imports need an extra round trip. A title or status change must
+  // not cancel a poll, and a reply must never unlock imports that arrived after it began.
+  const fallback = useMemo(() => JSON.stringify([...unclassifiedImports(threads)]
+    .filter(([id]) => answered.has(id as EnvironmentId))
+    .map(([id, ids]) => [id, ids.sort()])), [threads, answered]);
   useEffect(() => {
     if (!visible || !active) return;
     const entries = JSON.parse(sources) as readonly (readonly [EnvironmentId, string, string])[];
-    if (!entries.length) return;
+    const missing = new Map<EnvironmentId, string[]>(JSON.parse(fallback));
+    const environmentIds = [...new Set([...entries.map(([id]) => id), ...missing.keys()])];
+    if (!environmentIds.length) return;
     const revisions = new Map<string, string>();
     return startRoomPoll(15_000, async (signal) => {
-      const environmentIds = [...new Set(entries.map(([id]) => id))];
-      const durable = await Promise.allSettled(environmentIds.map(async (environmentId) => {
+      const durableRequest = Promise.allSettled(environmentIds.map(async (environmentId) => {
         const answer = await postRubato<{ sessionIds: readonly string[] | null }>(
           environmentId, "/rubato/companion", "lead-sessions", {}, { timeoutMs: 4_000, signal },
         );
-        return { environmentId, companionId: null as string | null, ids: answer.sessionIds ?? [] };
+        return { environmentId, companionId: null as string | null, ids: answer.sessionIds ?? [], ready: Array.isArray(answer.sessionIds) };
       }));
-      const placementRes = await Promise.allSettled(environmentIds.map(async (environmentId) => {
+      const placementRequest = Promise.allSettled(environmentIds.map(async (environmentId) => {
         const answer = await postRubato<{
           placements?: CompanionThreadPlacements;
           workingDismissed?: WorkingDismissedMap;
@@ -107,9 +116,8 @@ function useCompanionLaunchSessions(visible: boolean) {
           workingDismissed: answer.workingDismissed ?? {},
         };
       }));
-      if (signal.aborted) return false;
       // Pairing with an older Mac still works: its companion rooms already expose launch records.
-      const results = await Promise.allSettled(entries.map(async ([environmentId, companionId]) => {
+      const roomsRequest = Promise.allSettled(entries.map(async ([environmentId, companionId]) => {
         const key = JSON.stringify([environmentId, companionId]);
         const answer = await postRubato<{
           revision?: string; unchanged?: true; workSessionIds?: readonly string[];
@@ -127,8 +135,10 @@ function useCompanionLaunchSessions(visible: boolean) {
             (answer.spans?.[0]?.launches ?? []).flatMap(({ sessionId }) => sessionId ? [sessionId] : []),
         };
       }));
+      const [durable, placementRes, results] = await Promise.all([durableRequest, placementRequest, roomsRequest]);
       if (signal.aborted) return false;
       let nextLaunches: Map<string, ReadonlySet<string>> | undefined;
+      let nextChecked: Map<string, ReadonlyMap<string, "ordinary" | "companion">> | undefined;
       let nextOrigins: Map<string, ReadonlyMap<string, string>> | undefined;
       let nextPlacements: Map<string, CompanionThreadPlacements> | undefined;
       let nextDismissed: Map<string, WorkingDismissedMap> | undefined;
@@ -163,28 +173,69 @@ function useCompanionLaunchSessions(visible: boolean) {
           nextDismissed.set(environmentId, workingDismissed);
         }
       }
-      if (nextLaunches || nextOrigins || nextPlacements || nextDismissed) {
+      for (const [index, environmentId] of environmentIds.entries()) {
+        const ids = missing.get(environmentId);
+        if (!ids) continue;
+        const inventory = durable[index]!;
+        const moves = placementRes[index]!;
+        const rooms = results.filter((_, i) => entries[i]![0] === environmentId);
+        // An unsupported route on an older desktop is different from a timeout or
+        // an inventory that hasn't run yet. Partial answers can hide, never unhide.
+        if (inventory.status === "fulfilled" ? !inventory.value.ready : inventory.reason?.status !== 404 || !rooms.length) continue;
+        if (moves.status === "rejected" && moves.reason?.status !== 404) continue;
+        if (rooms.some((room) => room.status === "rejected")) continue;
+        const launches = (nextLaunches ?? workSnapshot.launches).get(environmentId);
+        const placements = (nextPlacements ?? workSnapshot.placements).get(environmentId);
+        const previous = workSnapshot.checked.get(environmentId);
+        let updated: Map<string, "ordinary" | "companion"> | undefined;
+        for (const id of ids) {
+          if (entries.some(([env, , session]) => env === environmentId && session === id)) continue;
+          const role = placements?.[id]?.mode ?? (launches?.has(id) ? "companion" : "ordinary");
+          if (previous?.get(id) === role) continue;
+          updated ??= new Map(previous);
+          updated.set(id, role);
+        }
+        if (updated) {
+          nextChecked ??= new Map(workSnapshot.checked);
+          nextChecked.set(environmentId, updated);
+        }
+      }
+      if (nextLaunches || nextOrigins || nextPlacements || nextDismissed || nextChecked) {
         workSnapshot = {
+          checked: nextChecked ?? workSnapshot.checked,
           launches: nextLaunches ?? workSnapshot.launches,
           origins: nextOrigins ?? workSnapshot.origins,
           placements: nextPlacements ?? workSnapshot.placements,
           workingDismissed: nextDismissed ?? workSnapshot.workingDismissed,
         };
         emitWork();
+        if (nextChecked) void Storage.setItemAsync(CHECKED_KEY, encodeCheckedImports(nextChecked)).catch(() => {});
       }
+      if (missing.size && durable.some((item) => item.status === "fulfilled" && !item.value.ready)) return 1_500;
     });
-  }, [active, sources, visible]);
+  }, [active, sources, visible, fallback]);
   return store;
 }
 
 interface MobileCompanionWorkSnapshot {
+  readonly checked: CheckedImports;
   readonly launches: ReadonlyMap<string, ReadonlySet<string>>;
   readonly origins: ReadonlyMap<string, ReadonlyMap<string, string>>;
   readonly placements: ReadonlyMap<string, CompanionThreadPlacements>;
   readonly workingDismissed: ReadonlyMap<string, WorkingDismissedMap>;
 }
 
+const CHECKED_KEY = "rubato.checked-imports.v1";
+function readCheckedImports(): CheckedImports {
+  try {
+    return decodeCheckedImports(Storage.getItemSync(CHECKED_KEY));
+  } catch {
+    return new Map();
+  }
+}
+
 let workSnapshot: MobileCompanionWorkSnapshot = {
+  checked: readCheckedImports(),
   launches: new Map(),
   origins: new Map(),
   placements: new Map(),
@@ -402,13 +453,16 @@ export function useCompanionWorkThreadInfo(
   }, [environmentId, threadId, store]);
 }
 
-export function useThreadListVisibility(visible: boolean) {
+export function useThreadListVisibility<T extends ListThread>(visible: boolean, threads: readonly T[]) {
   const { preferences, save, loaded } = useVisibilityPreferences();
   const showLeads = preferences?.rubatoShowCompanionLeads === true;
-  const work = useCompanionLaunchSessions(visible);
+  const work = useCompanionLaunchSessions(visible, threads);
   const keys = preferences?.rubatoHiddenProjectKeys ?? NO_PROJECTS;
   const hidden = useMemo(() => new Set(keys), [keys]);
+  const list = useMemo(() => visibleThreadList(threads, work, showLeads, hidden, loaded),
+    [threads, work, showLeads, hidden, loaded]);
   return {
+    ...list,
     hidden,
     toggle(keys: readonly string[]) {
       if (loaded) void save({ transform: (current) => ({
@@ -421,11 +475,8 @@ export function useThreadListVisibility(visible: boolean) {
     filterProjects<T extends ProjectRef>(items: readonly T[]) {
       return visibleProjects(items, hidden);
     },
-    filterThreads<T extends ProjectRef & { readonly id: string }>(items: readonly T[]) {
-      return withoutCompanionWorkThreads(visibleProjects(items, hidden), work.launches, showLeads, work.placements);
-    },
     /**
-     * The companion work filterThreads leaves out, each with its companion, for the end of Working
+     * The companion work the list leaves out, each with its companion, for the end of Working
      * (workingAgents.tsx); nothing while companion work is listed. Rooms are already gone from the
      * threads the lists read (companionThreads.ts).
      */

@@ -327,14 +327,10 @@ export function createCompanionService(options = {}) {
     if (action === 'companions' || input?.companionId !== undefined) {
       const { companionEnv, listCompanions } = await import(pathToFileURL(registryFile).href);
       const registrations = listCompanions(env);
-      const serviceFor = id => {
-        if (!profiles.has(id)) profiles.set(id, createCompanionService({ ...options, env: companionEnv(id, env) }));
-        return profiles.get(id);
-      };
       if (action === 'companions') {
         const rows = await (options.listSessions ?? (() => engineSessions(env)))().catch(() => null);
         return { companions: await Promise.all(registrations.map(async profile => {
-          const own = serviceFor(profile.id);
+          const own = serviceFor(profile.id, companionEnv);
           const status = await own.handle('status', { fallback: profile.modelSelection ?? null });
           const about = await own.handle('about', { createdAt: profile.createdAt });
           return {
@@ -354,7 +350,7 @@ export function createCompanionService(options = {}) {
       if (typeof input.companionId !== 'string' || !registrations.some(profile => profile.id === input.companionId))
         throw new CompanionRequestError(400, 'invalid', 'Unknown companion.');
       const { companionId, ...request } = input;
-      return serviceFor(companionId).handle(action, request);
+      return serviceFor(companionId, companionEnv).handle(action, request);
     }
     const { companion, messenger, inbox, tg, defaultsDir, withCopy, manage } = await modules();
     // Each piece with what it is for (companion/piece-copy.mjs): the page and Segno read the same words.
@@ -642,7 +638,28 @@ export function createCompanionService(options = {}) {
         throw new CompanionRequestError(404, 'unknown-action', `Unknown action: ${action}`);
     }
   }
-  return { handle };
+  function serviceFor(id, companionEnv) {
+    if (!profiles.has(id)) profiles.set(id, createCompanionService({ ...options, env: companionEnv(id, env) }));
+    return profiles.get(id);
+  }
+
+  // A fork and an older launch may have no opening handoff. Share the room's
+  // incremental reader with the inventory, not a scan on each shell request.
+  let launches;
+  async function ownLaunchIds() {
+    const companion = options.companion ?? await import(pathToFileURL(companionFile).href);
+    const id = companion.readState(env).sessionId;
+    if (!id) return [];
+    const result = await inner.versioned(id, { boundaries: [], after: -Infinity, view: 'work-ids', revision: launches?.revision });
+    if (!result.unchanged) launches = result;
+    return launches.workSessionIds;
+  }
+  async function launchedSessions() {
+    const { companionEnv, listCompanions } = await import(pathToFileURL(registryFile).href);
+    const groups = await Promise.all(listCompanions(env).map(({ id }) => serviceFor(id, companionEnv).ownLaunchIds()));
+    return groups.flat();
+  }
+  return { handle, ownLaunchIds, launchedSessions };
 }
 
 export async function handleCompanionRequest(service, request) {

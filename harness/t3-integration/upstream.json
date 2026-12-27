@@ -188,6 +188,7 @@
     "apps/server/src/orchestration-v2/ProviderSessionManager.ts": "4bde56c7e9daace7c6839df1daacb74621b07ef381cd764b69fba6efa1a08d27",
     "apps/server/src/orchestration-v2/ProviderTurnControlService.ts": "4efea9b344ac2b03ea7a79ace9ead5221ddf0b0a38ea4fb2b850af7f024c8958",
     "apps/server/src/orchestration-v2/ProviderTurnStartService.ts": "aa63a67b449caf4657789c1c27c55830f8c0bfdd184e7934e50c93c8075ad3c3",
+    "apps/server/src/orchestration-v2/ShellStream.ts": "66a0e03ff5d9785729be6dee4724ba6fb66f2db7a0252a62dfdbbb935fd97e60",
     "apps/server/src/orchestration-v2/ThreadLaunchService.test.ts": "95ff3deaa5ea485f274e26c7be1cd6562e65cee9eb25c1f5f99e02f87d460964",
     "apps/server/src/orchestration-v2/ThreadMessageIntake.ts": "8bd584400b10f3f535eadb4096d496cf4c87c1cc91782f55ad4dc48eeb879879",
     "apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts": "ba77c87c04e209734b5bc8543c6a65f9767748d680db51bd154b3e7cb6d8ac01",

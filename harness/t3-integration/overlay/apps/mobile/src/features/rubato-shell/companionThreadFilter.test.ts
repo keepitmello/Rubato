@@ -16,7 +16,12 @@ describe("withoutThreads", () => {
     ]);
   });
 
-  it("hides nothing while a companion has no thread yet", () => {
+  it("hides a cached room even before the roster arrives", () => {
+    const room = { ...threads[0]!, source: { rubatoListRole: "room" } };
+    expect(withoutThreads([room, ...threads.slice(1)], [])).toEqual(threads.slice(1));
+  });
+
+  it("keeps unmarked threads while a companion has no thread yet", () => {
     expect(withoutThreads(threads, [{ environmentId: "mac", threadId: null }])).toBe(threads);
     expect(withoutThreads(threads, [])).toBe(threads);
   });

@@ -1,6 +1,6 @@
 // Rubato: a companion's conversation is its room in the Companions tab, so the Threads tab
-// leaves it out. The rooms come from features/companions (each companion names its thread);
-// until they have loaded, or when the Mac does not answer, nothing is hidden.
+// leaves it out. The shell identifies rooms before the roster loads; the roster also covers
+// older shells and the companion's newly selected conversation.
 import { useMemo } from "react";
 
 import { useCompanions } from "../companions/companionsStore";

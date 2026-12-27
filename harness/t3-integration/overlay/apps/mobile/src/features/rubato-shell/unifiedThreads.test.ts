@@ -1,9 +1,11 @@
 import { partitionThreadList } from "@t3tools/client-runtime/state/thread-list";
+import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
 import { MOBILE_DEFAULT_STORED_LAYOUT, resolveSidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { buildThreadListItems, buildThreadListRowItems } from "../threads/threadList";
+import { visibleThreadList } from "./threadListVisibilityModel";
 
 const environmentId = EnvironmentId.make("mac");
 const projectId = ProjectId.make("lab");
@@ -20,6 +22,23 @@ const settled = { ...thread("settled", true), group, settledOverride: "settled" 
 const saved = { ...thread("saved", true), group, watchLater: true };
 const input = { environmentId, now, workingShelfEnabled: true, threads: [done, single, running, archived, settled] };
 const names = (threads: readonly { title: string }[]) => threads.map((t) => t.title).sort();
+
+it("phone: the first frame and the refreshed list both keep settled, archived and companion rows out of active", () => {
+  const lead = { ...running, id: ThreadId.make("import:pi:lead"), source: { ...running.source, rubatoListRole: "companion" as const } };
+  const room = { ...single, id: ThreadId.make("import:agy:room"), source: { ...single.source, rubatoListRole: "room" as const } };
+  const threads = [single, archived, settled, room, lead];
+  for (const launches of [new Map(), new Map([[environmentId, new Set(["lead"])]])]) {
+    const visible = visibleThreadList(threads, {
+      launches, placements: new Map(), origins: new Map(), checked: new Map(),
+    }, false, new Set(), true);
+    const build = (settledShelfExpanded: boolean) => buildThreadListItems({
+      ...input, threads: visible.threads, workingOnly: false, searchQuery: "", settledShelfExpanded,
+      toggledGroupKeys: new Set(toggleThreadGroupCollapse([], "settled", group.id)),
+    });
+    expect(build(false).items.map((row) => row.thread)).toEqual([single]);
+    expect(build(true).items.map((row) => row.thread)).toEqual([single, settled]);
+  }
+});
 
 it("desktop: only ungrouped work goes to Working, even during a projected drop", () => {
   const result = partitionThreadList({ ...input, workingPlacement: "standalone" });

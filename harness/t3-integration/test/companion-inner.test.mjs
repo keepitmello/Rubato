@@ -210,9 +210,24 @@ test('a step of work reads in a few words of what it is about', () => {
   assert.equal(workStep('bash', { command: 'x'.repeat(200) }).label.length, 61);
 });
 
+test('the inventory shares room launches including forks, unchanged revisions and rewinds', async (t) => {
+  const dir = sessionDir(t);
+  const env = { HOME: dir, RUBATO_COMPANION_HOME: path.join(dir, 'home'), RUBATO_PI_CODING_AGENT_DIR: path.join(dir, 'agent') };
+  const file = path.join(dir, 'agent', 'sessions', 'session_S1.jsonl');
+  writeState({ sessionId: 'S1' }, env);
+  const service = createCompanionService({ env });
+  const call = said(null, 100, [{ type: 'toolCall', id: 'fork', name: 'session_fork', arguments: {} }]);
+  const fork = result(call.id, 200, 'fork', 'Forked into "Fork of it" (S3) with 4 messages.');
+  writeFileSync(file, line(call) + line(fork));
+  assert.deepEqual(await service.launchedSessions(), ['S3']);
+  assert.deepEqual(await service.launchedSessions(), ['S3']);
+  appendFileSync(file, line(entry(call.id, { type: 'custom', customType: 'rewind' })));
+  assert.deepEqual(await service.launchedSessions(), []);
+});
+
 test('versioned room views skip unchanged history, keep work attribution outside the window, and invalidate on rewind', async (t) => {
   const dir = sessionDir(t);
-  const env = { RUBATO_COMPANION_HOME: path.join(dir, 'home'), RUBATO_PI_CODING_AGENT_DIR: path.join(dir, 'agent') };
+  const env = { HOME: dir, RUBATO_COMPANION_HOME: path.join(dir, 'home'), RUBATO_PI_CODING_AGENT_DIR: path.join(dir, 'agent') };
   const file = path.join(dir, 'agent', 'sessions', 'session_S1.jsonl');
   writeState({ sessionId: 'S1' }, env);
   const service = createCompanionService({ env, defaultsDir });

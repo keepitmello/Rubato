@@ -4,6 +4,7 @@ import { ensureProfileEngine } from '../../pi-server/src/discovery.mjs';
 import { EventProjection, cacheFrom, importedId, messageKey, runOpener, sessionMessageFrom, sessionMessageId, textOf, usageModelIdentity, windowFromModels } from './events.mjs';
 import { SAID_KIND, companionThreadItems, saidEchoes } from './said-echo.mjs';
 import { pushService } from './push/service.mjs';
+import { readThreadPlacements } from '../../companion/companion.mjs';
 import { roomCallWindows } from '../../companion/call-window.mjs';
 import { backfillItem, companionSince, COMPANION_WINDOW_MS, containsAnchor, gapAnchor, missingItems, shownSince } from './backfill.mjs';
 import { applySelectionOptions, catalogForPicker, serviceTierPrompts } from './model-catalog-order.mjs';
@@ -669,6 +670,11 @@ export class RubatoPiBridge {
   async companionSession(sessionId, options) {
     return this.markedSession(sessionId, () => this.companionSessions?.get(sessionId) === true, options);
   }
+  async companionLaunches() {
+    const { companionService } = await import('./companion/service.mjs');
+    return companionService().launchedSessions();
+  }
+  threadPlacements() { return readThreadPlacements(); }
   roomCallWindows(companionId) {
     return roomCallWindows(companionId);
   }

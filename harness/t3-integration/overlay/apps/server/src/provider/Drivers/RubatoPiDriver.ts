@@ -210,6 +210,8 @@ export interface PiBridge {
   /** Whether `sessionId` is a companion's conversation. */
   companionSession?(sessionId: string): Promise<boolean>;
   companionIdOf?(sessionId: string): string | null;
+  companionLaunches?(): Promise<readonly string[]>;
+  threadPlacements?(): import("@t3tools/shared/rubatoCompanionWorkThreads").CompanionThreadPlacements;
   roomCallWindows?(companionId: string): readonly { from: string; to: string }[];
   /** Unloads an idle, unattached engine session (e.g. when a thread is archived or deleted). */
   unloadSession?(sessionId: string, options?: {readonly clearTerminal?: boolean}): Promise<void>;

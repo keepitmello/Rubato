@@ -77,6 +77,8 @@ export {
 
 interface CompanionsView {
   readonly companions: readonly CompanionEntry[];
+  /** An empty roster is meaningful only after that particular machine answered. */
+  readonly answered: ReadonlySet<EnvironmentId>;
   /** Some paired Mac answered, now or on an earlier launch (the kept list); false while none has. */
   readonly loaded: boolean;
   readonly error: string | null;
@@ -101,7 +103,7 @@ function keep(companions: readonly CompanionEntry[]) {
   });
 }
 
-let view: CompanionsView = { companions: keptCompanions, loaded: keptCompanions.length > 0, error: null };
+let view: CompanionsView = { companions: keptCompanions, answered: new Set(), loaded: keptCompanions.length > 0, error: null };
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -347,18 +349,20 @@ export function refreshCompanions(environmentIds: readonly EnvironmentId[]): Pro
     const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
     const nextCompanions = [...fresh, ...kept];
     const nextLoaded = view.loaded || answered.size > 0;
+    for (const id of view.answered) if (environmentIds.includes(id)) answered.add(id);
     const nextError =
       answered.size === 0 && failure ? (failure.reason instanceof Error ? failure.reason.message : String(failure.reason)) : null;
     lastRefreshedAt = Date.now();
     writeIdentities(fresh);
     if (
       nextLoaded === view.loaded &&
+      answered.size === view.answered.size && [...answered].every((id) => view.answered.has(id)) &&
       nextError === view.error &&
       sameCompanionsSnapshot(view.companions, nextCompanions)
     ) {
       return;
     }
-    publish({ companions: nextCompanions, loaded: nextLoaded, error: nextError });
+    publish({ companions: nextCompanions, answered, loaded: nextLoaded, error: nextError });
   })().finally(() => {
     loading = null;
   });

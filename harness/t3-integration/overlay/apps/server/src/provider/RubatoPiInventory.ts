@@ -43,12 +43,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
-import { isAbsoluteLocalPath, rubatoBridgeFor, type PiSummary } from "./Drivers/RubatoPiDriver.ts";
+import { isAbsoluteLocalPath, rubatoBridgeFor, type PiBridge, type PiSummary } from "./Drivers/RubatoPiDriver.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { BUSY_RUN, importedPiThreadId, threadOfPiSession } from "./RubatoPiSessions.ts";
 import { RUBATO_ENGINE_RUN_PREFIX, RubatoThreadImporter, type PiSessionThreadInput } from "./RubatoThreadImporter.ts";
 import { reopenAutoArchived } from "../RubatoThreadAutoArchive.ts";
+import { rubatoListRoles } from "../RubatoListRoles.ts";
 import { registerRoom } from "../RubatoCompanionTimeline.ts";
 import { tryBridge } from "../RubatoMemory.ts";
 
@@ -229,7 +230,7 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
   // life: a pass over a thousand old sessions then reads nothing for them. Without this every
   // five-second pass asked the database about each one again (the live V2 server spent ~70% CPU).
   const settledSessions = new Set<string>();
-  const indexedRooms = new Set<string>();
+  const indexedRooms = new Map<string, string>();
   const importSession = (instance: ProviderInstance, entry: PiSummary) => Effect.gen(function* () {
     if (settledSessions.has(entry.sessionId)) return;
     // Old sessions without a cwd cannot be assigned an invented project.
@@ -327,11 +328,12 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
       attachments: [], dispatchMode: { type: "queue_after_active" }, createdBy: "agent", creationSource: "server" });
   }).pipe(Effect.catch((cause) => Effect.logWarning("Rubato engine run not shown", { sessionId: entry.sessionId, cause })));
 
-  const syncInstance = (instance: ProviderInstance, companionLeads: Set<string>) => Effect.gen(function* () {
+  const syncInstance = (instance: ProviderInstance, entries: PiSummary[]) => Effect.gen(function* () {
     const bridge = rubatoBridgeFor(instance);
     if (!bridge || !instance.enabled) return;
     const inventory = yield* tryBridge("inventory", () => bridge.inventory());
-    for (const entry of inventory) if (entry.companionLead === true) companionLeads.add(entry.sessionId);
+    const now = yield* Clock.currentTimeMillis;
+    for (const entry of inventory) if (!leadMarkPending(entry, now)) entries.push(entry);
     for (const entry of inventory) yield* importSession(instance, entry);
     for (const entry of inventory) {
       if (entry.companion !== true || indexedRooms.has(entry.sessionId)) continue;
@@ -339,7 +341,7 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
         const threadId = yield* threadOfPiSession(entry.sessionId);
         if (!threadId) return;
         yield* registerRoom(sql.value, threadId, entry.sessionId, entry.companionId ?? "segno");
-        indexedRooms.add(entry.sessionId);
+        indexedRooms.set(entry.sessionId, threadId);
       }).pipe(Effect.catch(() => Effect.logWarning("Companion timeline registration deferred")));
     }
     for (const entry of inventory) if (entry.agyModel) yield* syncEngineRoute(instance, entry);
@@ -347,12 +349,26 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
     // After the imports, so a session made a moment ago already has the thread a request names.
     yield* tryBridge("thread requests", () => bridge.applyThreadRequests?.() ?? Promise.resolve()).pipe(
       Effect.catch((cause) => Effect.logWarning("Rubato thread requests not applied", { instanceId: instance.instanceId, cause })));
+    return bridge;
   }).pipe(Effect.catch((cause) => Effect.logWarning("Rubato inventory is unavailable", { instanceId: instance.instanceId, cause })));
 
   const sync = Effect.gen(function* () {
-    const companionLeads = new Set<string>();
-    for (const instance of yield* registry.value.listInstances) yield* syncInstance(instance, companionLeads);
-    companionLeadSessions = [...companionLeads];
+    const entries: PiSummary[] = [];
+    let bridge: PiBridge | undefined;
+    for (const instance of yield* registry.value.listInstances) {
+      bridge = (yield* syncInstance(instance, entries)) || bridge;
+    }
+    // Never report an unavailable engine as an authoritative empty lead list.
+    if (!bridge) {
+      rubatoListRoles.clear();
+      companionLeadSessions = null;
+      return;
+    }
+    const launches = bridge.companionLaunches
+      ? yield* tryBridge("companion launches", () => bridge.companionLaunches!()).pipe(Effect.orElseSucceed(() => null))
+      : null;
+    rubatoListRoles.publish(entries, indexedRooms, bridge, launches);
+    companionLeadSessions = [...new Set(entries.filter((entry) => entry.companionLead).map((entry) => entry.sessionId))];
   }).pipe(Effect.provideService(SqlClient.SqlClient, sql.value));
   return {
     sync,

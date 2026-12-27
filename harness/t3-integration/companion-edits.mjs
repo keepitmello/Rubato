@@ -9,6 +9,9 @@
 //   and the project lists leave out its folder (state/rubatoCompanion.ts).
 // Registered after settings-layout-edits.mjs, whose Settings lines these anchor on.
 export const companionOverlays = [
+  'apps/server/src/RubatoListRoles.ts',
+  'apps/server/src/RubatoListRoles.test.ts',
+  'packages/client-runtime/src/platform/rubatoListRoles.test.ts',
   'apps/server/src/RubatoExternalCompanion.ts',
   'apps/server/src/RubatoExternalCompanion.test.ts',
   'apps/server/src/RubatoExternalQueue.ts',
@@ -97,6 +100,21 @@ export const companionOverlays = [
 ];
 
 export const companionEdits = {
+  'packages/contracts/src/orchestrationV2.ts': [
+    ['export const OrchestrationV2ThreadShell = Schema.Struct({\n',
+      'export const OrchestrationV2ThreadShell = Schema.Struct({\n  rubatoListRole: Schema.optional(Schema.Literals(["ordinary", "companion", "room"])),\n', 'replace'],
+    ['  group: OrchestrationV2ThreadShell.fields.group,\n', '  rubatoListRole: OrchestrationV2ThreadShell.fields.rubatoListRole,\n'],
+  ],
+  'packages/contracts/src/orchestrationV2ShellWire.ts': [
+    ['  group: "keep",\n', '  rubatoListRole: "keep",\n'],
+  ],
+  // HTTP bootstrap and websocket snapshots both build here. Stamp live replacements too:
+  // a full update replaces the cached row, while a patch only carries changed fields.
+  'apps/server/src/orchestration-v2/ShellStream.ts': [
+    ['import { bufferLatestLiveStream }', 'import { rubatoListRoles } from "../RubatoListRoles.ts";\n'],
+    ['    threads: input.threads.threads,', '    threads: rubatoListRoles.snapshot(input.threads.threads),', 'replace'],
+    ['      thread: input.shell,', '      thread: rubatoListRoles.row(input.shell),', 'replace'],
+  ],
   'packages/contracts/src/settings.ts': [
     ['  sidebarProjectGroupingMode: SidebarProjectGroupingMode.pipe(\n',
       '  rubatoShowCompanionLeads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n'],
