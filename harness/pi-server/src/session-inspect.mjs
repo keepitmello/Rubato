@@ -126,7 +126,8 @@ export function branchOf(entries) {
   const branch = [];
   const seen = new Set();
   let entry = body.at(-1);
-  while (entry && !seen.has(entry.id)) { seen.add(entry.id); branch.unshift(entry); entry = byId.get(entry.parentId); }
+  while (entry && !seen.has(entry.id)) { seen.add(entry.id); branch.push(entry); entry = byId.get(entry.parentId); }
+  branch.reverse();
   return { branch, rooted: !branch.length || !branch[0].parentId };
 }
 
@@ -431,9 +432,10 @@ export async function readActiveBranchTranscript(file, { tools = false, includeL
   let cur = lastNode;
   while (cur && !seen.has(cur.id)) {
     seen.add(cur.id);
-    branchNodes.unshift(cur);
+    branchNodes.push(cur);
     cur = byId.get(cur.parentId);
   }
+  branchNodes.reverse();
   const entries = [];
   for (const node of branchNodes) if (node.projected) entries.push(node.projected);
   const leafId = branchNodes.at(-1)?.id ?? null;
