@@ -76,12 +76,14 @@ export class HistorySearchOverlay extends Container {
   }
 
   setEntries(entries) {
+    // History is deduplicated by prompt text; a new page may reorder the rows.
+    const selectedText = this.entriesByValue.get(this.list.getSelectedItem()?.value)?.text;
     this.options.entries = entries;
-    this.rebuild();
+    this.rebuild(selectedText);
     this.options.tui?.requestRender?.();
   }
 
-  rebuild() {
+  rebuild(selectedText) {
     this.entriesByValue.clear();
     this.filteredEntries = filterHistory(this.options.entries, this.searchInput.getValue());
     const renderedEntries = this.filteredEntries.slice(0, MAX_RENDERED_MATCHES);
@@ -93,6 +95,10 @@ export class HistorySearchOverlay extends Container {
       scrollInfo: (text) => this.options.theme.fg("dim", text),
       noMatch: (text) => this.options.theme.fg("warning", text.replace("commands", "prompts")),
     });
+    if (selectedText !== undefined) {
+      const index = renderedEntries.findIndex((entry) => entry.text === selectedText);
+      if (index >= 0) list.setSelectedIndex(index);
+    }
     list.onSelect = (item) => this.options.done(this.entriesByValue.get(item.value));
     list.onCancel = () => this.options.done(undefined);
     this.list = list;

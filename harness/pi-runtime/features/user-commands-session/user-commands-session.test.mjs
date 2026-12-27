@@ -96,7 +96,7 @@ async function waitUntil(predicate, label, timeoutMs = 5000) {
   throw new Error(label);
 }
 
-async function startSession({ name, factories, sessionDir, cwd }) {
+async function startSession({ name, factories, sessionDir, cwd, onShow }) {
   const project = cwd ?? join(scratch, name + "-project");
   const agentDir = join(scratch, name + "-agent");
   mkdirSync(project, { recursive: true });
@@ -117,10 +117,10 @@ async function startSession({ name, factories, sessionDir, cwd }) {
       const component = await factory(tui, theme, keybindings, (value) => { uiContext._done?.(value); });
       const text = typeof component?.render === "function" ? component.render(80).join("\n") : "";
       rendered.push({ options, text, component });
-      return await new Promise((resolve) => {
-        uiContext._done = resolve;
-        resolve(undefined);
-      });
+      const selected = new Promise((resolve) => { uiContext._done = resolve; });
+      if (!onShow) return undefined;
+      await onShow(component);
+      return selected;
     },
   };
   const loader = new sdk.DefaultResourceLoader({
@@ -276,9 +276,16 @@ test("/history pages the session catalog to Senpi recall and finds the oldest pr
     name: "history",
     factories: createUserCommandSessionFactories(),
     sessionDir,
+    async onShow(overlay) {
+      assert.equal(overlay.getFilteredEntries().length, MAX_SESSION_PAGE_SIZE);
+      overlay.handleInput("\x1b[B"); // select the second prompt while more pages load
+      await waitUntil(() => overlay.getFilteredEntries().some((entry) => entry.text === oldestText), "next page loaded");
+      overlay.handleInput("\r");
+    },
   });
   t.after(() => fixture.close());
   await fixture.session.prompt("/history");
+  assert.equal(fixture.editorText, "history-prompt-001", "loading another page must not change the selected prompt");
   const overlay = fixture.rendered.at(-1).component;
   assert.match(fixture.rendered.at(-1).text, /Search prompt history/);
   assert.match(fixture.rendered.at(-1).text, /history-prompt-000/);
