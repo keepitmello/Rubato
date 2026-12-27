@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { createInspector, turnAround } from '../src/session-inspect.mjs';
+import { branchOf, createInspector, readActiveBranchTranscript, turnAround } from '../src/session-inspect.mjs';
 
 const user = (id, parentId, text) => ({ type: 'message', id, parentId, timestamp: new Date().toISOString(),
   message: { role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() } });
@@ -38,6 +38,21 @@ test('a term holding a quote or backslash matches the message text, not the esca
   assert.deepEqual(hitIds(await inspector.search({ query: '"hi"', limit: 8 })), ['e0']);
   assert.deepEqual(hitIds(await inspector.search({ query: 'said "hi"', limit: 8 })), ['e0']);
   assert.deepEqual(hitIds(await inspector.search({ query: 'c:\\work', limit: 8 })), ['e1']);
+});
+
+test('stored history and active-branch search follow only the selected continuation, oldest first', async (t) => {
+  const entries = [user('u', null, 'First'), assistant('a', 'u', 'Answer'),
+    user('discarded', 'a', 'Rewound question'), assistant('old', 'discarded', 'Rewound reply'),
+    user('edited', 'a', 'New question'), assistant('last', 'edited', 'New reply')];
+  const { file } = await fixture(t, entries);
+  const expected = ['u', 'a', 'edited', 'last'];
+  const { branch, rooted } = branchOf(entries);
+  assert.deepEqual(branch.map(e => e.id), expected);
+  assert.equal(rooted, true);
+  assert.equal(branchOf(entries.slice(1)).rooted, false, 'a bounded tail does not claim to contain its root');
+  const projected = await readActiveBranchTranscript(file);
+  assert.deepEqual(projected.entries.map(e => e.entryId), expected);
+  assert.equal(projected.leafId, 'last');
 });
 
 test('the turn of an entry on a rewound branch reads in its own context', () => {
