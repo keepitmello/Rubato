@@ -10,6 +10,25 @@ async function abortAndInvalidate(session, invalidate) {
   try { invalidate?.(); } finally { await pending; }
 }
 
+async function sessionFileForPresentation(manager) {
+  const file = manager.getSessionFile();
+  if (!file) return file;
+  // On resume, the SDK has already opened the file. Don't serialize its whole
+  // history just to have an exclusive write reject the result.
+  try { return await realpath(file); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    // Publish all entries of a fresh manager, then let Pi reopen its own file.
+    // Keep exclusive creation: another owner can publish it after realpath.
+    const entries = [manager.getHeader(), ...manager.getEntries()];
+    await writeFile(file, entries.map(entry => JSON.stringify(entry)).join('\n') + '\n', { flag: 'wx', mode: 0o600 });
+    manager.setSessionFile(file);
+  } catch (error) { if (error.code !== 'EEXIST') throw error; }
+  return realpath(file);
+}
+
 /** A native CLI's selection cursor, NOT an SDK runtime owner. Every acquisition
  * still travels through the official server/router, just like GUI attachment.
  * Native new/resume/fork/import policy and callbacks remain in Pi's runtime.
@@ -31,20 +50,7 @@ export async function createSessionCursor({ host, descriptor, api, createRuntime
   const acquire = async request => {
     scope.assertOpen();
     const manager = request.sessionManager;
-    let file = manager.getSessionFile();
-    if (file) {
-      await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      try {
-        // Publish public entries, then let Pi reopen its own file. Merely writing
-        // a header leaves a freshly-created manager unflushed: its first prompt
-        // would correctly fail the SDK's exclusive-create guard with EEXIST.
-        const entries = [manager.getHeader(), ...manager.getEntries()];
-        await writeFile(file, entries.map(entry => JSON.stringify(entry)).join('\n') + '\n', { flag: 'wx', mode: 0o600 });
-        manager.setSessionFile(file);
-      }
-      catch (error) { if (error.code !== 'EEXIST') throw error; }
-      file = await realpath(file);
-    }
+    const file = await sessionFileForPresentation(manager);
     const metadata = { id: manager.getSessionId(), cwd: manager.getCwd(), file: file ?? null };
     if (selected?.worker.metadata.id === metadata.id) {
       if (selected.worker.metadata.file !== metadata.file) throw new Error('Session ID already belongs to a different file');
