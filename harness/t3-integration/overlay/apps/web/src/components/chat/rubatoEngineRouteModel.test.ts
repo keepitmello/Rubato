@@ -25,6 +25,29 @@ const routed: ModelSelection = { instanceId: "rubato" as never, model: "agy/sub/
   options: [{ id: "thought_level", value: "medium" }] };
 
 describe("a Rubato thread on an engine-hosted Antigravity route (rubatoEngineRouteModel.ts)", () => {
+  it.each([
+    ["agy/main/gemini-4-neon", "Neon 4"],
+    ["agy/default/gemini-4-neon", "Neon 4"],
+    ["rubato-agy-cli/agy-rubato-lead/gemini-4-neon", "Neon 4"],
+    ["agy/default/gemini-helium", "Helium 4"],
+    ["agy/sub2/gemini-helium", "Helium 4 [sub2]"],
+    ["agy/main/gemini-4-carbon-high", "Carbon 4"],
+    ["agy/main/gemini-4-argon", "Argon 4"],
+    ["agy/main/gemini-4-hydrogen", "Hydrogen 4"],
+  ])("uses the picker name for a scheduled or companion-created %s even before discovery", (model, name) => {
+    for (const list of [[rubato], providers]) {
+      const shown = withEngineRouteModel(list, { ...routed, model });
+      expect(shown[0]!.models.at(-1)).toMatchObject({ slug: model, name });
+    }
+  });
+
+  it("uses the live account label without rewriting an older profile route", () => {
+    const model = "rubato-agy-profile/agy-rubato-lead-sub/gemini-4-neon";
+    const row = { ...sub.models[0]!, slug: "agy/agy-rubato-lead-sub/gemini-4-neon", name: "Neon 4 [회사]" };
+    const shown = withEngineRouteModel([{ ...rubato, models: [row] }, sub], { ...routed, model });
+    expect(shown[0]!.models.at(-1)).toMatchObject({ slug: model, name: row.name });
+  });
+
   it("shows the route's model, account and effort instead of Rubato's default", () => {
     const resolve = (list: ReadonlyArray<ServerProvider>) => deriveEffectiveComposerModelState({
       draft: null, threadStarted: true, providers: [...list], selectedProvider: "rubato-pi" as never,
@@ -40,7 +63,7 @@ describe("a Rubato thread on an engine-hosted Antigravity route (rubatoEngineRou
     });
     expect(state.selectedModel).toBe("agy/sub/gemini-4-neon");
     const model = shown[0]!.models.find((item) => item.slug === state.selectedModel)!;
-    expect(model.name).toBe("Gemini 4 Neon (sub)");
+    expect(model.name).toBe("Neon 4 [sub]");
     const composer = getComposerProviderState({ provider: "rubato-pi" as never, model: state.selectedModel,
       models: shown[0]!.models, promptInjectionState: "none",
       modelOptions: state.modelOptions?.["rubato" as never] });
@@ -72,7 +95,7 @@ describe("a Rubato thread on an engine-hosted Antigravity route (rubatoEngineRou
   it("names an instance-form route by its settings name and leaves every other thread's list as it was", () => {
     const instance = withEngineRouteModel(providers,
       { instanceId: "rubato" as never, model: "rubato-agy-profile/agy-rubato-lead-sub/gemini-4-neon" });
-    expect(instance[0]!.models.at(-1)!.name).toBe("Gemini 4 Neon (Antigravity [sub])");
+    expect(instance[0]!.models.at(-1)!.name).toBe("Neon 4 [sub]");
     expect(instance[0]!.models.at(-1)!.capabilities?.optionDescriptors).toEqual([]);
     expect(withEngineRouteModel(providers, { instanceId: "rubato" as never, model: "anthropic/claude-opus-5-5" })).toBe(providers);
     expect(withEngineRouteModel(providers, { instanceId: "agy-rubato-lead-sub" as never, model: "gemini-4-neon" })).toBe(providers);
@@ -84,7 +107,7 @@ describe("a Rubato thread on an engine-hosted Antigravity route (rubatoEngineRou
     });
     expect(claudeRouted[0]!.models.at(-1)).toMatchObject({
       slug: "agy/sub/claude-opus-5-5",
-      name: "Opus 5.5 (Antigravity) (sub)",
+      name: "Opus 5.5 (Antigravity) [sub]",
       subProvider: "Antigravity",
     });
     const claudeDefault = withEngineRouteModel(providers, {

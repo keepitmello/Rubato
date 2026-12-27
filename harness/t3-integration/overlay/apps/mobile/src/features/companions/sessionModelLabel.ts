@@ -1,13 +1,18 @@
 import type { ModelSelection } from "@t3tools/contracts";
-import { formatModelSlugName } from "@t3tools/shared/model";
+import { formatModelSlugName, rubatoAgyModelLabels } from "@t3tools/shared/model";
 
 export function sessionModelLabel(model: string | null | undefined, effort?: string | null): string {
   const bare = model?.trim().split("/").at(-1);
   if (!bare) return "";
   const formatted = formatModelSlugName(bare);
-  const compact = /^(?:gpt|gemini)[ -]+(?:(\d+(?:\.\d+)?)[ -]+(sol|astra|luna|neon|carbon|argon|hydrogen)|(helium))(?:[ -]+(minimal|low|medium|high|xhigh|max))?$/i.exec(formatted);
   const level = effort?.trim().toLowerCase();
-  if (compact) return [compact[1], (compact[2] ?? compact[3])?.toLowerCase(), level || compact[4]?.toLowerCase()].filter(Boolean).join(" ");
+  const gemini = /^(gemini[ -].+?)(?:[ -](minimal|low|medium|high|xhigh|max))?$/i.exec(bare);
+  if (gemini) {
+    const label = rubatoAgyModelLabels[gemini[1]!.toLowerCase().replaceAll(" ", "-")];
+    if (label) return [label, level || gemini[2]?.toLowerCase()].filter(Boolean).join(" ");
+  }
+  const compact = /^gpt[ -]+(\d+(?:\.\d+)?)[ -]+(sol|astra|luna)(?:[ -]+(minimal|low|medium|high|xhigh|max))?$/i.exec(formatted);
+  if (compact) return [compact[1], compact[2]?.toLowerCase(), level || compact[3]?.toLowerCase()].filter(Boolean).join(" ");
   return level && !formatted.toLowerCase().endsWith(` ${level}`)
     ? `${formatted} ${level}` : formatted;
 }

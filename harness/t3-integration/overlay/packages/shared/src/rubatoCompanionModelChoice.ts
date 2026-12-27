@@ -21,6 +21,7 @@
 // The selection carries no options: the Mac refuses them (harness/companion/registry.mjs
 // validModelSelection), and the account's catalog default effort applies.
 import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
+import { rubatoAgyModelLabels } from "./model.ts";
 import { agyAccounts, agyUnifiedAccountAliases, isIsolatedAgy } from "./rubatoAgyAccounts.ts";
 
 export const COMPANION_GEMINI_DEFAULT_MODEL = "gemini-4-hydrogen";
@@ -56,6 +57,16 @@ type InstanceSettings = ServerSettings["providerInstances"] | undefined;
 
 const isSupportedAgyCompanionModel = (slug: string) =>
   /^(?:gemini-|claude-(?:opus|sonnet)-5-5(?:-(?:minimal|low|medium|high|xhigh|max))?$)/i.test(slug);
+
+/** Older ACP catalogs offer a separate entry for each effort. Keep those choices distinct. */
+export function agyChoiceName(slug: string, fallback: string): string {
+  const effort = /-(minimal|low|medium|high|xhigh|max)$/i.exec(slug);
+  const base = effort ? slug.slice(0, effort.index) : slug;
+  const name = rubatoAgyModelLabels[base.toLowerCase()];
+  if (!name) return fallback;
+  const level = effort?.[1];
+  return level ? `${name} (${level[0]!.toUpperCase()}${level.slice(1).toLowerCase()})` : name;
+}
 
 function environmentValue(instances: InstanceSettings, instanceId: string, name: string): string | null {
   const environment = (instances as Record<string, { readonly environment?: unknown } | undefined> | undefined)?.[instanceId]
@@ -111,7 +122,7 @@ export function companionModelAccounts(
     if (isolated && loginOwner !== null && loginOwner !== provider.instanceId) continue;
     const models = provider.models
       .filter((model) => isSupportedAgyCompanionModel(model.slug))
-      .map((model) => ({ slug: model.slug, name: model.name }));
+      .map((model) => ({ slug: model.slug, name: agyChoiceName(model.slug, model.name) }));
     if (models.length === 0) continue;
     if (!isolated) cliLoginOffered = true;
     accounts.push({

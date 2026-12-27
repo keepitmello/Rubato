@@ -1,5 +1,5 @@
 import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
-import { companionModelAccounts, scheduledAgyModelSlug } from "@t3tools/shared/rubatoCompanionModelChoice";
+import { agyChoiceName, companionModelAccounts, scheduledAgyModelSlug } from "@t3tools/shared/rubatoCompanionModelChoice";
 import type {
   ConditionMode,
   ConditionState,
@@ -1493,7 +1493,8 @@ export function scheduleModels(providers: readonly ServerProvider[], instances: 
     const provider = providers.find((item) => item.instanceId === account.instanceId)!;
     return provider.models.flatMap((model) => {
       const slug = scheduledAgyModelSlug(provider.instanceId, model.slug, instances);
-      return slug ? [{ ...choice(model), slug, name: `${account.label} · ${model.name}` }] : [];
+      const name = agyChoiceName(model.slug, model.name);
+      return slug ? [{ ...choice(model), slug, name: `${account.label} · ${name}` }] : [];
     });
   })];
 }

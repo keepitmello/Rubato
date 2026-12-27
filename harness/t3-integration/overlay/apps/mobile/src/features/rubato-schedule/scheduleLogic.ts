@@ -1,5 +1,5 @@
 import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
-import { companionModelAccounts, scheduledAgyModelSlug } from "@t3tools/shared/rubatoCompanionModelChoice";
+import { agyChoiceName, companionModelAccounts, scheduledAgyModelSlug } from "@t3tools/shared/rubatoCompanionModelChoice";
 
 import type {
   ConditionState,
@@ -981,9 +981,10 @@ export function scheduleModelChoices(
         : null;
     if (!slug || seen.has(slug)) continue;
     seen.add(slug);
+    const name = option.shortName || option.label;
     out.push({
       slug,
-      name: option.shortName || option.label,
+      name: option.providerDriver === "antigravity" ? agyChoiceName(model, name) : name,
       providerLabel:
         option.providerDriver === "antigravity"
           ? (agyAccountLabels.get(instanceId) ?? option.providerLabel)

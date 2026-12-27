@@ -18,8 +18,10 @@ test('scheduled model references pin both the login type and the exact catalog c
   assert.equal(scheduledAgy('agy/gemini-helium', 'high').model, 'gemini-helium');
   assert.equal(scheduledAgy('agy/main/gemini-helium-high').model, 'gemini-helium-high');
   assert.equal(scheduledAgy(`rubato-agy-cli/login/${HELIUM}`).model, HELIUM);
-  assert.throws(() => scheduledAgy(ref.replace('gemini-4', 'gemini-3')));
+  // Discovery accepts numeric Gemini generations; the account's catalog decides availability.
+  assert.throws(() => scheduledAgy(ref.replace(HYDROGEN, 'unknown-model')), /Invalid scheduled/);
   const session = { models: { availableModels: [{ modelId: HYDROGEN }] } };
+  assert.throws(() => acpModelSelection(session, HYDROGEN.replace('gemini-4', 'gemini-3'), {}), /does not offer/);
   assert.throws(() => acpModelSelection(session, HYDROGEN.replace('medium', 'low'), {}), /does not offer/);
   assert.throws(() => acpModelSelection(session, HYDROGEN, { thinking: 'low' }), /conflicts/);
   assert.equal(acpModelSelection(session, HYDROGEN, {}).model, HYDROGEN);

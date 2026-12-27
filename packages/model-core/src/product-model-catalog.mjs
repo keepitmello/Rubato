@@ -99,7 +99,7 @@ const AGY_MODEL_LABELS = Object.freeze({
   "gemini-4-neon": "Neon 4",
   "gemini-4-carbon": "Carbon 4",
   "gemini-4-argon": "Argon 4",
-  "gemini-helium": "Helium",
+  "gemini-helium": "Helium 4",
   "gemini-4-hydrogen": "Hydrogen 4",
   "claude-opus-5-5": "Opus 5.5 (Antigravity)",
   "claude-sonnet-5-5": "Sonnet 5.5 (Antigravity)",

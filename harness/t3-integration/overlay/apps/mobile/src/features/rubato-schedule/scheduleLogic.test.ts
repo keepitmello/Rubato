@@ -386,7 +386,7 @@ describe("rubato-schedule model option mapping", () => {
         selection: { instanceId: "agy-helena" as never, model: "gemini-4-neon" },
         providerDriver: "antigravity",
         providerLabel: "헬레나",
-        label: "Neon 4",
+        label: "Neon",
         shortName: "",
       },
       // Duplicate CLI route should be dropped.
@@ -432,7 +432,7 @@ describe("rubato-schedule model option mapping", () => {
       { slug: "rubato-agy-cli/agy-helena/gemini-4-neon", name: "Neon 4", providerLabel: AGY_CLI_ACCOUNT_LABEL },
       {
         slug: "rubato-agy-profile/agy-sub/claude-opus-5-5-high",
-        name: "Opus High",
+        name: "Opus 5.5 (Antigravity) (High)",
         providerLabel: "Antigravity [sub]",
       },
     ]);

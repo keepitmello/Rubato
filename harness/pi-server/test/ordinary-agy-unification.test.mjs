@@ -1835,7 +1835,7 @@ test('sole isolated sub2 account keeps its [sub2] picker label and refuses legac
       ['agy-rubato-lead-sub2/gemini-4-neon', 'Neon 4 [sub2]', false, 'sub2'],
       ['agy-rubato-lead-sub2/gemini-4-carbon', 'Carbon 4 [sub2]', false, 'sub2'],
       ['agy-rubato-lead-sub2/gemini-4-argon', 'Argon 4 [sub2]', false, 'sub2'],
-      ['agy-rubato-lead-sub2/gemini-helium', 'Helium [sub2]', false, 'sub2'],
+      ['agy-rubato-lead-sub2/gemini-helium', 'Helium 4 [sub2]', false, 'sub2'],
       ['agy-rubato-lead-sub2/gemini-4-hydrogen', 'Hydrogen 4 [sub2]', false, 'sub2'],
       ['agy-rubato-lead-sub2/claude-opus-5-5', 'Opus 5.5 (Antigravity) [sub2]', false, 'sub2'],
       ['agy-rubato-lead-sub2/claude-sonnet-5-5', 'Sonnet 5.5 (Antigravity) [sub2]', false, 'sub2'],

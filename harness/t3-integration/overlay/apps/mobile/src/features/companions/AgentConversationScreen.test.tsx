@@ -578,37 +578,37 @@ it("offers each AGY child model once, clamps incompatible effort, and keeps pend
   await poll({ control: agy });
   await click("Settings");
   expect(rows("Model")).toEqual([
-    "Gemini 4 Neon",
-    "Gemini 4 Carbon",
-    "Gemini Helium",
-    "Gemini 4 Hydrogen",
-    "Gemini 4 Argon",
+    "Neon 4",
+    "Carbon 4",
+    "Helium 4",
+    "Hydrogen 4",
+    "Argon 4",
     "Opus 5.5 (Antigravity)",
     "Sonnet 5.5 (Antigravity)",
   ]);
   expect(rows("Reasoning")).toEqual(["Low", "Medium", "High", "Extra High"]);
   state.post.mockResolvedValueOnce({ model: carbon, effort: "high", pending: true });
-  await click("Gemini 4 Carbon");
+  await click("Carbon 4");
   expect(state.post).toHaveBeenLastCalledWith("mac", "/rubato/agents", "setModel", { ...target, model: carbon, effort: "high" });
-  expect(state.alert).toHaveBeenCalledWith("Model change pending", "4 carbon high");
+  expect(state.alert).toHaveBeenCalledWith("Model change pending", "Carbon 4 high");
   expect(composer().selectedThread.modelSelection.model).toBe(neon);
-  expect(header()).toContain("4 neon xhigh · Mac");
+  expect(header()).toContain("Neon 4 xhigh · Mac");
   expect(rows("Reasoning")).toEqual(["Low", "Medium", "High"]);
   await poll({ unchanged: true, control: { ...agy, model: carbon, effort: "high" } });
-  expect(header()).toContain("4 carbon high · Mac");
+  expect(header()).toContain("Carbon 4 high · Mac");
   state.post.mockRejectedValueOnce(new Error("busy"));
   await click("Medium");
   expect(state.alert).toHaveBeenLastCalledWith("Could not change model", expect.any(String));
   expect(state.alert.mock.lastCall![1]).not.toContain("busy");
-  expect(header()).toContain("4 carbon high · Mac");
+  expect(header()).toContain("Carbon 4 high · Mac");
   state.post.mockResolvedValueOnce({ model: hydrogen, effort: "high" });
-  await click("Gemini 4 Hydrogen");
+  await click("Hydrogen 4");
   expect(rows("Reasoning")).toContain("Extra High");
   state.post.mockResolvedValueOnce({ model: hydrogen, effort: "xhigh" });
   await click("Extra High");
   expect(state.post).toHaveBeenLastCalledWith("mac", "/rubato/agents", "setModel", { ...target, model: hydrogen, effort: "xhigh" });
   state.post.mockResolvedValueOnce({ model: argon, effort: "high" });
-  await click("Gemini 4 Argon");
+  await click("Argon 4");
   expect(rows("Reasoning")).not.toContain("Extra High");
   state.locale = "ko";
   await poll({ unchanged: true, controllable: false, control: undefined });

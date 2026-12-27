@@ -60,9 +60,9 @@ it("offers Gemini 4+ once per official login, with its catalog reasoning options
     ...(instanceId === "work" ? [{ name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" }] : []),
   ] }]));
   expect(scheduleModels(providers as never, settings as never)).toEqual([
-    { slug: `rubato-agy-cli/lead/${hydrogen.slug}`, name: "Antigravity · Hydrogen", reasoning: options },
+    { slug: `rubato-agy-cli/lead/${hydrogen.slug}`, name: "Antigravity · Hydrogen 4", reasoning: options },
     { slug: `rubato-agy-cli/lead/${opus.slug}`, name: "Antigravity · Opus 5.5 (Antigravity)", reasoning: options },
-    { slug: `rubato-agy-profile/work/${hydrogen.slug}`, name: "Work · Hydrogen", reasoning: options },
+    { slug: `rubato-agy-profile/work/${hydrogen.slug}`, name: "Work · Hydrogen 4", reasoning: options },
     { slug: `rubato-agy-profile/work/${opus.slug}`, name: "Work · Opus 5.5 (Antigravity)", reasoning: options },
   ]);
 });

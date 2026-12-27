@@ -86,7 +86,8 @@ describe("agent controls", () => {
     }
     expect(agyChildModelLabel("agy/claude-opus-5-5")).toBe("Opus 5.5 (Antigravity)");
     expect(agyChildModelLabel("agy/claude-sonnet-5-5")).toBe("Sonnet 5.5 (Antigravity)");
-    expect(agyChildModelLabel("agy/gemini-4-neon")).toBeNull();
+    expect(agyChildModelLabel("agy/gemini-4-neon")).toBe("Neon 4");
+    expect(agyChildModelLabel("agy/gemini-helium")).toBe("Helium 4");
   });
 
   it("carries Neon xhigh to Helium and Hydrogen but steps down to high for Carbon and Argon", () => {

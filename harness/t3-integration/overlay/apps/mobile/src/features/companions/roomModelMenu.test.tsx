@@ -85,7 +85,7 @@ it("changes the existing room's model from its profile sheet without replacing p
     act(() => button("Gemini · Work").click());
     act(() => button(copy.back).click());
     act(() => button("Gemini · Work").click());
-    act(() => button("Gemini 4 Hydrogen").click());
+    act(() => button("Hydrogen 4 (Medium)").click());
     expect(alertMock).toHaveBeenCalledOnce();
     const [alertTitle, alertMessage, alertButtons] = alertMock.mock.calls[0]!;
     expect(alertTitle).toBe(copy.modelSwitchTitle);

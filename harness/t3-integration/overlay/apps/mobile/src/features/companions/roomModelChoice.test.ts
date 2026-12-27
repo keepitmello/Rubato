@@ -106,7 +106,7 @@ describe("roomModelMenu", () => {
           { title: "xAI", items: ["Grok 4.7"] },
         ],
       },
-      { title: "Gemini · Work", items: ["Gemini 4 Neon", "Gemini 4 Hydrogen (Default)", "Opus 5.5 (Antigravity)"] },
+      { title: "Gemini · Work", items: ["Neon 4", "Hydrogen 4 (Medium) (Default)", "Opus 5.5 (Antigravity)"] },
     ]);
   });
 
@@ -115,7 +115,7 @@ describe("roomModelMenu", () => {
     const result = menu({ onPick });
     const rows = actions(result!.items);
     rows.find((row) => row.title === "Claude Sonnet 5")!.onPress();
-    rows.find((row) => row.title === "Gemini 4 Hydrogen")!.onPress();
+    rows.find((row) => row.title === "Hydrogen 4 (Medium)")!.onPress();
     expect(onPick.mock.calls).toEqual([
       [{ instanceId: "rubato-pi", model: "anthropic/claude-sonnet-5" }],
       [{ instanceId: "antigravity-work", model: HYDROGEN }],
@@ -131,7 +131,7 @@ describe("roomModelMenu", () => {
 
   it("ticks only the pick this room applied, and holds every row while a pick is on its way", () => {
     const ticked = menu({ applied: { instanceId: "antigravity-work", model: HYDROGEN } });
-    expect(actions(ticked!.items).filter((row) => row.selected).map((row) => row.title)).toEqual(["Gemini 4 Hydrogen"]);
+    expect(actions(ticked!.items).filter((row) => row.selected).map((row) => row.title)).toEqual(["Hydrogen 4 (Medium)"]);
     // The same model slug on the engine is another pick.
     expect(actions(menu({ applied: { instanceId: "rubato-pi", model: HYDROGEN } })!.items).some((row) => row.selected)).toBe(false);
     const busy = menu({ busy: true });

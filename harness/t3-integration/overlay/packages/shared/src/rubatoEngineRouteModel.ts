@@ -8,21 +8,15 @@
  * this override the composer fell back to Rubato's default or showed `High` instead of the route's
  * locked effort.
  *
- * The composer's Rubato instance therefore gets that one model for this thread: named as Antigravity
- * names it, with the account it runs on, and offering only the effort the route runs at (the engine
+ * The composer's Rubato instance therefore gets that one model for this thread: named as in the Rubato
+ * picker, with a tag only for a secondary account, and offering only the effort the route runs at (the engine
  * keeps a route's model and effort for the session; another pick would be refused or ignored).
  */
 import type { ModelSelection, ServerProvider, ServerProviderModel } from "@t3tools/contracts";
-import { createModelCapabilities, formatModelSlugName } from "./model.ts";
+import { createModelCapabilities, formatModelSlugName, rubatoAgyModelLabels } from "./model.ts";
 
 const ROUTE = /^(agy|rubato-agy-(?:cli|profile))\/([\w.:-]+)\/(gemini-(?:\d[\w.-]*|helium(?:[.-][\w.-]*)?)|claude-(?:opus|sonnet)-5-5(?:-(?:minimal|low|medium|high|xhigh|max))?)$/;
-const ROUTE_CLAUDE_LABELS: Readonly<Record<string, string>> = {
-  "claude-opus-5-5": "Opus 5.5 (Antigravity)",
-  "claude-sonnet-5-5": "Sonnet 5.5 (Antigravity)",
-};
 const EFFORT_OPTION = "thought_level";
-/** What the pickers call the account the engine resolves `agy/default/...` to. */
-const DEFAULT_ACCOUNT_LABEL = "Antigravity";
 
 export function engineRouteOf(model: string | null | undefined) {
   const match = typeof model === "string" ? ROUTE.exec(model) : null;
@@ -49,13 +43,6 @@ export function engineRouteModel(
     return null;
   }
   const antigravity = providers.filter((provider) => provider.driver === "antigravity");
-  // An alias (`main`, `sub`) is the account's own short name; an instance id is named as its settings name it.
-  const account =
-    route.provider === "agy"
-      ? route.account === "default"
-        ? DEFAULT_ACCOUNT_LABEL
-        : route.account
-      : (antigravity.find((provider) => provider.instanceId === route.account)?.displayName ?? route.account);
   // Every account lists the same Gemini names; the route's own instance first when it names one.
   const own = antigravity.filter((provider) => provider.instanceId === route.account);
   const listed = [...own, ...antigravity]
@@ -72,8 +59,14 @@ export function engineRouteModel(
         ? capitalized(effort)
         : null;
   const baseSlug = route.slug.toLowerCase().replace(/-(?:minimal|low|medium|high|xhigh|max)$/, "");
-  const baseName = listed?.name ?? ROUTE_CLAUDE_LABELS[baseSlug] ?? formatModelSlugName(route.slug);
-  const name = baseName.endsWith(`(${account})`) ? baseName : `${baseName} (${account})`;
+  // Locked routes keep their original slug and options. Only borrow the picker row's name:
+  // it carries the current account label even after the user renames the login.
+  const catalogName = host.models.find((model) => model.slug === `agy/${route.account}/${baseSlug}`)?.name;
+  const baseName = rubatoAgyModelLabels[baseSlug] ?? listed?.name ?? formatModelSlugName(route.slug);
+  const display = own[0]?.displayName?.trim();
+  const tag = route.provider === "agy" ? route.account : (display?.match(/\[([^\]]+)\]$/)?.[1] ?? display ?? route.account);
+  const primary = route.provider === "rubato-agy-cli" || /^(?:main|default|antigravity)$/i.test(tag);
+  const name = catalogName ?? (primary ? baseName : `${baseName} [${tag}]`);
   return {
     slug: selection.model,
     name,
