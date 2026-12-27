@@ -143,6 +143,7 @@ export interface ScheduleModelChoice {
   readonly slug: string;
   readonly name: string;
   readonly providerLabel: string;
+  readonly thinkingLevels?: readonly string[];
 }
 
 export interface TaskForm {

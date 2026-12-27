@@ -23,6 +23,7 @@ import {
   intervalFromPreset,
   intervalPresetLabel,
   intervalPresetValue,
+  scheduleModelChange,
   taskFormFromTask,
   tildePath,
   validateTaskForm,
@@ -492,7 +493,7 @@ export function TaskEditorSheet(props: {
                   selected={form.model === null}
                   disabled={saving}
                   onPress={() => {
-                    updateForm({ model: null });
+                    updateForm(scheduleModelChange(form, null));
                     setShowModels(false);
                   }}
                 />
@@ -505,7 +506,7 @@ export function TaskEditorSheet(props: {
                     separated
                     disabled={saving}
                     onPress={() => {
-                      updateForm({ model: model.slug });
+                      updateForm(scheduleModelChange(form, model));
                       setShowModels(false);
                     }}
                   />
