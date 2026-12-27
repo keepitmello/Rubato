@@ -121,8 +121,9 @@ jobs:
           EXPO_TOKEN_PRESENT: ${{ secrets.EXPO_TOKEN != '' && 'true' || 'false' }}
         run: |
           T3_DIR="${RUNNER_TEMP}/t3-preflight"
-          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_DIR}"
-          git -C "${T3_DIR}" fetch --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
+          git init -q "${T3_DIR}"
+          git -C "${T3_DIR}" remote add origin "${T3_UPSTREAM_REPO}"
+          git -C "${T3_DIR}" fetch --no-tags --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
           git -C "${T3_DIR}" checkout --detach "${{ steps.meta.outputs.t3_pin }}"
           node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
           node harness/t3-integration/apply.mjs --t3 "${T3_DIR}" --verify
@@ -263,8 +264,9 @@ jobs:
         shell: bash
         run: |
           T3_DIR="${RUNNER_TEMP}/t3-build"
-          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_DIR}"
-          git -C "${T3_DIR}" fetch --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
+          git init -q "${T3_DIR}"
+          git -C "${T3_DIR}" remote add origin "${T3_UPSTREAM_REPO}"
+          git -C "${T3_DIR}" fetch --no-tags --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
           git -C "${T3_DIR}" checkout --detach "${{ steps.meta.outputs.t3_pin }}"
           echo "T3_DIR=${T3_DIR}" >> "$GITHUB_ENV"
 
@@ -501,8 +503,9 @@ jobs:
         shell: bash
         run: |
           T3_DIR="${RUNNER_TEMP}/t3-build"
-          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_DIR}"
-          git -C "${T3_DIR}" fetch --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
+          git init -q "${T3_DIR}"
+          git -C "${T3_DIR}" remote add origin "${T3_UPSTREAM_REPO}"
+          git -C "${T3_DIR}" fetch --no-tags --depth=1 origin "${{ steps.meta.outputs.t3_pin }}"
           git -C "${T3_DIR}" checkout --detach "${{ steps.meta.outputs.t3_pin }}"
           echo "T3_DIR=${T3_DIR}" >> "$GITHUB_ENV"
 
@@ -764,8 +767,9 @@ jobs:
         run: |
           T3_PIN="$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')"
           T3_SRC="${RUNNER_TEMP}/t3-source"
-          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_SRC}"
-          git -C "${T3_SRC}" fetch --depth=1 origin "${T3_PIN}"
+          git init -q "${T3_SRC}"
+          git -C "${T3_SRC}" remote add origin "${T3_UPSTREAM_REPO}"
+          git -C "${T3_SRC}" fetch --no-tags --depth=1 origin "${T3_PIN}"
           git -C "${T3_SRC}" checkout --detach "${T3_PIN}"
           echo "RUBATO_T3_SOURCE=${T3_SRC}" >> "$GITHUB_ENV"
           echo "RUBATO_T3_MOBILE=${RUNNER_TEMP}/t3-mobile" >> "$GITHUB_ENV"
@@ -926,8 +930,9 @@ jobs:
         run: |
           T3_PIN="$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')"
           T3_SRC="${RUNNER_TEMP}/t3-source"
-          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_SRC}"
-          git -C "${T3_SRC}" fetch --depth=1 origin "${T3_PIN}"
+          git init -q "${T3_SRC}"
+          git -C "${T3_SRC}" remote add origin "${T3_UPSTREAM_REPO}"
+          git -C "${T3_SRC}" fetch --no-tags --depth=1 origin "${T3_PIN}"
           git -C "${T3_SRC}" checkout --detach "${T3_PIN}"
           echo "RUBATO_T3_SOURCE=${T3_SRC}" >> "$GITHUB_ENV"
           echo "RUBATO_T3_MOBILE=${RUNNER_TEMP}/t3-mobile" >> "$GITHUB_ENV"
@@ -1003,8 +1008,9 @@ jobs:
         run: |
           T3_PIN="${{ needs.preflight.outputs.t3_pin }}"
           T3_SRC="${RUNNER_TEMP}/t3-source"
-          git clone --filter=blob:none --no-checkout "${T3_UPSTREAM_REPO}" "${T3_SRC}"
-          git -C "${T3_SRC}" fetch --depth=1 origin "${T3_PIN}"
+          git init -q "${T3_SRC}"
+          git -C "${T3_SRC}" remote add origin "${T3_UPSTREAM_REPO}"
+          git -C "${T3_SRC}" fetch --no-tags --depth=1 origin "${T3_PIN}"
           git -C "${T3_SRC}" checkout --detach "${T3_PIN}"
           echo "RUBATO_T3_SOURCE=${T3_SRC}" >> "$GITHUB_ENV"
           echo "RUBATO_T3_MOBILE=${RUNNER_TEMP}/t3-mobile" >> "$GITHUB_ENV"
