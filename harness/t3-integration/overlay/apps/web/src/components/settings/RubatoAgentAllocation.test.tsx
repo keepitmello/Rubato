@@ -241,6 +241,7 @@ describe("RubatoWorkerModelCompare", () => {
     { slug: "openai-codex/gpt-6.3-astra", name: "GPT-6.3 Astra" },
     { slug: "openai-codex/gpt-6.2-sol", name: "GPT-6.2 Sol" },
     { slug: "openai-codex/gpt-6.1-sol", name: "GPT-6.1 Sol" },
+    { slug: "openai-codex/gpt-6.1-terra", name: "GPT-6.1 Terra" },
     { slug: "openai-codex/gpt-6-luna", name: "GPT-6 Luna" },
     { slug: "agy/main/gemini-4-neon", name: "Gemini 4 Neon" },
     { slug: "agy/main/gemini-4-carbon", name: "Gemini 4 Carbon" },
@@ -249,6 +250,7 @@ describe("RubatoWorkerModelCompare", () => {
     { slug: "opengateway/deepseek/deepseek-v4.1-flash-eco", name: "DeepSeek V4.1-Flash" },
     { slug: "xai/grok-4.7", name: "Grok 4.7" },
     { slug: "nanogpt/z-ai/glm-5.3-uncensored", name: "GLM-5.3" },
+    { slug: "nanogpt/z-ai/glm-5.3-flash-uncensored", name: "GLM-5.3-Flash" },
   ];
 
   it("renders all benchmark models with Intelligence (AA), OSWorld, Speed, and Price columns", () => {
@@ -263,7 +265,11 @@ describe("RubatoWorkerModelCompare", () => {
     expect(rows.length).toBe(MODEL_BENCHMARKS.length);
     const sonnet = Array.from(rows).find((row) => row.textContent?.includes("Claude Sonnet 5.6"));
     expect(Array.from(sonnet!.querySelectorAll("td"), (cell) => cell.textContent).slice(1)).toEqual([
-      "—", "—", "—", "$2 / $10",
+      "54HighMax 59", "89.1%", "160 t/s", "$2 / $10",
+    ]);
+    const glm = Array.from(rows).find((row) => row.textContent?.includes("GLM-5.3") && !row.textContent?.includes("Flash"));
+    expect(Array.from(glm!.querySelectorAll("td"), (cell) => cell.textContent).slice(1)).toEqual([
+      "—", "—", "94 t/s", "$1.40 / $4.40",
     ]);
     expect(container.querySelector("[data-rubato-model-compare]")).toBeTruthy();
     expect(container.textContent).toContain("Claude Fable 5.2");
@@ -273,9 +279,10 @@ describe("RubatoWorkerModelCompare", () => {
     expect(container.textContent).toContain("Grok 4.7");
     expect(container.textContent).toContain("GLM-5.3");
 
-    // Default sort is Intelligence (AA) desc -> Claude Fable 5.2 (62) first, GPT-6.3 Astra (61) second.
-    expect(rows[0]!.textContent).toContain("Claude Fable 5.2");
-    expect(rows[1]!.textContent).toContain("GPT-6.3 Astra");
+    // Default sort is Intelligence (AA) desc -> Claude Opus 5.6 (61) first, Claude Fable 5.2 (58, OSWorld 89.6) second, GPT-6.3 Astra (58, OSWorld 87.4) third.
+    expect(rows[0]!.textContent).toContain("Claude Opus 5.6");
+    expect(rows[1]!.textContent).toContain("Claude Fable 5.2");
+    expect(rows[2]!.textContent).toContain("GPT-6.3 Astra");
 
     // Switching scatter metric to OSWorld updates the plotted SVG points cleanly.
     const osworldBtn = container.querySelector<HTMLButtonElement>('[data-benchmark-metric="osworld"]');
