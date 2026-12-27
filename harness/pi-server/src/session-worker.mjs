@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { PiCommandRejected } from './contracts.mjs';
 import { trimHistoryImagePixels } from './history-images.mjs';
+import { ARCHIVE_ENTRY } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { FRAME_BUDGET } from './wire.mjs';
 import { withOperation } from './perf-log.mjs';
 
@@ -122,6 +123,7 @@ export function compactOutlineEntry(entry) {
   if (shortString(entry.id)) compact.id = entry.id;
   if (entry.parentId === null || shortString(entry.parentId)) compact.parentId = entry.parentId;
   if (shortString(entry.type)) compact.type = entry.type;
+  if (entry.type === 'custom' && entry.customType === ARCHIVE_ENTRY) compact.customType = ARCHIVE_ENTRY;
   if (shortString(entry.timestamp)) compact.timestamp = entry.timestamp;
   const message = entry.message;
   if (entry.type === 'message' && message && typeof message === 'object' && !Array.isArray(message)) {
