@@ -9,6 +9,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRightIcon, ChevronRightIcon, CircleAlertIcon, ImageIcon, ImageOffIcon, ListChecksIcon, NotebookTextIcon, SearchIcon, XIcon } from "lucide-react";
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import {
@@ -35,6 +36,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useSidebar } from "../ui/sidebar";
 import { RubatoSegnoPanel, useSegnoPanelOpen } from "./RubatoSegnoPanel";
 import { RoomPanelContext } from "./RubatoRoomProgress";
+import { HiddenThreadContext } from "./backgroundThread";
 import "./RubatoSegnoSpace.css";
 
 /** How often the panel looks again; the engine rewrites it within seconds of a change. */
@@ -79,12 +81,15 @@ export function useCompanionOverlayHost(): HTMLDivElement | null {
 
 /** `known` is false until the server has answered once; Segno's face waits for it. */
 function usePanel(environmentId: ReturnType<typeof useReadyEnvironmentId>, companionId: string) {
+  const hidden = useContext(HiddenThreadContext);
+  const visible = useRubatoRoomVisible(!hidden && environmentId !== null);
   const key = `${environmentId}:${companionId}`;
   const [panel, setPanel] = useState<SegnoPanel | null>(() => lastPanels.get(key) ?? null);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal?: AbortSignal) => {
     if (environmentId === null) return;
     try {
       const next = await rubatoCompanion.panel(environmentId, companionId);
+      if (signal?.aborted) return;
       lastPanels.set(key, next);
       setPanel(next);
     } catch {
@@ -92,10 +97,16 @@ function usePanel(environmentId: ReturnType<typeof useReadyEnvironmentId>, compa
     }
   }, [environmentId, companionId, key]);
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), PANEL_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+    if (!visible) return;
+    const lifetime = new AbortController();
+    const poll = () => void refresh(lifetime.signal);
+    poll();
+    const timer = window.setInterval(poll, PANEL_POLL_MS);
+    return () => {
+      window.clearInterval(timer);
+      lifetime.abort();
+    };
+  }, [refresh, visible]);
   return { panel: panel ?? EMPTY, known: panel !== null, refresh };
 }
 
@@ -287,11 +298,15 @@ export const endingKey = (item: Pick<SegnoFinished, "sessionId" | "at">) => `${i
 const projectOf = (cwd: string | null) => (cwd ? (cwd.split("/").filter(Boolean).at(-1) ?? cwd) : null);
 
 function useNow(stepMs = 30_000) {
+  const hidden = useContext(HiddenThreadContext);
+  const visible = useRubatoRoomVisible(!hidden);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (!visible) return;
+    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), stepMs);
     return () => window.clearInterval(timer);
-  }, [stepMs]);
+  }, [stepMs, visible]);
   return now;
 }
 

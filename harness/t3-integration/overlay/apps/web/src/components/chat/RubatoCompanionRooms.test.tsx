@@ -7,6 +7,8 @@ const fake = vi.hoisted(() => ({
   selectedId: "segno",
   pathname: "/local/segno-thread",
   navigate: vi.fn(),
+  panel: vi.fn(async () => ({ leads: [], finished: [], held: [] })),
+  memory: vi.fn(async () => ({ exists: false })),
   artCalls: [] as string[],
   avatars: {} as Record<string, string>,
   icons: {} as Record<string, string>,
@@ -41,7 +43,7 @@ vi.mock("../../state/rubatoCompanion", async () => {
     acceptCompanionStatus: vi.fn(),
     useUiText: (text: string) => text,
     rubatoCompanion: {
-      panel: async () => ({ leads: [], finished: [], held: [] }),
+      panel: fake.panel,
       art: async (_env: string, _state: string, id: string) => {
         fake.artCalls.push(id);
         if (id !== "segno") throw new Error("No character art supplied");
@@ -50,6 +52,7 @@ vi.mock("../../state/rubatoCompanion", async () => {
     },
   };
 });
+vi.mock("../../state/rubatoSegnoMemory", () => ({ rubatoSegnoMemory: { memory: fake.memory } }));
 vi.mock("../../state/environments", () => ({
   usePullRequestsSupported: () => false,
   usePrimaryEnvironmentId: () => "environment-local",
@@ -88,9 +91,10 @@ vi.mock("../ui/popover", () => ({
 import { RubatoProjectRail } from "../sidebar/RubatoProjectRail";
 import { RubatoCompanionFace } from "./RubatoCompanionFace";
 import { RubatoSegnoSpace } from "./RubatoSegnoSpace";
+import { HiddenThreadContext } from "./backgroundThread";
 
 let dispose: (() => void) | undefined;
-afterEach(() => { dispose?.(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { dispose?.(); dispose = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("distinct sidebar icons open their own room; Roo stays art-free after visiting Segno and returning", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -169,4 +173,46 @@ it("distinct sidebar icons open their own room; Roo stays art-free after visitin
   expect(roo.querySelector("img")).toBeNull();
   expect(roo.textContent).toContain("R");
   expect(host.querySelectorAll("[data-rubato-segno-art], aside img")).toHaveLength(0);
+});
+
+it("pauses stage and record reads behind Settings or in a hidden window, refreshing both on return", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const root = createRoot(document.createElement("div"));
+  const render = (hidden: boolean) => act(async () => root.render(
+    <HiddenThreadContext value={hidden}>
+      <RubatoSegnoSpace companionId="roo"><div className="chat-content-lane" /></RubatoSegnoSpace>
+    </HiddenThreadContext>,
+  ));
+  const setVisibility = (next: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(next);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const reads = () => [fake.panel.mock.calls.length, fake.memory.mock.calls.length];
+  const minute = () => act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  fake.panel.mockClear();
+  fake.memory.mockClear();
+  try {
+    await render(false);
+    expect(reads()).toEqual([1, 1]);
+    await minute();
+    expect(reads()).toEqual([21, 7]);
+    await render(true);
+    await minute();
+    expect(reads()).toEqual([21, 7]);
+    await setVisibility("hidden");
+    await render(false);
+    await minute();
+    expect(reads()).toEqual([21, 7]);
+    await setVisibility("visible");
+    expect(reads()).toEqual([22, 8]);
+    await render(true);
+    await render(false);
+    expect(reads()).toEqual([23, 9]);
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+  }
 });

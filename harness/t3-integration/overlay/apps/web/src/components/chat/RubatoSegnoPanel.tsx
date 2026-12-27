@@ -11,9 +11,10 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { ArrowLeftIcon, CheckIcon, SearchIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
 import { cn } from "../../lib/utils";
 import {
   answerText,
@@ -25,6 +26,7 @@ import {
 } from "../../state/rubatoSegnoMemory";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
+import { HiddenThreadContext } from "./backgroundThread";
 
 export type SegnoPanelTab = "status" | "questions" | "memory" | "records";
 export const SEGNO_PANEL_TABS: ReadonlyArray<{ readonly id: SegnoPanelTab; readonly label: string }> = [
@@ -61,27 +63,35 @@ export function useSegnoPanelOpen(): [boolean, (open: boolean) => void] {
 const lastViews = new Map<string, SegnoMemoryView>();
 
 function useSegnoMemory(environmentId: EnvironmentId | null, companionId: string) {
+  const hidden = useContext(HiddenThreadContext);
+  const visible = useRubatoRoomVisible(!hidden && environmentId !== null);
   const key = `${environmentId}:${companionId}`;
   const [view, setView] = useState<SegnoMemoryView | null>(() => lastViews.get(key) ?? null);
   const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal?: AbortSignal) => {
     if (environmentId === null) return;
     try {
       const next = await rubatoSegnoMemory.memory(environmentId, companionId);
+      if (signal?.aborted) return;
       lastViews.set(key, next);
       setView(next);
       setError(null);
     } catch (cause) {
+      if (signal?.aborted) return;
       setError(cause instanceof Error ? cause.message : String(cause));
     }
   }, [environmentId, companionId, key]);
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+    if (!visible) return;
+    const lifetime = new AbortController();
+    const poll = () => void refresh(lifetime.signal);
+    poll();
+    const timer = window.setInterval(poll, POLL_MS);
+    return () => {
+      window.clearInterval(timer);
+      lifetime.abort();
+    };
+  }, [refresh, visible]);
   return { view, error, refresh };
 }
 
