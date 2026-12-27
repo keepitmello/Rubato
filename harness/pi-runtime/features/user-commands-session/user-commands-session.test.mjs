@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -238,10 +240,29 @@ test("/history pages the session catalog to Senpi recall and finds the oldest pr
   const started = performance.now();
   let firstPageMs;
   let indexed = [];
-  for await (const batch of iterateHistoryCatalogPages({ root: sessionDir, includeSubdirectories: false })) {
-    if (firstPageMs === undefined) firstPageMs = performance.now() - started;
-    indexed = batch.entries;
+  // Observe the real asynchronous header reader on every page. Do not depend
+  // on the machine's file-descriptor limit or exact timings.
+  const open = fsPromises.open;
+  let headers = 0, inFlight = 0, peak = 0;
+  const spy = t.mock.method(fsPromises, "open", async function (path, ...args) {
+    if (dirname(path) !== sessionDir) return open.call(this, path, ...args);
+    headers++;
+    peak = Math.max(peak, ++inFlight);
+    try { return await open.call(this, path, ...args); }
+    finally { inFlight--; }
+  });
+  syncBuiltinESMExports();
+  try {
+    for await (const batch of iterateHistoryCatalogPages({ root: sessionDir, includeSubdirectories: false })) {
+      if (firstPageMs === undefined) firstPageMs = performance.now() - started;
+      indexed = batch.entries;
+    }
+  } finally {
+    spy.mock.restore();
+    syncBuiltinESMExports();
   }
+  assert.equal(headers, count, "each session header is opened only once for the entire scan");
+  assert.ok(peak > 0 && peak <= 32, "header opens cannot exhaust the process descriptor limit");
   const fullIndexMs = performance.now() - started;
   t.diagnostic("history N=" + count + " firstPage=" + firstPageMs.toFixed(1) + "ms fullIndex=" + fullIndexMs.toFixed(1) + "ms");
   const all = await indexHistoryFromCatalog({ root: sessionDir, includeSubdirectories: false });
