@@ -108,8 +108,8 @@ export async function readSessionHeader(sessionFile) {
   }
 }
 
-export async function extractUserPrompts(sessionFile) {
-  const text = await readFile(sessionFile, "utf8");
+export async function extractUserPrompts(sessionFile, signal) {
+  const text = await readFile(sessionFile, { encoding: "utf8", signal });
   const lines = text.split("\n").filter((line) => line.length > 0);
   const headerLine = lines[0];
   if (!headerLine) return { header: { id: path.basename(sessionFile, ".jsonl"), cwd: "" }, entries: [] };
@@ -140,8 +140,8 @@ async function loadCatalogModule() {
   throw lastError ?? new Error("rubato-history-search requires session-catalog");
 }
 
-async function buildSessionHistoryInfo(sessionFile) {
-  const extracted = await extractUserPrompts(sessionFile);
+async function buildSessionHistoryInfo(sessionFile, signal) {
+  const extracted = await extractUserPrompts(sessionFile, signal);
   return {
     path: sessionFile,
     id: extracted.header.id,
@@ -161,14 +161,14 @@ function flattenEntries(sessions) {
   return entries;
 }
 
-export async function* iterateHistoryCatalogPages({ root, includeSubdirectories = false } = {}) {
+export async function* iterateHistoryCatalogPages({ root, includeSubdirectories = false, signal } = {}) {
   if (!root) return;
   const catalog = await loadCatalogModule();
   const limit = catalog.MAX_SESSION_PAGE_SIZE ?? 200;
   // Keep one ordered file list for this opening of /history. A new opening
   // still discovers new files; reading the next page never reopens old headers.
   const readPage = await catalog.createSessionCatalogPager({
-    root, includeSubdirectories, readHeader: readSessionHeader, buildInfo: buildSessionHistoryInfo,
+    root, includeSubdirectories, signal, readHeader: readSessionHeader, buildInfo: buildSessionHistoryInfo,
   });
   let offset = 0;
   const collected = [];
