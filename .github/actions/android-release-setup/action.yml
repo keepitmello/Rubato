@@ -19,6 +19,7 @@ runs:
         # The repo shares a cache quota across all four platforms. Do not archive
         # downloaded SDKs, Maven artifacts, transformed dependencies or daemons.
         {
+          echo "pin=$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')"
           echo 'files<<EOF'
           echo "$HOME/.gradle/caches/build-cache-1"
           echo "$HOME/.cache/ccache"
@@ -28,7 +29,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ steps.paths.outputs.files }}
-        key: android-arm64-v2-${{ hashFiles('harness/t3-integration/upstream.json', 'harness/t3-integration/mobile/deps-lock.json', 'harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/rubato-android.gradle') }}
+        key: android-arm64-v2-${{ steps.paths.outputs.pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-lock.json', 'harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/rubato-android.gradle') }}
         restore-keys: android-arm64-v2-
 
     - name: Setup ccache for Android NDK C/C++ builds
@@ -71,8 +72,9 @@ runs:
 
     - name: Checkout pinned T3 source for mobile worktree
       shell: bash
+      env:
+        T3_PIN: ${{ steps.paths.outputs.pin }}
       run: |
-        T3_PIN="$(node -p 'require("./harness/t3-integration/upstream.json").upstreamCommit')"
         T3_SRC="${RUNNER_TEMP}/t3-source"
         git init -q "${T3_SRC}"
         git -C "${T3_SRC}" remote add origin "${T3_UPSTREAM_REPO}"
