@@ -227,14 +227,7 @@ build_desktop() {
 #
 # 이 식이 바뀌었으므로 기존 설치는 한 번 더 빌드하고, 그 다음부터 짧아진다.
 build_fingerprint() {
-  {
-    printf '%s\n' "$PIN"
-    find "$HERE/overlay" -type f -exec shasum -a 256 {} + 2>/dev/null | sort
-    # apply.mjs 가 읽는 *-edits.mjs 는 전부 넣는다. 이름으로 나열했더니 나중에 생긴 것이 빠졌다.
-    shasum -a 256 "$HERE/apply.mjs" "$HERE"/*-edits.mjs "$HERE/write-gui-settings.mjs" 2>/dev/null
-    shasum -a 256 "$HERE/assets/Rubato.png" "$HERE/assets/Rubato.icns" 2>/dev/null
-    find "$HERE/assets/web" -type f -exec shasum -a 256 {} + 2>/dev/null | sort
-  } | shasum -a 256 | cut -d' ' -f1
+  "$NODE" "$HERE/desktop-build-fingerprint.mjs" "$T3_DIR" "$HERE/assets" "$PIN"
 }
 
 printf '\n%s== T3 GUI ==%s\n' "$BOLD" "$RST"
@@ -342,7 +335,7 @@ if [ "$PREPARE" = 1 ] || [ "${RUBATO_GUI_PREPARED-}" != 1 ]; then
   prepare_sources
 fi
 
-WANT="$(build_fingerprint)"
+WANT="$(build_fingerprint)" || { err "데스크톱 빌드 입력을 확인할 수 없다"; exit 1; }
 
 # 앱이 켜져 있을 수 있다. 켜진 앱이 읽는 폴더는 건드리지 않고 옆에만 만든다.
 if [ "$PREPARE" = 1 ]; then
