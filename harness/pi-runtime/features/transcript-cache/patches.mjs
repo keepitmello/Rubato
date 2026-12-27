@@ -26,7 +26,14 @@ const CHAT_AFTER = '        this.chatContainer = new ProgressiveTranscriptContai
 export function patchInteractiveTranscript(source) {
   unpatched(source, CONTAINER_IMPORT, "transcript-import");
   let next = replaceOnce(source, IMPORT_BEFORE, IMPORT_AFTER, "transcript-import");
-  return replaceOnce(next, CHAT_BEFORE, CHAT_AFTER, "chat-container");
+  next = replaceOnce(next, CHAT_BEFORE, CHAT_AFTER, "chat-container");
+  for (const [label, anchor] of [
+    ["tool-visibility", "        this.toolOutputExpanded = expanded;"],
+    ["thinking-visibility", "    updateThinkingBlockVisibility() {"],
+  ]) {
+    next = replaceOnce(next, anchor, anchor + "\n        this.chatContainer.clearSettledLines();", label);
+  }
+  return next;
 }
 
 export const files = Object.freeze([
