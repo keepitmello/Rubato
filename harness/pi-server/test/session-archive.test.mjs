@@ -1,4 +1,5 @@
 import { SessionManager } from '@earendil-works/pi-coding-agent';
+import { findRewindTarget, messageFingerprint } from '../../pi-runtime/features/conversation-rewind/rewind.mjs';
 import { openTodoTaskContents } from '../../pi-runtime/features/user-commands-agent/goal/todo-nag.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -280,4 +281,23 @@ test('reopened ordinary sessions keep their outstanding tasks and cache-warming 
   verify();
   assert.equal(archiveSessionFile(file).archived, true);
   verify();
+});
+
+test('a full ordinary-thread rewind never treats the oldest hot prompt as the start', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rubato-archive-rewind-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const sessionId = '01a19761-258f-7697-9f4d-b1fc0dfac549';
+  const header = { type: 'session', version: 3, id: sessionId, cwd: root, timestamp: new Date().toISOString() };
+  const { file, userIdsByWindow } = buildSyntheticCompanionSession({
+    dir: root, cwd: root, sessionId, windowCount: 15, existingLines: [JSON.stringify(header)],
+  });
+  const branch = () => SessionManager.open(file, root).getBranch();
+  const first = userIdsByWindow.get(0).uId;
+  assert.equal(findRewindTarget(branch(), { keep: [] }), first);
+  assert.equal(archiveSessionFile(file).archived, true);
+  const hot = branch();
+  assert.ok(!hot.some(entry => entry.id === first));
+  const lastReply = hot.find(entry => entry.id === userIdsByWindow.get(13).aId);
+  assert.equal(findRewindTarget(hot, { keep: [messageFingerprint(lastReply.message)] }), userIdsByWindow.get(14).uId);
+  assert.throws(() => findRewindTarget(hot, { keep: [] }), /archived/i);
 });
