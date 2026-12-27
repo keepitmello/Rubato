@@ -166,6 +166,31 @@ test('listing app threads respects worktrees and keeps the detailed status prece
   assert.deepEqual(await store.list({ cwd }), []);
 });
 
+test('a description returns the newest non-rolled-back run but takes its status from any active run', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rubato-app-description-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dbPath = path.join(root, 'state.sqlite');
+  makeFixtureDb(dbPath, root);
+  const db = new DatabaseSync(dbPath);
+  t.after(() => db.close());
+  const store = createAppThreadStore({ dbPath });
+  const describe = () => store.describe('thread-agy-1');
+  db.exec(`
+    UPDATE orchestration_v2_projection_runs SET status = 'running';
+    INSERT INTO orchestration_v2_projection_runs VALUES
+      ('r2', 'thread-agy-1', 2, 'completed', 'now', 'now', 'end', '{"test":true}'),
+      ('r3', 'thread-agy-1', 3, 'rolled_back', 'now', NULL, NULL, '{}');
+  `);
+  const summary = await describe();
+  assert.deepEqual({ ...summary.latestRun }, { run_id: 'r2', ordinal: 2, status: 'completed', completed_at: 'end', payload_json: '{"test":true}' });
+  assert.equal(summary.status, 'running');
+  db.exec("UPDATE orchestration_v2_projection_runs SET status = 'waiting' WHERE ordinal = 1");
+  assert.equal((await describe()).status, 'waiting');
+  db.exec("UPDATE orchestration_v2_projection_runs SET status = 'rolled_back'");
+  assert.equal((await describe()).latestRun, null);
+  assert.equal((await describe()).status, 'stored');
+});
+
 test('ACP app progress selects the reply from merged content, without making tool work a bare ack', async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'rubato-agy-progress-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
