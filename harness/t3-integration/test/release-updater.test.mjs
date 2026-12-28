@@ -347,3 +347,25 @@ test('polling keeps going after a refused install, so the release is offered aga
   assert.equal(calls.check, 2, 'the scheduled check still runs');
   assert.ok(timers.some((timer) => timer.ms === 4 * 60 * 60_000 && !timer.cancelled), 'and the next poll is scheduled');
 });
+
+test("a phone update never installs an older cached release after the newer download fails", async () => {
+  const { updater, fake, calls, events } = makeUpdater();
+  updater.start();
+  await updater.check('startup'); // 0.1.48 is ready, but the user has not restarted yet.
+  fake.latest = '0.1.49';
+  fake.downloadError = new Error('connection lost');
+
+  const failed = await updater.updateNow('phone');
+  assert.equal(failed.accepted, false);
+  assert.match(failed.reason, /Could not download Rubato 0\.1\.49/);
+  assert.equal(calls.quitAndInstall.length, 0);
+  assert.deepEqual(events, [], 'do not stop running work for the wrong release');
+  assert.equal(failed.state.downloadedVersion, '0.1.48', 'the existing local download is preserved');
+
+  fake.downloadError = null;
+  const recovered = await updater.updateNow('phone');
+  assert.equal(recovered.accepted, true);
+  assert.equal(recovered.state.downloadedVersion, '0.1.49');
+  assert.deepEqual(events, ['prepare', 'record:0.1.49']);
+  assert.equal(calls.quitAndInstall.length, 1);
+});
