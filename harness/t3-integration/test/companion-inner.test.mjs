@@ -487,3 +487,30 @@ test('live updates reuse completed history without changing committed or previou
   appendFileSync(file, line(result(two.id, 2200, 'second', 'committed')));
   assert.equal((await reader.items())[1].output, 'committed');
 });
+
+test('live steps stop at four matches and only mark the trailing tool group as running', () => {
+  const tool = at => ({ kind: 'tool', name: 'bash', step: { label: String(at) }, at });
+  const items = [null, tool(1), tool(2), { kind: 'text' }, tool(3), { ...tool(4), done: true }];
+  Object.defineProperty(items, '0', { get() { assert.fail('visited older history'); } });
+  assert.deepEqual(liveSteps(items).map(({ at, running }) => [at, running]), [[1, false], [2, false], [3, true], [4, false]]);
+  assert.deepEqual(liveSteps(items, 2, 2).map(item => item.at), [3, 4]);
+});
+
+test('span revisions include both boundaries and invalidate when a tool completes in place', async t => {
+  const dir = sessionDir(t);
+  const env = { HOME: dir, RUBATO_PI_CODING_AGENT_DIR: path.join(dir, 'agent') };
+  const file = path.join(dir, 'agent', 'sessions', 'session_S1.jsonl');
+  const row = said(null, 100, [{ type: 'toolCall', id: 'old', name: 'bash', arguments: {} }]);
+  writeFileSync(file, line(row));
+  const reader = createInnerReader({ env });
+  const { items, revision } = await reader.versionedSpan('S1', 0, 100);
+  assert.equal(items.length, 1);
+  assert.deepEqual(items, await reader.span('S1', 0, 100));
+  assert.deepEqual(await reader.versionedSpan('S1', 0, 100, revision), { unchanged: true, revision });
+  assert.deepEqual((await reader.versionedSpan('S1', 100, 100, revision)).items, []);
+  assert.deepEqual((await reader.versionedSpan('S1', 0, 99, revision)).items, []);
+  appendFileSync(file, line(result(row.id, 200, 'old', 'done')));
+  const next = await reader.versionedSpan('S1', 0, 100, revision);
+  assert.notEqual(next.revision, revision);
+  assert.notDeepEqual(next.items, items);
+});

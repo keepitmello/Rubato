@@ -183,8 +183,7 @@ export async function openPhoneMicrophone(sink: LiveAudioSink): Promise<LiveMicr
     }
     if (event.id !== source) return;
     sourceLastAt = now;
-    const bytes = Uint8Array.from(atob(event.data), (character) => character.charCodeAt(0));
-    const samples = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+    const samples = decodeAudioFrame(event.data);
     if (samples.length === 0) return;
     // Each piece is 10 ms, so its length gives the rate.
     sink(samples, samples.length * 100);
@@ -434,4 +433,15 @@ export function createRubatoVoiceRouting<S>(input: {
     },
   };
   return { live, recorder };
+}
+
+// Hermes versions with typed-array base64 can decode straight into the PCM backing store.
+// Otherwise combine one sample at a time without materializing an intermediate byte array.
+export function decodeAudioFrame(data: string): Int16Array {
+  const bytes = (Uint8Array as {fromBase64?: (value: string) => Uint8Array}).fromBase64?.(data);
+  if (bytes) return new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length >> 1);
+  const raw = atob(data);
+  const samples = new Int16Array(raw.length >> 1);
+  for (let i = 0; i < samples.length; i++) samples[i] = raw.charCodeAt(2 * i) | (raw.charCodeAt(2 * i + 1) << 8);
+  return samples;
 }

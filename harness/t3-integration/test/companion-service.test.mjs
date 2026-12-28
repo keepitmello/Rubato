@@ -707,3 +707,49 @@ test('save-settings persists prompts.autoProposeUpdates and rejects invalid valu
   const bad = await post('save-settings', { patch: { prompts: { autoProposeUpdates: 'no' } } });
   assert.equal(bad.status, 400);
 });
+
+test('versioned proposals omit superseded pictures, preserve open images and opt back into full history', async t => {
+  const { env, post } = await setup(t);
+  const image = path.join(env.HOME, 'portrait.jpg');
+  writeFileSync(image, Buffer.from('/9j/7g==', 'base64'));
+  const poll = async body => (await post('proposals', body)).body;
+  const empty = await poll({ versioned: true });
+  propose({ image, label: 'Portrait' }, { env, defaultsDir, now: () => 1 });
+  propose({ image, label: 'Portrait' }, { env, defaultsDir, now: () => 2 });
+  const legacy = await poll({});
+  assert.deepEqual(Object.keys(legacy), ['proposals']);
+  assert.ok(legacy.proposals.every(item => item.image.url.startsWith('data:image/')));
+  const { proposals, revision } = await poll({ versioned: true, revision: empty.revision });
+  assert.deepEqual(proposals, [{ ...legacy.proposals[0], image: null }, legacy.proposals[1]]);
+  assert.deepEqual(await poll({ versioned: true, revision }), { unchanged: true, revision });
+  const full = await poll({ versioned: true, revision, includeClosedImages: true });
+  assert.notEqual(full.revision, revision);
+  assert.deepEqual(full.proposals, legacy.proposals);
+});
+
+test('opening the room still settles a matching proposal poll and waking invalidates its revision', async t => {
+  const { activateSettlement, settlementRow } = await import('../../companion/presentations.mjs');
+  const { env, post } = await setup(t);
+  activateSettlement(env, []);
+  const { revision } = (await post('proposals', { versioned: true })).body;
+  const body = { versioned: true, revision, roomOpen: true, language: 'en' };
+  assert.deepEqual((await post('proposals', body)).body, { unchanged: true, revision });
+  assert.ok(settlementRow(env).opened);
+  writeState({ woke: { boundary: null, pending: 'fresh' } }, env);
+  const awake = (await post('proposals', body)).body;
+  assert.equal(awake.waking, true);
+  assert.notEqual(awake.revision, revision);
+  assert.deepEqual((await post('proposals', { ...body, revision: awake.revision })).body,
+    { unchanged: true, revision: awake.revision, waking: true });
+});
+
+test('inner-items keeps the legacy shape and versions even an empty room', async t => {
+  const { post } = await setup(t);
+  const poll = async body => (await post('inner-items', body)).body;
+  assert.deepEqual(await poll({}), { items: [] });
+  const { items, revision } = await poll({ versioned: true });
+  assert.deepEqual(items, []);
+  assert.equal(typeof revision, 'string');
+  assert.deepEqual(await poll({ versioned: true, revision }), { unchanged: true, revision });
+  assert.notEqual((await poll({ versioned: true, revision, after: 5 })).revision, revision);
+});

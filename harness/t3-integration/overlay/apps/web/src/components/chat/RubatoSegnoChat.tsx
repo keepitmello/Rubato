@@ -1,3 +1,5 @@
+import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
+import { roomFormat } from "../../state/rubatoRoomCache";
 // Segno's chat room (user f38c36a6): the thread drawn as a messenger, not as a work log. It stands
 // where the ordinary timeline stands in Segno's thread (companion-edits.mjs, ChatView) and reads the
 // same timeline. The person's bubbles sit on the right in the accent color, Segno's on the left in a
@@ -29,9 +31,11 @@
 // from anywhere outside a field, a bubble shows its time on hover, and either side's bubble has a
 // menu with Copy (user f7c42421).
 import {
+  Fragment,
   type ReactNode,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  memo,
   use,
   useCallback,
   useEffect,
@@ -194,7 +198,7 @@ function Images({ images, environmentId }: { images: ReadonlyArray<ChatImageAtta
         const src = urlById.get(image.id) ?? image.previewUrl;
         return src ? (
           <a key={image.id} href={src} target="_blank" rel="noreferrer">
-            <img src={src} alt={image.name ?? ""} />
+            <img src={src} alt={image.name ?? ""} loading="lazy" decoding="async" />
           </a>
         ) : (
           <span key={image.id} data-rubato-segno-image-pending="">{image.name}</span>
@@ -285,9 +289,9 @@ function BubbleTime({ at, locale }: { at: number; locale: string | undefined }) 
     <time
       data-rubato-segno-at=""
       dateTime={date.toISOString()}
-      title={new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" }).format(date)}
+      title={roomFormat(locale, "title").format(date)}
     >
-      {new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date)}
+      {roomFormat(locale).format(date)}
     </time>
   );
 }
@@ -304,6 +308,23 @@ interface BubbleEdit {
   message: ChatMessage;
   /** A turn runs: the editor keeps its draft and waits to send. */
   busy: boolean;
+}
+
+// Capture the first real size before allowing the browser to skip a row. A
+// guessed height on first layout would move the reading anchor during prepend.
+let rowSizes: ResizeObserver | undefined;
+function observeRow(node: HTMLDivElement) {
+  if (typeof ResizeObserver === "undefined") return;
+  rowSizes ??= new ResizeObserver((entries) => {
+    for (const { target, contentRect } of entries) {
+      if (contentRect.height <= 0 || !(target instanceof HTMLElement)) continue;
+      target.style.containIntrinsicBlockSize = `auto ${contentRect.height}px`;
+      target.dataset.roomMeasured = "";
+      rowSizes?.unobserve?.(target);
+    }
+  });
+  rowSizes.observe(node);
+  return () => rowSizes?.unobserve?.(node);
 }
 
 function Bubble({
@@ -355,6 +376,7 @@ function Bubble({
   return (
     <div
       data-rubato-segno-row=""
+      ref={observeRow}
       data-timeline-row-id={item.id}
       data-side={item.side}
       data-group-start={item.groupStart ? "" : undefined}
@@ -437,8 +459,17 @@ const TYPED_WITHIN_MS = 60_000;
  * Only a short conversational pair splits. A pair that arrives while the room is open
  * appears one bubble at a time, with writing dots before the second.
  */
-function Bubbles({ writing, ...props }: Parameters<typeof Bubble>[0] & { writing: boolean }) {
+const Bubbles = memo(function Bubbles({ writing, rewind, message, threadKey, busy, ...props }:
+  Omit<Parameters<typeof Bubble>[0], "edit" | "onRewind"> & {
+    writing: boolean;
+    rewind: ((id: MessageId) => void) | undefined;
+    message: ChatMessage | undefined;
+    threadKey: string | undefined;
+    busy: boolean;
+  }) {
   const { item } = props;
+  const edit = message?.role === "user" && threadKey ? { message, threadKey, busy } : undefined;
+  const onRewind = rewind ? () => rewind(item.id as MessageId) : undefined;
   const parts = item.side === "segno" && !item.streaming ? replyBubbles(item.text) : [];
   // Only words said just now are typed out; a room drawn again shows older ones whole.
   const [shown, setShown] = useState(() =>
@@ -451,7 +482,7 @@ function Bubbles({ writing, ...props }: Parameters<typeof Bubble>[0] & { writing
     const timer = window.setTimeout(() => setShown((count) => count + 1), replyBubbleGapMs(next));
     return () => window.clearTimeout(timer);
   }, [next]);
-  if (parts.length < 2) return <Bubble {...props} />;
+  if (parts.length < 2) return <Bubble {...props} edit={edit} onRewind={onRewind} />;
   const last = parts.length - 1;
   return (
     <>
@@ -466,7 +497,7 @@ function Bubbles({ writing, ...props }: Parameters<typeof Bubble>[0] & { writing
       {shown < parts.length && !writing ? <Writing /> : null}
     </>
   );
-}
+});
 
 /** Each kind of work as a small mark, around (0, 0) (mobile RoomMotion.tsx draws the same). */
 const WORK_MARKS: Record<SegnoLiveWork, readonly string[]> = {
@@ -558,6 +589,21 @@ function Writing(props: { readonly live?: SegnoLive; readonly startedAt?: number
  * keyed by its thread and every room opens fresh, at its end, instead of carrying the last room's
  * place, drawn days and arrivals along.
  */
+function ProgressSlot({ environmentId, bottom, locale, onHeight }: {
+  environmentId: EnvironmentId | undefined;
+  bottom: number;
+  locale: string | undefined;
+  onHeight: (height: number) => void;
+}) {
+  const panel = use(RoomPanelContext);
+  const tasks = useMemo(() => roomTasks(panel), [panel]);
+  const height = tasks.length && environmentId ? PROGRESS_HEIGHT : 0;
+  useLayoutEffect(() => onHeight(height), [height, onHeight]);
+  return height && environmentId ? (
+    <RubatoRoomProgress environmentId={environmentId} tasks={tasks} bottom={bottom} locale={locale} />
+  ) : null;
+}
+
 export function RubatoSegnoChat(props: Parameters<typeof RubatoSegnoRoom>[0]) {
   return <RubatoSegnoRoom key={props.threadId} {...props} />;
 }
@@ -604,9 +650,8 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
   const find = use(ThreadFindTimelineContext)!;
   const companionChoice = useRubatoCompanion().companions.find((item) => item.threadId === props.threadId);
   const companionId = companionChoice?.id;
-  const hidden = use(HiddenThreadContext);
+  const hidden = !useRubatoRoomVisible(true);
   const delivery = useRoomDelivery(props.environmentId, companionId, hidden);
-  const panel = use(RoomPanelContext);
   // A call's card replaces the person's call speech the thread kept (rubatoCallRoom.ts).
   const calls = useRoomCalls(props.environmentId ?? null, companionId);
   const items = useMemo(() => segnoChatItems(withoutCallSpeech(messagesOf(props.entries), calls), delivery.cards),
@@ -643,15 +688,14 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
     working: props.working,
   });
   const { environmentId, threadId, threadKey, onRewind } = props;
-  const editOf = (id: string): BubbleEdit | undefined => {
-    const message = threadKey ? messageById.get(id) : undefined;
-    return message && threadKey && message.role === "user" ? { threadKey, message, busy: props.working } : undefined;
-  };
   const threadRef = useMemo(
     () => (environmentId && threadId ? scopeThreadRef(environmentId, ThreadId.make(threadId)) : undefined),
     [environmentId, threadId],
   );
-  const rewind = useCallback((messageId: string) => onRewind?.(messageId as MessageId), [onRewind]);
+  const callCard = (call: (typeof calls)[number]) => (
+    <RubatoCallCard key={call.id} call={call} environmentId={environmentId}
+      title={companionChoice?.title ?? call.companion} locale={locale} />
+  );
   const proposalCard = (proposal: (typeof proposals.proposals)[number]) =>
     companionId ? (
       <RubatoProposalCard
@@ -825,7 +869,8 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
     atEnd.current = true;
     needsSnapOnVisible.current = false;
     settlePill();
-    element.scrollTo({ top: element.scrollHeight, behavior: "instant" });
+    if (element.scrollHeight - element.clientHeight - element.scrollTop >= 1)
+      element.scrollTo({ top: element.scrollHeight, behavior: "instant" });
     if (element.clientHeight > 0) {
       layoutSettlingUntil.current = Math.max(layoutSettlingUntil.current, performance.now() + LAYOUT_SETTLE_MS);
     }
@@ -934,11 +979,18 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
     layoutSettlingUntil.current = 0;
     lastUserGestureAt.current = performance.now();
   }, []);
+  const mediaFrame = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    if (mediaFrame.current !== undefined) cancelAnimationFrame(mediaFrame.current);
+    mediaFrame.current = undefined;
+  }, []);
   const onMediaLoadCapture = useCallback(() => {
-    const element = scroller.current;
-    if (!element || element.clientHeight === 0 || !atEnd.current) return;
-    if (performance.now() - lastUserGestureAt.current < USER_GESTURE_MS) return;
-    snapToEnd();
+    if (!atEnd.current) return;
+    mediaFrame.current ??= requestAnimationFrame(() => {
+      mediaFrame.current = undefined;
+      if (!scroller.current?.clientHeight || !atEnd.current || performance.now() < glideUntil.current) return;
+      if (performance.now() - lastUserGestureAt.current >= USER_GESTURE_MS) snapToEnd();
+    });
   }, [snapToEnd]);
   const glideToEnd = useCallback(() => {
     const element = scroller.current;
@@ -947,6 +999,11 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
     pendingDay.current = null;
     setDestination(null);
     setDayKey(null);
+    if (element.scrollHeight - element.scrollTop - element.clientHeight < 1) {
+      snapToEnd();
+      return;
+    }
+    if (performance.now() < glideUntil.current && lastScrollHeight.current === element.scrollHeight) return;
     glideUntil.current = performance.now() + GLIDE_MS;
     atEnd.current = true;
     needsSnapOnVisible.current = false;
@@ -954,7 +1011,7 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
     lastScrollHeight.current = element.scrollHeight;
     lastClientHeight.current = element.clientHeight;
     element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
-  }, [settlePill, setDayKey]);
+  }, [settlePill, setDayKey, snapToEnd]);
   // What just arrived: the person's own message brings the room to the end, as sending does in any
   // messenger; the companion's, while the reader is up the conversation, counts on the pill.
   useEffect(() => {
@@ -962,14 +1019,14 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
     fresh.current = [];
     if (arrived.length === 0) return;
     const sides = new Map(items.flatMap((item) => (item.kind === "bubble" ? [[item.id, item.side] as const] : [])));
-    if (arrived.some((id) => sides.get(id) === "me")) glideToEnd();
+    if (!atEnd.current && arrived.some((id) => sides.get(id) === "me")) glideToEnd();
     else if (!atEnd.current) setUnread((count) => count + arrived.filter((id) => sides.get(id) === "segno").length);
   }, [items, glideToEnd]);
   // Page keys move the room when no field has them: PageUp/PageDown, the arrows, Home and End.
-  const tasks = useMemo(() => roomTasks(panel), [panel]);
-  const progressHeight = tasks.length && environmentId ? PROGRESS_HEIGHT : 0;
+  const [progressHeight, setProgressHeight] = useState(0);
   const bottomInset = props.bottomInset + progressHeight;
   useEffect(() => {
+    if (hidden) return;
     const onKey = (event: KeyboardEvent) => {
       const element = scroller.current;
       if (!element || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -1013,7 +1070,7 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [bottomInset, glideToEnd, readerMoves]);
+  }, [hidden, bottomInset, glideToEnd, readerMoves]);
   const forwardWheel = useCallback((event: WheelEvent) => {
     readerMoves();
     if (scroller.current) forwardWheelToTimeline(event, scroller.current);
@@ -1164,49 +1221,51 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
               <span className="surface-glass">{railDayTitle(day.at, now, locale)}</span>
             </div>
             {items.slice(day.from, day.to).map((item, offset) => {
-          const index = day.from + offset;
-          if (item.kind === "separator") {
-            // Work that led to no reply happened before the person's next message, so its line
-            // stands above that message's time line.
-            const next = items[index + 1];
-            const quiet = next?.kind === "bubble" && next.side === "me" ? spans.before.get(next.id) : undefined;
-            return [
-              spanLine(quiet, `span:${next?.id}`),
-              <div key={item.id} data-rubato-segno-time="">
-                {clockAt(item.at, locale)}
-              </div>,
-            ];
-          }
-          const divider = item.id === unreadId ?
-            <div key="unread" role="separator" data-rubato-room-unread="">{uiText("Unread")}</div> : null;
-          if (item.kind === "presentation") return [
-            divider,
-            <RubatoPresentCard key={item.id} card={item.card} onOpen={() => delivery.open(item.card.key)} />,
-          ];
-          const separated = items[index - 1]?.kind === "separator";
-          const place = spans.before.get(item.id);
-          return [
-            gapButton(item.id),
-            ...(placement.before.get(item.id) ?? []).map((call) => (
-              <RubatoCallCard key={call.id} call={call} title={companionChoice?.title ?? call.companion} locale={locale} />
-            )),
-            item.side === "segno" || !separated ? spanLine(place, `span:${item.id}`) : null,
-            ...(proposalPlace.before.get(item.id) ?? []).map(proposalCard),
-            divider,
-            <Bubbles
-              writing={writing}
-              key={item.id}
-              item={item}
-              enter={animated.current.has(item.id)}
-              locale={locale}
-              cwd={props.cwd}
-              environmentId={props.environmentId}
-              threadRef={threadRef}
-              onRewind={item.side === "me" && onRewind && threadId ? () => rewind(item.id) : undefined}
-              edit={item.side === "me" ? editOf(item.id) : undefined}
-            />,
-            place?.placement === "attached" ? spanOutcome(place, `span:${item.id}`) : null,
-          ];
+              const index = day.from + offset;
+              if (item.kind === "separator") {
+                // Work with no reply belongs above the person's next time line.
+                const next = items[index + 1];
+                const quiet = next?.kind === "bubble" && next.side === "me" ? spans.before.get(next.id) : undefined;
+                return (
+                  <Fragment key={item.id}>
+                    {spanLine(quiet, `span:${next?.id}`)}
+                    <div data-rubato-segno-time="">{clockAt(item.at, locale)}</div>
+                  </Fragment>
+                );
+              }
+              const divider = item.id === unreadId ?
+                <div role="separator" data-rubato-room-unread="">{uiText("Unread")}</div> : null;
+              if (item.kind === "presentation") return (
+                <Fragment key={item.id}>
+                  {divider}
+                  <RubatoPresentCard card={item.card} onOpen={() => delivery.open(item.card.key)} />
+                </Fragment>
+              );
+              const separated = items[index - 1]?.kind === "separator";
+              const place = spans.before.get(item.id);
+              return (
+                <Fragment key={item.id}>
+                  {gapButton(item.id)}
+                  {(placement.before.get(item.id) ?? []).map(callCard)}
+                  {item.side === "segno" || !separated ? spanLine(place, `span:${item.id}`) : null}
+                  {(proposalPlace.before.get(item.id) ?? []).map(proposalCard)}
+                  {divider}
+                  <Bubbles
+                    writing={writing}
+                    item={item}
+                    enter={animated.current.has(item.id)}
+                    locale={locale}
+                    cwd={props.cwd}
+                    environmentId={props.environmentId}
+                    threadRef={threadRef}
+                    rewind={item.side === "me" && threadId ? onRewind : undefined}
+                    message={item.side === "me" ? messageById.get(item.id) : undefined}
+                    threadKey={threadKey}
+                    busy={props.working}
+                  />
+                  {place?.placement === "attached" ? spanOutcome(place, `span:${item.id}`) : null}
+                </Fragment>
+              );
             })}
           </section>
         ))}
@@ -1217,15 +1276,11 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
             {spanLine(spans.tail, "span:tail")}
           </Writing>
         ) : spanLine(spans.tail, "span:tail")}
-        {placement.tail.map((call) => (
-          <RubatoCallCard key={call.id} call={call} title={companionChoice?.title ?? call.companion} locale={locale} />
-        ))}
+        {placement.tail.map(callCard)}
       </div>
     </div>
     {onboarding ? <RubatoOnboardingChips onboarding={onboarding} /> : null}
-    {progressHeight && environmentId ? (
-      <RubatoRoomProgress environmentId={environmentId} tasks={tasks} bottom={props.bottomInset} locale={locale} />
-    ) : null}
+    <ProgressSlot environmentId={environmentId} bottom={props.bottomInset} locale={locale} onHeight={setProgressHeight} />
     {delivery.modal}
     <RubatoRoomRail
       page={page}
@@ -1269,7 +1324,7 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
 }
 
 function clockAt(at: number, locale: string | undefined): string {
-  return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(at);
+  return roomFormat(locale).format(at);
 }
 
 /**

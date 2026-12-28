@@ -1,3 +1,5 @@
+import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
+import { retainEqual } from "../../state/rubatoRoomCache";
 // The side panel of a companion's room (intent memory-redesign-work-cards, outcome 2; mockup room):
 // what the companion keeps, beside its conversation, in four tabs —
 //   Status board  its open items (memory/status.md)
@@ -62,36 +64,37 @@ export function useSegnoPanelOpen(): [boolean, (open: boolean) => void] {
 
 const lastViews = new Map<string, SegnoMemoryView>();
 
-function useSegnoMemory(environmentId: EnvironmentId | null, companionId: string) {
+function sameTab(old: SegnoMemoryView, next: SegnoMemoryView, tab: SegnoPanelTab) {
+  const fields = tab === "records" ? ["records", "weekly", "entities"] as const
+    : tab === "memory" ? ["about"] as const : [tab] as const;
+  return fields.every((field) => retainEqual<unknown>(old[field], next[field]) === old[field]);
+}
+
+function useSegnoMemory(environmentId: EnvironmentId | null, companionId: string, tab: SegnoPanelTab) {
   const hidden = useContext(HiddenThreadContext);
   const visible = useRubatoRoomVisible(!hidden && environmentId !== null);
   const key = `${environmentId}:${companionId}`;
   const [view, setView] = useState<SegnoMemoryView | null>(() => lastViews.get(key) ?? null);
   const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(async (signal?: AbortSignal) => {
-    if (environmentId === null) return;
-    try {
-      const next = await rubatoSegnoMemory.memory(environmentId, companionId);
-      if (signal?.aborted) return;
-      lastViews.set(key, next);
-      setView(next);
-      setError(null);
-    } catch (cause) {
-      if (signal?.aborted) return;
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-  }, [environmentId, companionId, key]);
+  const [revision, bump] = useState(0);
+  const refresh = useCallback(() => bump((value) => value + 1), []);
   useEffect(() => {
-    if (!visible) return;
-    const lifetime = new AbortController();
-    const poll = () => void refresh(lifetime.signal);
-    poll();
-    const timer = window.setInterval(poll, POLL_MS);
-    return () => {
-      window.clearInterval(timer);
-      lifetime.abort();
-    };
-  }, [refresh, visible]);
+    if (!visible || environmentId === null) return;
+    return startRoomPoll(POLL_MS, async (signal) => {
+      try {
+        const next = await rubatoSegnoMemory.memory(environmentId, companionId, signal);
+        if (signal.aborted) return;
+        lastViews.set(key, next);
+        // The memory service returns a single document. Only publish the open
+        // tab and its badge, and refresh immediately when the person changes tabs.
+        setView((old) => old && old.exists === next.exists && openQuestionCount(old) === openQuestionCount(next)
+          && sameTab(old, next, tab) ? old : next);
+        setError(null);
+      } catch (cause) {
+        if (!signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    });
+  }, [environmentId, companionId, key, revision, visible, tab]);
   return { view, error, refresh };
 }
 
@@ -129,7 +132,7 @@ export function RubatoSegnoPanel({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<SegnoPanelTab>("status");
-  const { view, error, refresh } = useSegnoMemory(environmentId, companionId);
+  const { view, error, refresh } = useSegnoMemory(environmentId, companionId, tab);
   // A line the person wants changed goes to the composer, quoted, for them to say what to change.
   const askToChange = useCallback(
     (line: string) => {

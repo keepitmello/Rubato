@@ -1,3 +1,4 @@
+import { boundedTextCache } from "./rubatoBoundedCache";
 import type { XmlAST } from "react-native-svg";
 
 // The phone's half of a ```svg fence drawn as a picture (reply-visuals-edits.mjs). md4c hands the
@@ -127,7 +128,8 @@ export function normalizeSvgFences(markdown: string): string {
 }
 
 /** Each ```svg fence's code (trimmed, as the renderer gets it) and its title="…", in the order written. */
-export function svgFenceTitles(markdown: string): ReadonlyMap<string, string> {
+export const svgFenceTitles = boundedTextCache(32, 48_000, computeSvgFenceTitles);
+function computeSvgFenceTitles(markdown: string): ReadonlyMap<string, string> {
   const titles = new Map<string, string>();
   if (!/svg/i.test(markdown)) return titles;
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");

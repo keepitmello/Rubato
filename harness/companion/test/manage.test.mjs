@@ -646,3 +646,24 @@ test('migration detects companion.pi.md drift and unannotated minor updates reso
   decideProposal(legacyId, { applyIds: [legacyId], declineIds: [] }, { env: own, defaultsDir: d3 });
   assert.equal(readFileSync(basePiecePath(own, 'identity'), 'utf8').trim(), '# Identity minor tweak', 'legacy card without hash must not advance .base/');
 });
+
+test('picture views reuse a cached URL only while the source stamp matches', async t => {
+  const { proposalView } = await import('../manage.mjs');
+  const env = companionEnv('roo', machine(t).env);
+  const dir = companionPaths(env).proposals;
+  mkdirSync(dir, { recursive: true });
+  const card = { image: 'portrait.svg', status: 'open' };
+  const file = path.join(dir, card.image);
+  writeFileSync(file, '<svg/>');
+  const first = proposalView(card, { env });
+  const encode = t.mock.method(Buffer.prototype, 'toString');
+  const second = proposalView(card, { env });
+  const encoded = encode.mock.calls.some(call => call.arguments[0] === 'base64');
+  encode.mock.restore();
+  assert.equal(encoded, false);
+  assert.deepEqual(second, first);
+  writeFileSync(file, '<svg></svg>');
+  assert.notEqual(proposalView(card, { env }).image.url, first.image.url);
+  rmSync(file);
+  assert.equal(proposalView(card, { env }).image, null);
+});

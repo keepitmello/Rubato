@@ -1,3 +1,6 @@
+import { RoomRowId, RoomViewport, roomVisibility } from "../../native/RubatoRoomVisibility";
+import type { PollSnapshot } from "../../lib/rubatoPollSnapshot";
+import { prefetchColdCacheState } from "../rubato-cache/beforeSend";
 // A companion's room, made after Messages (user 76b939e4): measures in roomLayout.ts, colors in
 // roomColors.ts, motion in RoomMotion.tsx. It is the companion's T3 thread; what the person sends
 // while the companion works steers into that work (user item 6b6a88c5), and the live line
@@ -11,12 +14,11 @@ import IconSearch from "@tabler/icons-react-native/IconSearch";
 import IconPhone from "@tabler/icons-react-native/IconPhone";
 import * as Haptics from "expo-haptics";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   FadeInDown,
   FadeOut,
-  LinearTransition,
   ZoomIn,
   ZoomOut,
   interpolate,
@@ -88,7 +90,7 @@ import { BubbleAttachments } from "./BubbleAttachments";
 import { BubbleFiles } from "./BubbleFiles";
 import { BubbleMarkdown } from "./BubbleMarkdown";
 import { CallCard } from "./CallCard";
-import { callActions, callApi, useCallView, type CallRecord } from "./callStore";
+import { callActions, callApi, useCallVersion, useOnCall, type CallRecord } from "./callStore";
 import { CompanionAvatar } from "./CompanionAvatar";
 import { forgetCompanionArt, useCompanion, type CompanionEntry } from "./companionsStore";
 import { RoomFind, RoomRail, useRoomFindColors } from "./RoomTimeline";
@@ -158,35 +160,33 @@ type BodyText = { readonly fontSize: number; readonly lineHeight: number };
 
 /** A companion's calls for its room, fetched again when a call this phone saw ends, and every so often. */
 function useRoomCalls(environmentId: EnvironmentId | null, companionId: string, visible: boolean) {
-  const { version, current } = useCallView();
+  const version = useCallVersion();
+  const onCall = useOnCall();
   const [calls, setCalls] = useState<readonly CallRecord[]>([]);
-  const onCall = current !== null;
+  const cache = useRef<{key: string; data: PollSnapshot<CallRecord>} | null>(null);
   useEffect(() => {
     if (!visible || environmentId === null) return;
-    let lastJson = "";
-    return startRoomPoll(onCall ? 5_000 : 30_000, async (signal) => {
-      const list = await callApi.calls(environmentId, companionId, undefined, signal);
-      if (signal.aborted) return;
-      const nextJson = JSON.stringify(list);
-      if (nextJson === lastJson) return;
-      lastJson = nextJson;
-      setCalls(list);
-    });
+    const key = `${environmentId}:${companionId}`;
+    let stop: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      stop = startRoomPoll(onCall ? 5_000 : 30_000, async (signal) => {
+        const previous = cache.current?.key === key ? cache.current.data : undefined;
+        const data = await callApi.calls(environmentId, companionId, previous, signal);
+        if (signal.aborted) return;
+        cache.current = { key, data };
+        if (previous?.rows !== data.rows) setCalls(data.rows);
+      });
+    }, 280);
+    return () => { clearTimeout(timer); stop?.(); };
   }, [environmentId, companionId, version, onCall, visible]);
   return calls;
 }
 
-/**
- * Messages' soft top edge: the conversation blurs and darkens as it goes under the header. Blur
- * views stacked, each a little shorter, make the blur grow toward the top; the screen color fades
- * over them.
- */
+/** One frosted surface; the gradient deepens toward the header. */
 function TopEdge(props: { readonly height: number }) {
   return (
     <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, top: 0, height: props.height + 24 }}>
-      {[1, 0.82, 0.64].map((share) => (
-        <BlurView key={share} intensity={10} tint="default" style={{ position: "absolute", left: 0, right: 0, top: 0, height: props.height * share }} />
-      ))}
+      <BlurView intensity={20} tint="default" style={{ ...StyleSheet.absoluteFill, height: props.height }} />
       <EdgeFade edge="top" height={props.height + 24} solid={0.3} />
     </View>
   );
@@ -340,8 +340,8 @@ const RoomRow = memo(function RoomRow(props: {
       </Animated.View>
     );
   // The row also owns changing span, edit and proposal controls. They don't change the bubble.
-  const bubble = <Bubble item={item} environmentId={props.environmentId} body={props.body}
-    colors={props.colors} media={props.media} fresh={props.fresh} />;
+  const bubble = <RoomRowId value={item.id}><Bubble item={item} environmentId={props.environmentId} body={props.body}
+    colors={props.colors} media={props.media} fresh={props.fresh} /></RoomRowId>;
   const dimmed = props.dropped ? <View style={{ opacity: 0.35 }}>{bubble}</View> : bubble;
   const mine = item.side === "me";
   return (
@@ -583,7 +583,7 @@ function RoomComposer(props: {
   readonly onPasteText: (paste: ComposerTextPaste) => Promise<unknown>;
   readonly onPressPreview: (source: FilePreviewSource) => void;
   readonly onChange: (text: string) => void;
-  readonly onSend: () => void;
+  readonly onSend: () => Promise<unknown>;
   readonly ownerKey: string | null;
   readonly title: string;
   readonly body: BodyText;
@@ -595,6 +595,14 @@ function RoomComposer(props: {
   readonly placeholder: string;
 }) {
   const insets = useSafeAreaInsets();
+  const [checking, setChecking] = useState(false);
+  const sending = useRef(false);
+  const submit = useCallback(async () => {
+    if (sending.current) return;
+    sending.current = true;
+    setChecking(true);
+    try { await props.onSend(); } finally { sending.current = false; setChecking(false); }
+  }, [props.onSend]);
   // Text changes on every keystroke and dictation partial. Only the field needs them.
   const { text: draft, attachments } = useComposerDraft(props.ownerKey);
   // Where the person put the caret in this room; until then the end. A caret placed in an empty field
@@ -650,8 +658,8 @@ function RoomComposer(props: {
   useEffect(() => {
     if (!sendAfterDictation.current || phase === "recording" || phase === "transcribing") return;
     sendAfterDictation.current = false;
-    if (phase === "idle") props.onSend();
-  }, [phase, draft, props.onSend]);
+    if (phase === "idle") submit();
+  }, [phase, draft, submit]);
   const strip = composerStripAttachments(attachments, () => undefined);
   // Above the home indicator as Messages sits; above the keyboard by the same 16 pt as its sides.
   const bottomPadding = Math.max(insets.bottom - 6, 12);
@@ -712,9 +720,10 @@ function RoomComposer(props: {
             <View style={{ paddingLeft: 16, paddingRight: 4 }}>
               <RubatoComposerField
                 ref={editorRef}
+                onFocus={() => prefetchColdCacheState(props.environmentId, props.threadId)}
                 dictating={dictation.isBusy}
                 lineHeight={props.body.lineHeight}
-                expand={{ sendLabel: copy.send, canSend: hasText && !dictation.blocksSubmission, onSend: props.onSend }}
+                expand={{ sendLabel: copy.send, canSend: !checking && hasText && !dictation.blocksSubmission, onSend: submit }}
                 draftKey={props.ownerKey}
                 environmentId={props.environmentId}
                 multiline
@@ -743,7 +752,7 @@ function RoomComposer(props: {
                       </View>
                     ) : null}
                     {hasText && !dictating ? (
-                      <SendButton color={props.sendColor} disabled={dictation.blocksSubmission} onPress={props.onSend} />
+                      checking ? <ActivityIndicator accessibilityRole="progressbar" /> : <SendButton color={props.sendColor} disabled={dictation.blocksSubmission} onPress={submit} />
                     ) : null}
                   </View>
                 }
@@ -780,7 +789,6 @@ function RoomComposer(props: {
  */
 const NO_EDGE_EFFECTS = { top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" } as const;
 const ROOM_EDIT_LABELS: SentMessageLabels = { edit: copy.edit, copy: copy.copyMessage, editing: copy.editing, cancel: copy.cancel };
-const ROW_LAYOUT = LinearTransition.springify().damping(ROOM_SPRING.damping).stiffness(ROOM_SPRING.stiffness).mass(ROOM_SPRING.mass);
 function RoomScrollView(props: ComponentProps<typeof ScrollView>) {
   return (
     <NativeScrollViewMarker style={{ flex: 1 }} scrollEdgeEffects={NO_EDGE_EFFECTS}>
@@ -853,9 +861,11 @@ function RoomBody(props: {
   useEffect(() => { if (!tasks.length) setProgressOpen(false); }, [tasks.length]);
   const [presentKey, setPresentKey] = useState<string | null>(null);
   const selected = cards.find((card) => card.key === presentKey);
+  const [selectedSpan, setSelectedSpan] = useState<{ readonly place: RoomSpanPlace; readonly summary: RoomSpanSummary | null } | null>(null);
+  const polling = visible && !previewOpen && !selected && !selectedSpan && !progressOpen;
   const present = useCallback((key: string) => { Keyboard.dismiss(); setPresentKey(key); }, []);
-  const calls = useRoomCalls(props.environmentId, props.companionId, visible);
-  const { proposals, waking } = useProposals(props.environmentId, props.companionId, visible);
+  const calls = useRoomCalls(props.environmentId, props.companionId, polling);
+  const { proposals, waking } = useProposals(props.environmentId, props.companionId, polling);
   const [focusRequest, setFocusRequest] = useState(0);
   const [placeholder, setPlaceholder] = useState<string>(copy.placeholder);
   const focusComposer = useCallback((text: string | null, hint: string = copy.placeholder) => {
@@ -941,7 +951,7 @@ function RoomBody(props: {
     const result = await loadEarlier({ environmentId: props.environmentId, input: { threadId: props.threadId } });
     return result._tag === "Success" ? result.value._tag : "error";
   }, [loadEarlier, props.environmentId, props.threadId]);
-  const timeline = useRoomTimeline({ environmentId: props.environmentId, threadId: props.threadId, visible, pages: historyPages,
+  const timeline = useRoomTimeline({ environmentId: props.environmentId, threadId: props.threadId, visible: polling, pages: historyPages,
     messages, hasEarlier: history.hasMoreHistory, loading: history.loading, ready: detailStatus === "live", loadThrough });
   // Older servers without a day index retain the original page-based room.
   const after = useMemo(() => timeline.firstAt === undefined ? roomLaunchAfter(messages, historyPages, history.hasMoreHistory)
@@ -949,7 +959,7 @@ function RoomBody(props: {
     [messages, historyPages, history.hasMoreHistory, timeline.firstAt, timeline.morePages]);
   const { launches } = useRoomLaunches(
     props.environmentId, props.companionId, props.threadId,
-    visible && (messages.length > 0 || detailStatus === "live"), composer.activeThreadBusy, after, false);
+    polling && (messages.length > 0 || detailStatus === "live"), composer.activeThreadBusy, after, false);
   const allItems = useMemo(() => {
     const shown = after === undefined ? messages : messages.filter((message) => Date.parse(message.createdAt) > after);
     return roomItems(shown, after === undefined ? calls : calls.filter((call) => call.createdAt > after),
@@ -979,7 +989,7 @@ function RoomBody(props: {
   // Thinking or working: the kind of work the companion's tool does right now and its steps since
   // the person spoke, while the person's turn runs.
   const turnStart = turnStartedAt(items);
-  const liveWork = useRoomLiveWork(props.environmentId, props.companionId, visible && personTurn, turnStart);
+  const liveWork = useRoomLiveWork(props.environmentId, props.companionId, polling && personTurn, turnStart);
   const partial = after !== undefined || history.hasMoreHistory;
   const spans = useMemo(() => roomSpans(items, { writing: composer.activeThreadBusy, partial }), [items, composer.activeThreadBusy, partial]);
   const spanSummaries = useRoomSpanSummaries({
@@ -988,13 +998,12 @@ function RoomBody(props: {
     boundaries: spans.boundaries,
     after: spans.after,
     working: composer.activeThreadBusy,
-    active: visible,
+    active: polling,
   });
   const spanForRow = useMemo(
     () => roomActivityRows(items, spans.before, spanSummaries),
     [items, spans, spanSummaries],
   );
-  const [selectedSpan, setSelectedSpan] = useState<{ readonly place: RoomSpanPlace; readonly summary: RoomSpanSummary | null } | null>(null);
   const openSpan = useCallback((place: RoomSpanPlace, summary: RoomSpanSummary | null) => {
     Keyboard.dismiss();
     setSelectedSpan({ place, summary });
@@ -1035,6 +1044,11 @@ function RoomBody(props: {
     () => ({ sent: sentBubbleColor(String(accent)), received: theme["--color-grouped-card"], receivedText: theme["--color-foreground"] }),
     [accent, theme],
   );
+  const [viewport] = useState(roomVisibility);
+  const onViewable = useCallback((info: Parameters<typeof timeline.onViewableItemsChanged>[0]) => {
+    viewport.update(new Set(info.viewableItems.map(token => token.item.id)));
+    timeline.onViewableItemsChanged(info);
+  }, [viewport, timeline.onViewableItemsChanged]);
   const listRef = useRef<FlatList<RoomItem>>(null);
   const label = useDeliveryCopy();
   const unread = useMemo(() => unreadRow(items, boundary), [items, boundary]);
@@ -1052,28 +1066,36 @@ function RoomBody(props: {
     setHistoryPages,
     loadServerPage,
   });
+  const wasAway = useRef(false);
+  const collapse = useCallback(() => {
+    wasAway.current = false;
+    historyScroll.resetScroll();
+    timeline.latest();
+    setHistoryPages(1);
+  }, [historyScroll.resetScroll, timeline.latest]);
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     // The list is inverted: its end, the newest message, is offset 0.
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
     setAtBottom(contentOffset.y <= 2);
     const away = contentOffset.y > 320;
+    if (away) wasAway.current = true;
+    else if (wasAway.current && contentOffset.y <= 2 && !timeline.destination) collapse();
     setAwayFromEnd((current) => (current === away ? current : away));
     historyScroll.onScroll({
       offsetY: contentOffset.y,
       contentHeight: contentSize.height,
       viewportHeight: layoutMeasurement.height,
     });
-  }, [historyScroll.onScroll]);
+  }, [historyScroll.onScroll, timeline.destination, collapse]);
   const toEnd = useCallback(() => {
-    historyScroll.resetScroll();
-    timeline.latest();
+    collapse();
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
-  }, [historyScroll.resetScroll, timeline.latest]);
+  }, [collapse]);
   const send = useCallback(() => {
     hapticSend();
     toEnd();
     setPlaceholder(copy.placeholder);
-    void composer.onSendMessage();
+    return composer.onSendMessage();
   }, [composer, toEnd]);
   // Dragging the room left brings each message's time in from the right, as in Messages; it springs
   // back on release. It lets go at the first move to the right and never starts at the left edge, so
@@ -1143,14 +1165,15 @@ function RoomBody(props: {
       />
       <GestureDetector gesture={timeDrag}>
         <View style={{ flex: 1 }}>
-          <RoomHits value={hits}>
+          <RoomViewport value={viewport}><RoomHits value={hits}>
           <TableParentPanContext value={timeDrag}>
           {/* Inverted: the header component sits at the bottom, the footer at the top. */}
           <Animated.FlatList
             ref={listRef}
             inverted
-            // The rows around a bubble that moves in slide to their new places instead of jumping.
-            itemLayoutAnimation={ROW_LAYOUT}
+            windowSize={9}
+            initialNumToRender={12}
+            maxToRenderPerBatch={8}
             maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
             onScroll={onScroll}
             onEndReached={historyScroll.onEndReached}
@@ -1158,7 +1181,7 @@ function RoomBody(props: {
             onContentSizeChange={historyScroll.onContentSizeChange}
             onTouchStart={() => dismissIndex.current?.()}
             onScrollBeginDrag={() => { dismissIndex.current?.(); timeline.startScroll(); historyScroll.onScrollBeginDrag(); }}
-            onViewableItemsChanged={timeline.onViewableItemsChanged}
+            onViewableItemsChanged={onViewable}
             onScrollToIndexFailed={retryJump}
             scrollEventThrottle={32}
             data={reversed}
@@ -1201,7 +1224,7 @@ function RoomBody(props: {
           />
           </TableParentPanContext>
           <RoomRail ref={dismissIndex} timeline={timeline} top={headerHeight + 8} bottom={composerHeight + 8} reveal={reveal} />
-          </RoomHits>
+          </RoomHits></RoomViewport>
           {/* Anchor to the keyboard-resized list, not the room's outer padding box. */}
           {awayFromEnd ? (
             <Animated.View

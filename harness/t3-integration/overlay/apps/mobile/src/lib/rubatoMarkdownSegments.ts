@@ -666,3 +666,22 @@ export function computeMobileTableLayout(
     scrollContentWidth,
   };
 }
+
+export const INLINE_TABLE_ROWS = 25;
+export type TableHeights = Record<number, {left: number; right: number}>;
+export type HeightBatch = Record<number, Partial<TableHeights[number]>>;
+
+/** Both sides can report a row in the same frame. Clone the map at most once. */
+export function mergeTableHeights(previous: TableHeights, batch: HeightBatch) {
+  let next = previous;
+  for (const [key, delta] of Object.entries(batch)) {
+    const index = Number(key);
+    const old = previous[index];
+    const left = delta.left ?? old?.left ?? 0;
+    const right = delta.right ?? old?.right ?? 0;
+    if (old?.left === left && old.right === right) continue;
+    if (next === previous) next = { ...previous };
+    next[index] = {left, right};
+  }
+  return next;
+}

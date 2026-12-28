@@ -1,3 +1,4 @@
+import { boundedTextCache } from "../lib/rubatoBoundedCache";
 import { useLocale } from "gt-react-native";
 import { useContext, useMemo, useState } from "react";
 import {
@@ -21,7 +22,8 @@ import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
 type ParsedSvg = { readonly ast: ReturnType<typeof parse>; readonly width: number; readonly height: number };
 
-function parseFigure(code: string): ParsedSvg | null {
+const parseFigure = boundedTextCache(12, 96_000, computeParseFigure);
+function computeParseFigure(code: string): ParsedSvg | null {
   try {
     const ast = parse(code.trim(), safeSvgTree);
     if (!ast || ast.tag !== "svg") return null;

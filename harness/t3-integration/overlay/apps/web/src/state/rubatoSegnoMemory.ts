@@ -100,13 +100,13 @@ export interface SegnoCommit {
   readonly subject: string;
 }
 
-const call = <T>(env: EnvironmentId | null, action: string, body: Record<string, unknown>) =>
-  postRubato<T>(env, MEMORY_ROUTE, action, body, "memory settings");
+const call = <T>(env: EnvironmentId | null, action: string, body: Record<string, unknown>, signal?: AbortSignal) =>
+  postRubato<T>(env, MEMORY_ROUTE, action, body, "memory settings", signal);
 
 export const rubatoSegnoMemory = {
   companions: (env: EnvironmentId | null) =>
     call<{ companions: ReadonlyArray<{ id: string; title: string; hasMemory: boolean }> }>(env, "companions", {}),
-  memory: (env: EnvironmentId | null, companionId = "segno") => call<SegnoMemoryView>(env, "companion-memory", { companionId }),
+  memory: (env: EnvironmentId | null, companionId = "segno", signal?: AbortSignal) => call<SegnoMemoryView>(env, "companion-memory", { companionId }, signal),
   file: (env: EnvironmentId | null, path: string, companionId = "segno") =>
     call<{ path: string; content: string; truncated: boolean; updatedAt: string | null }>(env, "companion-file", { companionId, path }),
   search: (env: EnvironmentId | null, query: string, companionId = "segno") =>

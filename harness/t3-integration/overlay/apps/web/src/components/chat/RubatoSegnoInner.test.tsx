@@ -62,7 +62,7 @@ it("opens background work and live activity without interleaving normal chat wit
       { kind: "tool", id: "t", name: "bash", summary: "pwd", input: "", at: 3, done: 4 },
     ] });
     await act(async () => host.querySelector("button")!.click());
-    expect(rubatoCompanion.innerItems).toHaveBeenCalledWith("mac", "room", 0, normal.to);
+    expect(rubatoCompanion.innerItems).toHaveBeenCalledWith("mac", "room", 0, normal.to, expect.any(AbortSignal), undefined);
     expect(Array.from(host.querySelectorAll("[data-rubato-segno-piece]"), (part) => part.getAttribute("data-rubato-segno-piece")))
       .toEqual(["wake", "thinking", "tool"]);
   } finally {

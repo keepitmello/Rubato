@@ -153,12 +153,12 @@ export function RubatoCompanionOverlayDrawer(props: {
 
   // Keep any embedded native browser preview slot aligned after open/maximize/width changes.
   useEffect(() => {
-    if (!props.open) return;
+    if (!props.open || dragging) return;
     const frame = window.requestAnimationFrame(() => {
       window.dispatchEvent(new Event("resize"));
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [props.open, props.maximized, storedWidth, hostWidth]);
+  }, [props.open, props.maximized, storedWidth, hostWidth, dragging]);
 
   const { cancel, refresh, ...resizeHandlers } = useResizeDrag<HTMLDivElement>(() => {
     if (props.maximized || !host || hostWidth < DRAWER_NARROW_HOST_PX) return null;

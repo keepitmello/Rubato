@@ -1,7 +1,8 @@
 // A review sends the exact item IDs seen by the user. Older flat proposals keep their original routes.
 import type { ProposalDecision } from "@t3tools/shared/rubatoProposal";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { pollSnapshot, type PollSnapshot } from "../../lib/rubatoPollSnapshot";
 import { phoneLocale } from "./copy";
 import { startRoomPoll } from "./roomPoll";
 
@@ -11,23 +12,23 @@ import { isRubatoRequestError, postRubato } from "./rubatoHttp";
 const ROUTE = "/rubato/companion";
 const POLL_MS = 15_000;
 
-const byRoom = new Map<string, readonly Proposal[]>();
-const serializedByRoom = new Map<string, string>();
-const listeners = new Set<() => void>();
+const byRoom = new Map<string, PollSnapshot<Proposal>>();
+const listeners = new Map<string, Set<() => void>>();
 const NONE: readonly Proposal[] = Object.freeze([]);
 const roomKey = (environmentId: string, companionId: string) => `${environmentId}:${companionId}`;
 
-function put(key: string, proposals: readonly Proposal[]) {
-  const nextJson = JSON.stringify(proposals);
-  if (serializedByRoom.get(key) === nextJson) return;
-  serializedByRoom.set(key, nextJson);
-  byRoom.set(key, proposals);
-  for (const listener of listeners) listener();
+function put(key: string, next: PollSnapshot<Proposal>) {
+  const watching = listeners.get(key);
+  if (!watching) return; // A decision can settle after the last screen left.
+  const previous = byRoom.get(key);
+  if (next === previous) return;
+  byRoom.set(key, next);
+  if (next.rows !== previous?.rows) for (const listener of watching) listener();
 }
 
 function merge(key: string, proposal: Proposal) {
-  const list = byRoom.get(key) ?? NONE;
-  put(key, list.some((item) => item.id === proposal.id) ? list.map((item) => (item.id === proposal.id ? proposal : item)) : [...list, proposal]);
+  const list = byRoom.get(key)?.rows ?? NONE;
+  put(key, { rows: list.some((item) => item.id === proposal.id) ? list.map((item) => (item.id === proposal.id ? proposal : item)) : [...list, proposal] });
 }
 
 async function load(environmentId: EnvironmentId, companionId: string, signal?: AbortSignal) {
@@ -35,8 +36,8 @@ async function load(environmentId: EnvironmentId, companionId: string, signal?: 
   const before = byRoom.get(key);
   const roomOpen = signal && companionId === "segno";
   const answer = await postRubato<{ waking?: boolean }>(environmentId, ROUTE, "proposals",
-    { companionId, ...(roomOpen && { roomOpen: true, language: phoneLocale().startsWith("ko") ? "ko" : "en" }) }, signal ? { signal } : {});
-  if (!signal?.aborted && byRoom.get(key) === before) put(key, decodeProposals(answer));
+    { companionId, versioned: true, revision: before?.revision, ...(roomOpen && { roomOpen: true, language: phoneLocale().startsWith("ko") ? "ko" : "en" }) }, signal ? { signal } : {});
+  if (!signal?.aborted && byRoom.get(key) === before) put(key, pollSnapshot(before, answer, "proposals", decodeProposals));
   return answer?.waking === true;
 }
 
@@ -78,15 +79,28 @@ export function useProposals(environmentId: EnvironmentId | null, companionId: s
   const [waking, setWaking] = useState(false);
   const key = environmentId === null ? null : roomKey(environmentId, companionId);
   const subscribe = useCallback((listener: () => void) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  }, []);
-  const proposals = useSyncExternalStore(subscribe, () => (key === null ? NONE : (byRoom.get(key) ?? NONE)));
+    if (key === null) return () => {};
+    const watching = listeners.get(key) ?? new Set<() => void>();
+    watching.add(listener);
+    listeners.set(key, watching);
+    return () => {
+      watching.delete(listener);
+      if (watching.size === 0) {
+        listeners.delete(key);
+        byRoom.delete(key);
+      }
+    };
+  }, [key]);
+  const proposals = useSyncExternalStore(subscribe, () => (key === null ? NONE : (byRoom.get(key)?.rows ?? NONE)));
+  const lastWaking = useRef(false);
   useEffect(() => {
     if (!visible || environmentId === null) return;
     return startRoomPoll(POLL_MS, async (signal) => {
       const pending = await load(environmentId, companionId, signal);
-      if (!signal.aborted) setWaking(pending);
+      if (!signal.aborted && pending !== lastWaking.current) {
+        lastWaking.current = pending;
+        setWaking(pending);
+      }
     });
   }, [environmentId, companionId, visible]);
   return { proposals, waking };

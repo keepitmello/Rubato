@@ -771,6 +771,7 @@ describe("live audio", () => {
     for (const samples of [[1, -2, 300], [32_767, -32_768], [5]]) {
       const pcm = Int16Array.from(samples);
       expect(pcmToBase64(pcm)).toBe(Buffer.from(pcm.buffer).toString("base64"));
+      expect(pcmToBase64(pcm.subarray(1))).toBe(Buffer.from(pcm.buffer).subarray(2).toString("base64"));
     }
   });
 });

@@ -101,16 +101,7 @@ export function roomPictures(messages: ReadonlyArray<PictureMessage>, threadId: 
   const sorted = [...messages].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   for (const message of sorted) {
     if (message.role === "system") continue;
-    const found: RoomPicture[] = [];
-    for (const attachment of message.attachments ?? [])
-      if (isPictureAttachment(attachment))
-        found.push({
-          key: `attachment:${attachment.id}`,
-          resource: { _tag: "attachment", attachmentId: attachment.id, fileName: attachment.name, mimeType: attachment.mimeType, disposition: "inline" },
-        });
-    for (const file of fileLines(splitFileLines(message.text).files))
-      if (file.embed && PICTURE_FILE.test(file.path))
-        found.push({ key: `file:${file.path}`, resource: { _tag: "media-file", threadId, path: file.path } });
+    const found = picturesIn(message, threadId);
     // A message's own pictures stay in their order; messages go newest first.
     for (const picture of found) {
       if (seen.has(picture.key)) continue;
@@ -119,4 +110,22 @@ export function roomPictures(messages: ReadonlyArray<PictureMessage>, threadId: 
     }
   }
   return out;
+}
+
+const extracted = new WeakMap<PictureMessage, { threadId: ThreadId; pictures: RoomPicture[] }>();
+function picturesIn(message: PictureMessage, threadId: ThreadId) {
+  const cached = extracted.get(message);
+  if (cached?.threadId === threadId) return cached.pictures;
+  const found: RoomPicture[] = [];
+  for (const attachment of message.attachments ?? [])
+    if (isPictureAttachment(attachment))
+      found.push({
+        key: `attachment:${attachment.id}`,
+        resource: { _tag: "attachment", attachmentId: attachment.id, fileName: attachment.name, mimeType: attachment.mimeType, disposition: "inline" },
+      });
+  for (const file of fileLines(splitFileLines(message.text).files))
+    if (file.embed && PICTURE_FILE.test(file.path))
+      found.push({ key: `file:${file.path}`, resource: { _tag: "media-file", threadId, path: file.path } });
+  extracted.set(message, { threadId, pictures: found });
+  return found;
 }

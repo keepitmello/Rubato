@@ -18,7 +18,7 @@ import type { SegnoChatItem } from "./rubatoSegnoRoom";
 export function useRoomDelivery(environmentId: EnvironmentId | undefined, companionId: string | undefined, hidden: boolean) {
   const { visible, focused } = useSyncExternalStore(subscribeDocumentActivity, getDocumentActivity, getDocumentActivity);
   const [cards, setCards] = useState<readonly PresentationCard[]>([]);
-  const [snapshot, setSnapshot] = useState<RoomReadState | null>(null);
+  const reading = useRef<{ snapshot?: RoomReadState; check?: (() => void) | undefined }>({});
   const [opening, setOpening] = useState<RoomReadState | null>(null);
   const [key, setKey] = useState<string | null>(null);
   const [revision, refresh] = useState(0);
@@ -27,7 +27,8 @@ export function useRoomDelivery(environmentId: EnvironmentId | undefined, compan
     if (!environmentId || !companionId || hidden || !visible) return;
     let first = true;
     return startRoomPoll(3_000, async (signal) => {
-      const { presentations, ...read } = await rubatoCompanion.presentations(environmentId, companionId, signal);
+      const read = await rubatoCompanion.presentations(environmentId, companionId, signal);
+      const { presentations } = read;
       if (signal.aborted) return false;
       setCards((current) => {
         const unchanged = presentations.length === current.length && presentations.every((card, index) => {
@@ -37,7 +38,10 @@ export function useRoomDelivery(environmentId: EnvironmentId | undefined, compan
         return unchanged ? current : presentations;
       });
       if (active && first) setOpening(read.unreadCount ? read : null);
-      if (active) setSnapshot(read);
+      if (active) {
+        reading.current.snapshot = read;
+        reading.current.check?.();
+      }
       first = false;
     });
   }, [environmentId, companionId, hidden, visible, active, revision]);
@@ -52,7 +56,7 @@ export function useRoomDelivery(environmentId: EnvironmentId | undefined, compan
         setKey((open) => open === updated.key ? null : open);
       }} />
   ) : null;
-  return { cards, opening, modal, open: setKey, reading: active && !modal ? snapshot : null };
+  return { cards, opening, modal, open: setKey, reading: active && !modal ? reading : null };
 }
 
 /** Keep the arrival boundary for this visit, even after the server acknowledges it. */
@@ -71,36 +75,40 @@ export function useReadAtBottom(
   scroller: RefObject<HTMLDivElement | null>,
   environmentId: EnvironmentId | undefined,
   companionId: string | undefined,
-  reading: RoomReadState | null,
+  source: RefObject<{ snapshot?: RoomReadState; check?: (() => void) | undefined }> | null,
   items: readonly SegnoChatItem[],
 ) {
   const acknowledged = useRef(0);
   const pending = useRef(false);
   useEffect(() => {
     const element = scroller.current;
-    if (!reading) acknowledged.current = 0;
-    if (!element || !environmentId || !companionId || !reading) return;
-    if (acknowledged.current && (!reading.unreadCount || reading.asOf <= acknowledged.current)) return;
-    // Delivery metadata may arrive before the timeline stream catches up.
-    if (reading.unreadCount && !firstUnread(items, reading)) return;
+    if (!source) acknowledged.current = 0;
+    if (!element || !environmentId || !companionId || !source) return;
     const check = () => {
+      const reading = source.current.snapshot;
+      if (!reading || (acknowledged.current && !reading.unreadCount)) return;
       if (pending.current || acknowledged.current >= reading.asOf || !element.clientHeight ||
           element.scrollHeight - element.scrollTop - element.clientHeight > 2 ||
           !getDocumentActivity().focused || !getDocumentActivity().visible ||
           document.querySelector("[data-rubato-progress-list]")) return;
+      if (reading.unreadCount && !firstUnread(items, reading)) return;
       pending.current = true;
       void rubatoCompanion.markRead(environmentId, companionId, reading.asOf)
         .then(() => { acknowledged.current = reading.asOf; })
         .catch(() => { /* A later visible snapshot retries. */ })
         .finally(() => { pending.current = false; });
     };
-    const frame = requestAnimationFrame(check);
+    let frame: number | undefined;
+    const schedule = () => { frame ??= requestAnimationFrame(() => { frame = undefined; check(); }); };
+    source.current.check = schedule;
+    schedule();
     element.addEventListener("scroll", check);
     return () => {
-      cancelAnimationFrame(frame);
+      source.current.check = undefined;
+      if (frame !== undefined) cancelAnimationFrame(frame);
       element.removeEventListener("scroll", check);
     };
-  }, [environmentId, companionId, reading, scroller, items]);
+  }, [environmentId, companionId, source, scroller, items]);
 }
 
 export function RubatoPresentCard({ card, onOpen }: { card: PresentationCard; onOpen: () => void }) {

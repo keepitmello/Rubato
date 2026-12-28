@@ -65,10 +65,10 @@ export function ProposalCard(props: {
   return (
     <View className="self-stretch gap-2 rounded-[18px] border-border bg-grouped-card px-3.5 py-3" style={{ borderWidth: edge }}>
       <Text className="text-[13px] text-foreground-muted">{proposal.label}</Text>
-      <View className="items-center py-1">
+      {proposal.image ? <View className="items-center py-1">
         <Image source={{ uri: proposal.image }} contentFit={proposal.kind === "icon" ? "contain" : "cover"}
           style={proposal.kind === "icon" ? { width: 24, height: 24 } : { width: 132, height: 132, borderRadius: 66 }} accessibilityIgnoresInvertColors />
-      </View>
+      </View> : null}
       {open ? <>
         <Reason label={copy.keepAsIs} hint={words.reason} value={reason} change={setReason} busy={busy} />
         <View className="flex-row flex-wrap items-center justify-between gap-2">

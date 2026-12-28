@@ -1,3 +1,5 @@
+import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
+import { retainEqual } from "../../state/rubatoRoomCache";
 // Segno's space: its conversation on the left, Segno on the right (companion-edits.mjs wraps the
 // chat of Segno's thread in this), and at the far right the side panel with what Segno keeps —
 // status board, questions, memory, records (RubatoSegnoPanel.tsx) — which the person can close. The stage carries the task panel — the work Segno handed to
@@ -109,28 +111,18 @@ function usePanel(environmentId: ReturnType<typeof useReadyEnvironmentId>, compa
   const visible = useRubatoRoomVisible(!hidden && environmentId !== null);
   const key = `${environmentId}:${companionId}`;
   const [panel, setPanel] = useState<SegnoPanel | null>(() => lastPanels.get(key) ?? null);
-  const refresh = useCallback(async (signal?: AbortSignal) => {
-    if (environmentId === null) return;
-    try {
-      const next = await rubatoCompanion.panel(environmentId, companionId);
-      if (signal?.aborted) return;
-      lastPanels.set(key, next);
-      setPanel(next);
-    } catch {
-      // A server without the route shows nothing.
-    }
-  }, [environmentId, companionId, key]);
+  const [revision, bump] = useState(0);
+  const refresh = useCallback(() => bump((value) => value + 1), []);
   useEffect(() => {
-    if (!visible) return;
-    const lifetime = new AbortController();
-    const poll = () => void refresh(lifetime.signal);
-    poll();
-    const timer = window.setInterval(poll, PANEL_POLL_MS);
-    return () => {
-      window.clearInterval(timer);
-      lifetime.abort();
-    };
-  }, [refresh, visible]);
+    if (!visible || environmentId === null) return;
+    return startRoomPoll(PANEL_POLL_MS, async (signal) => {
+      const next = await rubatoCompanion.panel(environmentId, companionId, signal);
+      if (signal.aborted) return;
+      const panel = retainEqual(lastPanels.get(key) ?? null, next) ?? next;
+      lastPanels.set(key, panel);
+      setPanel(panel);
+    });
+  }, [environmentId, companionId, key, revision, visible]);
   return { panel: panel ?? EMPTY, known: panel !== null, refresh };
 }
 

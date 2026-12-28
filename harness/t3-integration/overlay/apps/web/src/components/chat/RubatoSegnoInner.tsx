@@ -1,8 +1,9 @@
+import { roomFormat, roomList } from "../../state/rubatoRoomCache";
 // Background work opens in place between bubbles. During a turn the same log opens from Writing.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
 import { rawToolDetailLabel, toolDetailRows } from "@t3tools/shared/rubatoToolDetail";
-import { startLiveWorkPoll } from "@t3tools/shared/rubatoRoomPoll";
+import { startLiveWorkPoll, startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
 import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
 
 import { rubatoCompanion, type SegnoInnerItem, type SegnoSpanSummary } from "../../state/rubatoCompanion";
@@ -27,7 +28,7 @@ import {
 const LIVE_POLL_MS = 2_500;
 
 function clock(at: number, locale: string | undefined): string {
-  return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(at);
+  return roomFormat(locale).format(at);
 }
 
 /** A long piece shows its first lines until it is opened. */
@@ -198,24 +199,18 @@ export function RubatoSegnoSpanLine(props: {
 
   useEffect(() => {
     if (!visible || !environmentId || !companionId) return;
-    let stopped = false;
-    let timer: number | undefined;
-    const load = async () => {
+    const cursor = roomList<SegnoInnerItem>("items");
+    return startRoomPoll(LIVE_POLL_MS, async (signal) => {
       try {
-        const answer = await rubatoCompanion.innerItems(environmentId, companionId, place.after, place.until);
-        if (stopped) return;
-        setItems(answer.items);
+        const answer = await rubatoCompanion.innerItems(environmentId, companionId, place.after, place.until, signal, cursor.revision);
+        if (signal.aborted) return false;
+        setItems(cursor.accept(answer));
         setFailed(false);
       } catch {
-        if (!stopped) setFailed(true);
+        if (!signal.aborted) setFailed(true);
       }
-      if (!stopped && runsOn) timer = window.setTimeout(load, LIVE_POLL_MS);
-    };
-    void load();
-    return () => {
-      stopped = true;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
+      if (!runsOn) return false;
+    });
     // A span that ends at a bubble is read again only when its summary moved.
   }, [visible, environmentId, companionId, place.after, place.until, runsOn, version]);
 

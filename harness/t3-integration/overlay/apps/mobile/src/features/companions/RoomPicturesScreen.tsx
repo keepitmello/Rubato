@@ -10,7 +10,7 @@ import { columnStyle, pictureGrid } from "../../lib/rubatoResponsive";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { buildThreadFeed } from "@t3tools/client-runtime/work-log/thread-feed";
+import { buildThreadFeed, createThreadFeedCache } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useAssetUrl } from "../../state/assets";
 import { fetchRoomPicture } from "./avatarPicture";
 import { copy } from "./copy";
@@ -58,17 +58,18 @@ export function RoomPicturesScreen(_props: StaticScreenProps<CompanionPicturesPa
   const threadId = route.params.threadId as ThreadId;
   const target = { environmentId, threadId };
   const items = useRoomTurnItems(target);
+  const [cache] = useState(createThreadFeedCache);
   const pictures = useMemo(
     () =>
       roomPictures(
-        buildThreadFeed(items).flatMap((entry): PictureMessage[] =>
+        buildThreadFeed(items, {cache}).flatMap((entry): PictureMessage[] =>
           entry.type === "message"
-            ? [{ id: entry.message.id, role: entry.message.role, text: entry.message.text, createdAt: entry.message.createdAt, attachments: entry.message.attachments }]
+            ? [entry.message]
             : [],
         ),
         threadId,
       ),
-    [items, threadId],
+    [items, threadId, cache],
   );
   const [busy, setBusy] = useState<string | null>(null);
   const { size, columns } = pictureGrid(width, GAP);

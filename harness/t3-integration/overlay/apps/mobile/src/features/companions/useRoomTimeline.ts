@@ -1,3 +1,4 @@
+import { samePayload } from "../../lib/rubatoPollSnapshot";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { CompanionTimeline, CompanionTimelineMatch } from "@t3tools/shared/rubatoCompanionTimeline";
 import { companionDayKey } from "@t3tools/shared/rubatoCompanionTimelineUi";
@@ -50,7 +51,7 @@ export function useRoomTimeline(input: {
     const hit = nextHit(matches, activeId, direction);
     if (hit) jump(hit, true);
   };
-  const changeText = (value: string) => {
+  const changeText = useCallback((value: string) => {
     setText(value);
     if (value.trim() === query) return;
     firstQuery.current = "";
@@ -58,7 +59,7 @@ export function useRoomTimeline(input: {
     setSelection(null);
     setFailed(false);
     setDestination(null);
-  };
+  }, [query]);
   const latestMessage = messages.at(-1);
   const lastMessage = latestMessage?.streaming ? null : latestMessage?.id;
   useEffect(() => {
@@ -71,7 +72,7 @@ export function useRoomTimeline(input: {
             { threadId, dayKey, query }, { signal, waitForConnectionMs: 4_000 });
           if (signal.aborted) return;
           setFailed(false);
-          setAnswer({ query, index: result });
+          setAnswer(old => old.query === query && samePayload(old.index, result) ? old : { query, index: result });
           if (dayKey && dayKey !== result.dayKey) {
             pendingFlip.current = null;
             setDay(undefined);
@@ -82,7 +83,7 @@ export function useRoomTimeline(input: {
           if (!signal.aborted) setFailed(true);
         }
       });
-    }, query && query !== firstQuery.current ? 160 : 0);
+    }, 0);
     return () => { clearTimeout(timer); stop?.(); };
   }, [visible, environmentId, threadId, dayKey, query, lastMessage, jump]);
 
@@ -147,7 +148,7 @@ export function useRoomTimeline(input: {
     if (middle) setDay(companionDayKey(middle.item.at));
   }, []);
   const startScroll = useCallback(() => { pendingFlip.current = null; tracking.current = true; setDestination(null); }, []);
-  const latest = useCallback(() => { pendingFlip.current = null; tracking.current = false; setDestination(null); setDay(undefined); }, []);
+  const latest = useCallback(() => { pendingFlip.current = null; tracking.current = false; setDestination(null); setDay(undefined); setEarliest(null); }, []);
   const flip = (key: string, badge: boolean) => {
     const hit = badge && matches.find(match => match.dayKey === key);
     if (hit) return jump(hit, true);
@@ -190,6 +191,7 @@ export function useRoomHistoryScroll(input: {
   const lastOffsetYRef = useRef(0);
   const contentHeightRef = useRef(0);
   const awaitingGrowthRef = useRef<number | null>(null);
+  const generation = useRef(0);
   const directLoadingRef = useRef(false);
   const [directLoading, setDirectLoading] = useState(false);
 
@@ -227,9 +229,10 @@ export function useRoomHistoryScroll(input: {
     }
     directLoadingRef.current = true;
     setDirectLoading(true);
+    const requested = generation.current;
     void current.loadServerPage()
       .then((outcome) => {
-        if (outcome === true || outcome === "loaded") {
+        if (requested === generation.current && (outcome === true || outcome === "loaded")) {
           latestRef.current.setHistoryPages((pages) => pages + 1);
         }
       })
@@ -247,6 +250,7 @@ export function useRoomHistoryScroll(input: {
   }, []);
 
   const resetScroll = useCallback(() => {
+    generation.current++;
     userScrolledRef.current = false;
     awaitingGrowthRef.current = null;
   }, []);

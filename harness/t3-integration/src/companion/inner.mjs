@@ -444,6 +444,7 @@ export function createInnerReader({ env = process.env } = {}) {
     return readers.get(sessionId);
   }
   const itemsOf = async (sessionId) => (await (await readerOf(sessionId))?.items()) ?? [];
+  const inSpan = (items, after, until) => items.filter(item => item.at > after && (until === null || item.at <= until));
   return {
     /** The summary of each span between the given bubble times (see splitSpans). */
     async summaries(sessionId, boundaries, after) {
@@ -468,7 +469,16 @@ export function createInnerReader({ env = process.env } = {}) {
     },
     /** The items of one span: after `after`, up to and including `until` (null: up to now). */
     async span(sessionId, after, until) {
-      return (await itemsOf(sessionId)).filter((item) => item.at > after && (until === null || item.at <= until));
+      return inSpan(await itemsOf(sessionId), after, until);
+    },
+    async versionedSpan(sessionId, after, until, revision) {
+      const reader = sessionId && await readerOf(sessionId);
+      const snap = reader ? await reader.snapshot() : { revision: 'missing', items: [] };
+      const token = createHash('sha256').update(JSON.stringify([
+        sessionId, snap.revision, after, until, snap.items.length, snap.items.at(-1)?.at,
+      ])).digest('base64url');
+      if (token === revision) return { revision: token, unchanged: true };
+      return { revision: token, items: inSpan(snap.items, after, until) };
     },
     /**
      * The kind of work the companion's tool does right now, or null (liveWork), and the steps of
@@ -530,15 +540,17 @@ export function workStep(name, args) {
  * call is in the latest step and has no result yet, as liveWork reads it).
  */
 export function liveSteps(items, after = -Infinity, limit = 4) {
-  const running = new Set();
-  for (let index = items.length - 1; index >= 0 && items[index].kind === 'tool'; index -= 1)
-    if (items[index].done === undefined) running.add(items[index]);
+  let latest = true;
   const steps = [];
-  for (const item of items) {
-    if (item.kind !== 'tool' || !(item.at > after) || !item.step) continue;
-    steps.push({ kind: workKind(item.name), act: item.step.act, label: item.step.label, running: running.has(item), at: item.at });
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.kind !== 'tool') { latest = false; continue; }
+    if (!(item.at > after) || !item.step) continue;
+    steps.push({ kind: workKind(item.name), act: item.step.act, label: item.step.label,
+      running: latest && item.done === undefined, at: item.at });
+    if (steps.length === limit) break;
   }
-  return steps.slice(-limit);
+  return steps.reverse();
 }
 
 /**

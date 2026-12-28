@@ -2,9 +2,21 @@
 // streaming emits node.updated / attempt.updated without changing existing topology.
 // buildThreadFeed only reads node.id / node.rootNodeId / node.parentNodeId and
 // attempt.id / attempt.runId / attempt.rootNodeId to resolve attemptId for existing rows.
-export const mobilePerfOverlays = ['apps/mobile/src/lib/rubatoThreadFeedReuse.test.ts'];
+export const mobilePerfOverlays = [
+  'apps/mobile/src/lib/rubatoThreadFeedReuse.test.ts',
+  'apps/mobile/src/lib/rubatoPollSnapshot.ts',
+  'apps/mobile/src/lib/rubatoPerf.test.ts',
+  'apps/mobile/src/lib/rubatoBoundedCache.ts',
+  'apps/mobile/src/native/RubatoImageViewer.android.tsx',
+  'apps/mobile/src/native/RubatoRoomVisibility.tsx',
+];
 
 export const mobilePerfEdits = {
+  // Only FilePreviewModal.android imports this module. Metro resolves the mapping relative to
+  // the app package; the upstream modal still owns its header, media actions and gallery state.
+  'apps/mobile/package.json': [
+    ['  "main": "index.ts",', '  "react-native": { "react-native-image-viewing": "./src/native/RubatoImageViewer.android.tsx" },\n'],
+  ],
   'apps/mobile/src/Stack.tsx': [
     [
       '  const path = getPathFromState(effectiveState, navigationPathConfig);',

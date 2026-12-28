@@ -365,9 +365,13 @@ export function createPageTranslation(
       translateElement(element);
     };
     visit(top);
-    for (const element of top.querySelectorAll("*")) {
-      if (!untranslated(element)) visit(element);
-    }
+    // Reject the entire subtree, not just the Markdown/code root. The parent
+    // check above already covered exclusions inherited from outside `top`.
+    const walker = top.ownerDocument.createTreeWalker(top, NodeFilter.SHOW_ELEMENT, {
+      acceptNode: (node) => (node as Element).matches(UNTRANSLATED_SELECTOR)
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    });
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) visit(node as Element);
   }
 
   function onMutations(records: ReadonlyArray<MutationRecord>) {

@@ -13,7 +13,7 @@ import {
   readCallView,
   startCallBridge,
   useCallView,
-  type CallView,
+  useOnCall, useCallError, useRinging,
 } from "./callStore";
 import { CallPill, CallScreen, RingScreen } from "./CallScreen";
 import { useCompanions } from "./companionsStore";
@@ -23,23 +23,24 @@ import { copy } from "./copy";
 startCallBridge();
 
 /** Mounted only while a call or in-app ring is active, so idle threads never subscribe to companionsStore here. */
-function ActiveCallSurface(props: { readonly view: CallView }) {
+function ActiveCallSurface() {
+  const view = useCallView();
   const { companions } = useCompanions();
   const companionOf = (id: string, environmentId: string) =>
     companions.find((item) => item.id === id && item.environmentId === environmentId) ?? null;
-  if (props.view.current) {
-    const companion = companionOf(props.view.current.call.companion, props.view.current.environmentId);
-    return props.view.minimized ? (
-      <CallPill current={props.view.current} companion={companion} />
+  if (view.current) {
+    const companion = companionOf(view.current.call.companion, view.current.environmentId);
+    return view.minimized ? (
+      <CallPill current={view.current} companion={companion} />
     ) : (
-      <CallScreen current={props.view.current} companion={companion} />
+      <CallScreen current={view.current} companion={companion} />
     );
   }
-  if (props.view.ringing) {
+  if (view.ringing) {
     return (
       <RingScreen
-        call={props.view.ringing}
-        companion={companionOf(props.view.ringing.companion, props.view.ringing.environmentId)}
+        call={view.ringing}
+        companion={companionOf(view.ringing.companion, view.ringing.environmentId)}
       />
     );
   }
@@ -47,9 +48,11 @@ function ActiveCallSurface(props: { readonly view: CallView }) {
 }
 
 export function RubatoCallHost() {
-  const view = useCallView();
+  const onCall = useOnCall();
+  const ringing = useRinging();
+  const error = useCallError();
   // The in-app fallback cannot present another ring during a call; CallKit still can.
-  const canReceiveRing = Boolean(RubatoCall) || view.current === null;
+  const canReceiveRing = Boolean(RubatoCall) || !onCall;
   useEffect(() => {
     if (!canReceiveRing) return;
     let timer: ReturnType<typeof setInterval> | null = null;
@@ -85,9 +88,9 @@ export function RubatoCallHost() {
     return () => subscription.remove();
   }, []);
   useEffect(() => {
-    if (!view.error) return;
-    Alert.alert(copy.callFailed, view.error, [{ text: copy.dismiss, onPress: callActions.dismissError }]);
-  }, [view.error]);
-  if (!view.current && !view.ringing) return null;
-  return <ActiveCallSurface view={view} />;
+    if (!error) return;
+    Alert.alert(copy.callFailed, error, [{ text: copy.dismiss, onPress: callActions.dismissError }]);
+  }, [error]);
+  if (!onCall && !ringing) return null;
+  return <ActiveCallSurface />;
 }

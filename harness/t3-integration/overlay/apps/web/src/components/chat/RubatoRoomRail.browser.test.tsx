@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -71,13 +72,14 @@ const timeline: CompanionTimeline = {
 it("keeps 21 marks quiet, previews only on hover and sends a badge past empty days", async () => {
   const onMatch = vi.fn();
   const onFlip = vi.fn();
+  const renders = vi.fn();
   const hit = { dayKey, ...timeline.ticks[11]! };
   const older = { ...hit, dayKey: "2026-12-21", entryId: "older" };
   const view = (searching: boolean) => (
     <div data-rubato-segno-room="" style={{ position: "relative", height: 640, width: 900 }}>
-      <RubatoRoomRail page={timeline} language="ko" now={Date.parse(at)}
+      <Profiler id="rail" onRender={renders}><RubatoRoomRail page={timeline} language="ko" now={Date.parse(at)}
         searching={searching} matches={searching ? [older, hit] : []} activeId={searching ? "11" : null}
-        onMatch={onMatch} onJump={() => {}} onWheel={() => {}} onFlip={onFlip} />
+        onMatch={onMatch} onJump={() => {}} onWheel={() => {}} onFlip={onFlip} /></Profiler>
     </div>
   );
   await using screen = await render(view(false));
@@ -88,6 +90,12 @@ it("keeps 21 marks quiet, previews only on hover and sends a badge past empty da
   await userEvent.hover(rail.querySelector<HTMLElement>('[data-room-tick="11"]')!);
   expect(rail.querySelector(".rb-room-peek")?.textContent).toBe("12:10점심 회의");
   expect(rail.querySelector(".rb-room-peek")?.getBoundingClientRect().height).toBe(35);
+  const strip = rail.querySelector<HTMLElement>("[role=slider]")!;
+  const box = strip.getBoundingClientRect();
+  renders.mockClear();
+  strip.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", clientY: box.top + box.height * 11.5 / 24 }));
+  await new Promise(requestAnimationFrame);
+  expect(renders).not.toHaveBeenCalled();
   await userEvent.hover(rail.querySelector<HTMLElement>('[data-room-tick="12"]')!);
   expect(rail.querySelector(".rb-room-peek")?.textContent).toBe("12:10오후 대화");
   expect(rail.querySelector("[role=slider]")?.getAttribute("aria-valuetext")).toBe("12:10 오후 대화");

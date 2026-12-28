@@ -13,7 +13,7 @@
 // Everything here takes a companion's scoped environment (registry companionEnv), like companion.mjs.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { CARD_KEYS, CARD_LIMIT, FACT_LIMIT, ONBOARDING_CORE, ONBOARDING_ITEMS, PICTURE_TYPES, PIECES, PIECE_LIMIT,
   basePiecePath, commitFileOps, companionPaths, defaultPiecePath, defaultTextHash, iconSourcePicture, memoryPiecePath, notesForPiece,
   onboardingActive, personalPiecePath, pictureDir, pictureFile, planResolveUpdate, readDefaultUpdateNotes, readPieces, readProfile,
@@ -383,13 +383,43 @@ export function listProposals({ env = process.env } = {}) {
   return all.filter((item, index) => item.status === 'open' || index >= all.length - KEEP_PROPOSALS);
 }
 
+/** Include picture files as well as cards, without opening either on a poll hit. */
+export function proposalRevision({ env = process.env, waking, includeClosedImages }) {
+  const dir = companionPaths(env).proposals;
+  const hash = createHash('sha256').update(JSON.stringify([dir, waking, includeClosedImages]));
+  let names;
+  try { names = readdirSync(dir); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; names = []; }
+  for (const name of names.sort()) {
+    const info = statSync(path.join(dir, name), { throwIfNoEntry: false });
+    if (info) hash.update(JSON.stringify([name, info.mtimeMs, info.size, info.ino]));
+  }
+  return hash.digest('base64url');
+}
+
+const pictureUrls = new Map();
+function pictureUrl(file) {
+  const { mtimeMs, size } = statSync(file);
+  const cached = pictureUrls.get(file);
+  pictureUrls.delete(file);
+  if (cached?.mtimeMs === mtimeMs && cached.size === size) {
+    pictureUrls.set(file, cached);
+    return cached.url;
+  }
+  const bytes = readFileSync(file);
+  const url = `data:${file.endsWith('.svg') ? 'image/svg+xml' : sniffImage(bytes)};base64,${bytes.toString('base64')}`;
+  pictureUrls.set(file, { mtimeMs, size, url });
+  if (pictureUrls.size > 32) pictureUrls.delete(pictureUrls.keys().next().value);
+  return url;
+}
+
 /** A proposal as the apps draw it: a picture as a data URL instead of its file name. */
-export function proposalView(proposal, { env = process.env } = {}) {
+export function proposalView(proposal, { env = process.env, includeClosedImages = true } = {}) {
   const { image, reviewId, ...rest } = proposal;
   if (!image) return rest;
+  if (!includeClosedImages && proposal.status !== 'open') return { ...rest, image: null };
   try {
-    const bytes = readFileSync(path.join(companionPaths(env).proposals, image));
-    return { ...rest, image: { url: `data:${image.endsWith('.svg') ? 'image/svg+xml' : sniffImage(bytes)};base64,${bytes.toString('base64')}` } };
+    return { ...rest, image: { url: pictureUrl(path.join(companionPaths(env).proposals, image)) } };
   } catch { return { ...rest, image: null }; }
 }
 

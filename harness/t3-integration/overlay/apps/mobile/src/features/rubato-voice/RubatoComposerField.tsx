@@ -13,8 +13,8 @@
 //   into the draft through T3's controller at stop (client-runtime rubatoLiveDictationDisplay.ts).
 import { columnStyle } from "../../lib/rubatoResponsive";
 import { liveDictationDisplay } from "@t3tools/client-runtime/voice-input";
-import { createDictationEdits, liveDictationPieces, liveDictationStore } from "@t3tools/shared/rubatoLiveDictation";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createDictationEdits, LIVE_SETTLE_MS, liveDictationTint, liveDictationPieces, liveDictationStore } from "@t3tools/shared/rubatoLiveDictation";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Modal, Platform, Pressable, StyleSheet, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -115,18 +115,34 @@ function useLiveDictationDisplay(
   const wasActive = useRef(active);
   useEffect(() => {
     if (active) setSettledAt(null);
-    else if (wasActive.current) setSettledAt(Date.now());
+    else if (Platform.OS === "ios" && wasActive.current) setSettledAt(Date.now());
     wasActive.current = active;
   }, [active]);
-  useEffect(() => {
-    if (active) setNow(Date.now());
-  }, [active, snapshot]);
-  const live = active
-    ? liveDictationDisplay(draft, selection ?? { start: draft.length, end: draft.length }, liveDictationPieces(snapshot), now)
-    : null;
-  const settling = !active && settledAt !== null && now - settledAt < SETTLE_MS;
+  const start = selection?.start ?? draft.length;
+  const end = selection?.end ?? draft.length;
+  const placement = useMemo(() => {
+    if (!active) return null;
+    const pieces = liveDictationPieces(snapshot);
+    const display = liveDictationDisplay(draft, {start, end}, pieces, Date.now());
+    if (Platform.OS !== "ios" || !display.animating) return {display, spans: []};
+    // Only newly heard words can change color. Resolve their offsets once per transcript.
+    const text = pieces.map(piece => piece.text).join("");
+    let offset = display.heard.start - (text.length - text.trimStart().length);
+    const now = Date.now();
+    const spans = pieces.flatMap(piece => {
+      const from = Math.max(display.heard.start, offset);
+      offset += piece.text.length;
+      const to = Math.min(offset, display.heard.end);
+      return piece.at !== null && now - piece.at < LIVE_SETTLE_MS && to > from
+        ? [{start: from, end: to, at: piece.at}] : [];
+    });
+    return {display, spans};
+  }, [active, snapshot, draft, start, end]);
+  const live = placement?.display;
+  const runs = placement?.spans.filter(span => now - span.at < LIVE_SETTLE_MS) ?? [];
+  const settling = Platform.OS === "ios" && !active && settledAt !== null && now - settledAt < SETTLE_MS;
   // One frame after another while a word moves or the committed text turns to ink.
-  const moving = (live?.animating ?? false) || settling;
+  const moving = runs.length > 0 || settling;
   useEffect(() => {
     if (!moving) return;
     const timer = setTimeout(() => setNow(Date.now()), FRAME_MS);
@@ -138,11 +154,14 @@ function useLiveDictationDisplay(
       selection: live.selection,
       dictation: {
         base: heard.grey,
-        runs: live.runs.map((run) => ({
-          start: run.start,
-          end: run.end,
-          color: mix(heard.grey, heard.blue, run.blue, run.visible),
-        })),
+        runs: runs.map((run) => {
+          const tint = liveDictationTint(now - run.at);
+          return {
+            start: run.start,
+            end: run.end,
+            color: mix(heard.grey, heard.blue, tint.blue, tint.visible),
+          };
+        }),
       },
     };
   }

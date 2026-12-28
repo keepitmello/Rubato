@@ -14,6 +14,7 @@ import { useRoomJump, useRoomTimeline, type RoomTimeline } from "./useRoomTimeli
 
 const fade = vi.hoisted(() => vi.fn());
 const opacity = vi.hoisted(() => ({ set: vi.fn() }));
+const editQuery = vi.hoisted(() => ({ change: (_text: string) => {} }));
 const request = vi.hoisted(() => vi.fn());
 vi.mock("./rubatoHttp", () => ({ postRubato: request }));
 const pan = vi.hoisted(() => ({ runOnJS: vi.fn().mockReturnThis(), activeOffsetY: vi.fn().mockReturnThis(),
@@ -24,6 +25,7 @@ vi.mock("react-native-gesture-handler", () => ({
     maxDeltaY: vi.fn().mockReturnThis(), runOnJS: vi.fn().mockReturnThis(), onEnd: vi.fn() }) },
   GestureDetector: ({ children }: { children: ReactNode }) => <div data-ticks="">{children}</div>,
 }));
+vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 vi.mock("react-native-reanimated", () => ({
   useSharedValue: () => opacity, withTiming: fade,
   FadeInDown: { duration: vi.fn() }, FadeInUp: { duration: vi.fn() }, useAnimatedStyle: vi.fn(),
@@ -33,7 +35,8 @@ vi.mock("react-native-reanimated", () => ({
   } },
 }));
 vi.mock("react-native", () => ({
-  View: ({ children, style }: { children: ReactNode; style?: object }) => <div style={style}>{children}</div>, TextInput: () => <input />,
+  StyleSheet: { hairlineWidth: 1 }, useWindowDimensions: () => ({width: 390, fontScale: 1}),
+  View: ({ children, style }: { children: ReactNode; style?: object }) => <div style={style}>{children}</div>, TextInput: ({onChangeText}: {onChangeText: (text: string) => void}) => { editQuery.change = onChangeText; return <input />; },
   Pressable: ({ children, onPress, accessibilityLabel }: { children: ReactNode; onPress: () => void; accessibilityLabel: string }) =>
     <button aria-label={accessibilityLabel} onClick={onPress}>{children}</button>,
 }));
@@ -91,6 +94,9 @@ it("loads a search hit outside the three-day window and scrolls only after its b
     expect(timeline.hitIds.has(old.messageId)).toBe(true);
     await act(async () => timeline.flip(days[2]!.dayKey, false));
     expect(timeline.destination?.entryId).toBe(all[2]!.id);
+    await act(async () => timeline.latest());
+    expect(timeline.firstAt).toBe(Date.parse(all[1]!.createdAt));
+    expect(timeline.query).toBe("회의");
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();
@@ -140,7 +146,7 @@ it("leaves horizontal swipes alone, previews on vertical drag only, and distingu
     await act(async () => render("", replaced));
     expect(host.querySelector("[data-bubble]")?.getAttribute("style")).toBeNull();
     expect(host.querySelector("aside")?.textContent).not.toContain("tick");
-    await act(async () => { pan.onEnd.mock.lastCall![0]({ y: 17 }, true); pan.onFinalize.mock.lastCall![0](); });
+    await act(async () => { pan.onEnd.mock.lastCall![0]({ y: 17 }, true); pan.onFinalize.mock.lastCall![0]({}, true); });
     expect(jump).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ dayKey: days[2]!.dayKey, entryId: "2" }), false);
     await act(async () => { await vi.advanceTimersByTimeAsync(INDEX_LINGER_MS - 1); });
     expect(host.querySelector("aside")).not.toBeNull();
@@ -176,6 +182,28 @@ it("leaves horizontal swipes alone, previews on vertical drag only, and distingu
     expect(step).toHaveBeenCalledWith(1);
     await click('[aria-label="검색 닫기"]');
     expect(close).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps raw search edits in the field until typing pauses", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const root = createRoot(document.createElement("div"));
+  const changeText = vi.fn();
+  const timeline = {text: "", query: "", matches: [], changeText} as unknown as RoomTimeline;
+  try {
+    await act(async () => root.render(<RoomFind timeline={timeline} top={0} close={() => {}} />));
+    await act(async () => editQuery.change("a"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    await act(async () => editQuery.change("ab"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(changeText).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+    expect(changeText).toHaveBeenCalledExactlyOnceWith("ab");
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();

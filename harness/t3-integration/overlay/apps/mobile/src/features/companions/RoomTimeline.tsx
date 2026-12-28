@@ -1,9 +1,10 @@
+import { scheduleOnRN } from "react-native-worklets";
 import { INDEX_FADE_MS, INDEX_LINGER_MS, companionDayLabel, companionIndexLabel, companionRailNeighbor, companionRailTicks } from "@t3tools/shared/rubatoCompanionTimelineUi";
 import IconSearch from "@tabler/icons-react-native/IconSearch";
 import IconChevronDown from "@tabler/icons-react-native/IconChevronDown";
 import IconChevronUp from "@tabler/icons-react-native/IconChevronUp";
 import IconX from "@tabler/icons-react-native/IconX";
-import { useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { FadeInDown, FadeInUp, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
@@ -40,8 +41,16 @@ export function RoomFind({ timeline, top, close }: { timeline: RoomTimeline; top
   const theme = useUniwindTheme();
   const { width, fontScale } = useWindowDimensions();
   const ink = theme["--color-foreground"];
-  const { text, changeText, active, step, failed, pending, matches } = timeline;
-  const enabled = matches.length > 0;
+  const { changeText, active, step, failed, matches } = timeline;
+  const [text, setText] = useState(timeline.text);
+  const editing = text !== timeline.text;
+  useEffect(() => {
+    if (!editing) return;
+    const timer = setTimeout(() => changeText(text), text.trim() ? 160 : 0);
+    return () => clearTimeout(timer);
+  }, [editing, text, changeText]);
+  const pending = editing || timeline.pending;
+  const enabled = !editing && matches.length > 0;
   const stackControls = fontScale >= 1.35 || width < 360;
   const counter = timeline.query ? (
     <Text
@@ -74,8 +83,8 @@ export function RoomFind({ timeline, top, close }: { timeline: RoomTimeline; top
         <View style={{ minHeight: 44, paddingLeft: 12, paddingRight: 2, flexDirection: "row", alignItems: "center" }}>
           <IconSearch size={18} color={ink} />
           <TextInput autoFocus accessibilityLabel={copy.searchRoom} placeholder={copy.searchRoom}
-            placeholderTextColor={theme["--color-placeholder"]} value={text} onChangeText={changeText}
-            autoCorrect={false} autoCapitalize="none" returnKeyType="search" onSubmitEditing={() => step(1)}
+            placeholderTextColor={theme["--color-placeholder"]} value={text} onChangeText={setText}
+            autoCorrect={false} autoCapitalize="none" returnKeyType="search" onSubmitEditing={() => editing ? changeText(text) : step(1)}
             style={{ flex: 1, minWidth: 0, paddingHorizontal: 6, paddingVertical: 8, fontSize: 16, color: ink, textAlignVertical: "center" }} />
           {stackControls ? null : counter}
           {stackControls ? null : stepButtons}
@@ -107,6 +116,7 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
   timeline: RoomTimeline; top: number; bottom: number; reveal: SharedValue<number>; ref?: Ref<() => void>;
 }) {
   const [available, setAvailable] = useState(0);
+  const measured = useRef(0);
   const [direction, setDirection] = useState(1);
   const [peekHeight, setPeekHeight] = useState(INDEX_HEIGHT);
   const { index, matches, selection, query, pending, flip, jump } = timeline;
@@ -117,8 +127,14 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
   const [reading, setReading] = useState<Scrub | null>(null);
   const held = reading?.dayKey === key ? reading : null;
   const ticks = held?.ticks ?? live;
+  useLayoutEffect(() => {
+    if (railLayout(ticks.length, available).pitch !== railLayout(ticks.length, measured.current).pitch) setAvailable(measured.current);
+  }, [ticks.length, available]);
   const { pitch, height, strip } = railLayout(ticks.length, available);
   const opacity = useSharedValue(1);
+  const slot = useSharedValue(-1);
+  const tickCount = ticks.length;
+  const position = useAnimatedStyle(() => ({transform: [{translateY: (slot.value + 0.5) * pitch}]}));
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
   const reset = useCallback(() => {
     active.current = null;
@@ -170,14 +186,29 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
         timer.current = setTimeout(dismiss, INDEX_FADE_MS);
       }, INDEX_LINGER_MS);
     };
-    const scrub = Gesture.Pan().runOnJS(true).activeOffsetY([-5, 5]).failOffsetX([-2, 5])
-      .onStart(begin).onUpdate(move)
-      .onEnd((event, success) => { if (success) release(event); else dismiss(); })
-      .onFinalize(() => { if (active.current) dismiss(); });
+    const scrub = Gesture.Pan().activeOffsetY([-5, 5]).failOffsetX([-2, 5])
+      .onStart(({y}) => {
+        slot.value = tickAt(y, tickCount, pitch);
+        scheduleOnRN(begin, {y});
+      })
+      .onUpdate(({y}) => {
+        const next = tickAt(y, tickCount, pitch);
+        if (slot.value === next) return;
+        slot.value = next;
+        scheduleOnRN(move, {y});
+      })
+      .onEnd(({y}, success) => {
+        if (!success) return;
+        slot.value = tickAt(y, tickCount, pitch);
+        scheduleOnRN(release, {y});
+      })
+      .onFinalize((_, success) => { if (!success) scheduleOnRN(dismiss); });
     const tap = Gesture.Tap().runOnJS(true).maxDeltaX(2).maxDeltaY(5)
-      .onEnd((event, success) => { if (success) { begin(event); release(event); } });
+      .onEnd((event, success) => {
+        if (success) { slot.set(tickAt(event.y, tickCount, pitch)); begin(event); release(event); }
+      });
     return Gesture.Race(scrub, tap);
-  }, [dismiss, opacity, reset]);
+  }, [dismiss, opacity, reset, pitch, tickCount, slot]);
   const arrow = (delta: -1 | 1) => {
     const { adjacent, badge } = companionRailNeighbor(index.days, key!, delta);
     const Icon = delta < 0 ? IconChevronUp : IconChevronDown;
@@ -200,7 +231,14 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
   const peek = held?.ticks[held.slot]?.tick;
   const resolvedPeekHeight = Math.max(INDEX_HEIGHT, peekHeight);
   return (
-    <Animated.View pointerEvents="box-none" onLayout={e => setAvailable(e.nativeEvent.layout.height)}
+    <Animated.View pointerEvents="box-none" onLayout={e => {
+      // Keep the exact viewport in a ref. Above the maximum pitch no keyboard frame changes the rail.
+      const next = e.nativeEvent.layout.height;
+      const previous = measured.current;
+      measured.current = next;
+      if ((next >= 100) !== (previous >= 100) || (next >= 100 &&
+          railLayout(tickCount, next).pitch !== railLayout(tickCount, previous).pitch)) setAvailable(next);
+    }}
       style={[{ position: "absolute", left: 0, right: 0, top, bottom, justifyContent: "center" }, slide]}>
       {key && ticks.length && available >= 100 ? <View pointerEvents="box-none" style={{ height }}>
         <View style={{ width: RAIL_WIDTH, alignSelf: "flex-end" }}>
@@ -227,7 +265,7 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
           {arrow(1)}
         </View>
         {held && peek ? <Animated.View pointerEvents="none" style={[{ position: "absolute", left: 14, right: RAIL_WIDTH + 6,
-          alignItems: "flex-end", top: FLIP_HEIGHT + DAY_HEIGHT + (held.slot + 0.5) * pitch - resolvedPeekHeight / 2 }, fade]}>
+          alignItems: "flex-end", top: FLIP_HEIGHT + DAY_HEIGHT - resolvedPeekHeight / 2 }, fade, position]}>
           <View
             onLayout={e => {
               const next = Math.ceil(e.nativeEvent.layout.height);

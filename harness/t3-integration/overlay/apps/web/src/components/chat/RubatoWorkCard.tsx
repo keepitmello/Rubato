@@ -18,6 +18,7 @@ import {
   type RubatoLaunch,
   rubatoLaunchOfItem,
   WORK_CARD_WORDS,
+  START_GRACE_MS,
   type WorkCardState,
   workCardModelLabel,
   workCardState,
@@ -29,6 +30,7 @@ const FIND_MS = 3_000;
 /** After this long unfound, the card keeps looking, slower. */
 const FIND_PATIENCE_MS = 120_000;
 
+const looking = new Map<string, ReturnType<typeof rubatoCompanion.thread>>();
 const foundThreads = new Map<string, string>();
 
 /** The thread that shows `sessionId`, from the server's session-to-thread lookup; null until found. */
@@ -52,7 +54,12 @@ export function useLaunchedThreadId(environmentId: EnvironmentId | null | undefi
     const started = Date.now();
     const look = async () => {
       try {
-        const answer = await rubatoCompanion.thread(environmentId, sessionId);
+        let request = looking.get(key);
+        if (!request) {
+          request = rubatoCompanion.thread(environmentId, sessionId).finally(() => looking.delete(key));
+          looking.set(key, request);
+        }
+        const answer = await request;
         if (stopped) return;
         if (answer.threadId) {
           foundThreads.set(key, answer.threadId);
@@ -112,12 +119,14 @@ export function RubatoWorkCard({
   const model = workCardModelLabel(modelId);
   const updatedAt = workCardUpdatedAt(shell);
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    // Often enough that "Starting" gives way within its grace (rubatoWorkCardModel START_GRACE_MS).
-    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
-    return () => window.clearInterval(timer);
-  }, []);
   const state = workCardState(launch, shell, now);
+  const deadline = state === "starting" && shell && !launch.pending && launch.launchedAt !== null
+    ? launch.launchedAt + START_GRACE_MS : null;
+  useEffect(() => {
+    if (deadline === null) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, deadline - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [deadline]);
   const open =
     environmentId && threadId
       ? () => void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } })

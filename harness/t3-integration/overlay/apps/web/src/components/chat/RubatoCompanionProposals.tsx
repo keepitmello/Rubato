@@ -1,3 +1,4 @@
+import { roomList } from "../../state/rubatoRoomCache";
 // Text proposals open for review. Pictures and icons keep their inline preview.
 // While a new companion is still getting to know the person, chips at the top of its room show which
 // topics are settled, which are open and which were left for later.
@@ -42,10 +43,11 @@ export function useCompanionProposals(
   const refresh = useCallback(() => bump((v) => v + 1), []);
   useEffect(() => {
     if (!visible || !environmentId || !companionId) return;
+    const cursor = roomList<CompanionProposal>("proposals");
     return startRoomPoll(PROPOSALS_POLL_MS, async (signal) => {
-      const answer = await rubatoCompanion.proposals(environmentId, companionId, signal, companionId === "segno");
+      const answer = await rubatoCompanion.roomProposals(environmentId, companionId, signal, cursor.revision);
       if (!signal.aborted) setWaking(answer?.waking === true);
-      if (!signal.aborted) setProposals(Array.isArray(answer?.proposals) ? answer.proposals : []);
+      if (!signal.aborted) setProposals(cursor.accept(answer));
     });
   }, [visible, environmentId, companionId, poke, revision]);
   const update = useCallback((next: CompanionProposal) => {

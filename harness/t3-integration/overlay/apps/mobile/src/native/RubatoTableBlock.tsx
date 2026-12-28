@@ -1,10 +1,12 @@
 import { useLocale } from "gt-react-native";
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector, type GestureType } from "react-native-gesture-handler";
 import { useResolveClassNames } from "uniwind";
 
 import {
+  INLINE_TABLE_ROWS, mergeTableHeights, type HeightBatch,
   cardFieldFitsHalf,
   computeMobileTableLayout,
   type RubatoDetailsSegment,
@@ -164,6 +166,8 @@ export function RubatoTableBlock(props: {
   const lineHeight = Math.round(fontSize * 1.42);
   const scaledSize = fontSize * fontScale;
   const effectiveWidth = Math.floor(measuredWidth - 2 * StyleSheet.hairlineWidth);
+  const [full, setFull] = useState(false);
+  const inlineRows = useMemo(() => segment.rows.slice(0, INLINE_TABLE_ROWS), [segment.rows]);
   const [rowHeights, setRowHeights] = useState<Record<number, { left: number; right: number }>>({});
   const [measures, setMeasures] = useState({ effectiveWidth, scaledSize });
   // Stretched rows report their old minimum after a resize. Drop both sides together.
@@ -173,23 +177,26 @@ export function RubatoTableBlock(props: {
   }
 
   const layout = useMemo(
-    () => computeMobileTableLayout(segment.headers, segment.rows, effectiveWidth, scaledSize),
-    [segment.headers, segment.rows, effectiveWidth, scaledSize],
+    () => computeMobileTableLayout(segment.headers, inlineRows, effectiveWidth, scaledSize),
+    [segment.headers, inlineRows, effectiveWidth, scaledSize],
   );
 
-  const reportRowHeight = useCallback((rowIdx: number, side: "left" | "right", height: number) => {
-    const rounded = Math.ceil(height);
-    if (rounded <= 0) return;
-    setRowHeights((prev) => {
-      const existing = prev[rowIdx];
-      if (existing && existing[side] === rounded) return prev;
-      return {
-        ...prev,
-        [rowIdx]: {
-          left: side === "left" ? rounded : (existing?.left ?? 0),
-          right: side === "right" ? rounded : (existing?.right ?? 0),
-        },
-      };
+  const pending = useRef<HeightBatch>({});
+  const frame = useRef<number | null>(null);
+  useLayoutEffect(() => () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+    pending.current = {};
+  }, [effectiveWidth, scaledSize, inlineRows]);
+  const reportRowHeight = useCallback((index: number, side: "left" | "right", height: number) => {
+    if (height <= 0) return;
+    (pending.current[index] ??= {})[side] = Math.ceil(height);
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      const batch = pending.current;
+      pending.current = {};
+      setRowHeights(previous => mergeTableHeights(previous, batch));
     });
   }, []);
 
@@ -200,6 +207,17 @@ export function RubatoTableBlock(props: {
     return max > 0 ? max : undefined;
   };
 
+  const fullRow = (row: readonly TableCell[], index: number) => (
+    <View style={styles.row}>
+      {row.map((cell, column) => (
+        <View key={cellKey(`modal${index}`, cell, column)} style={[styles.cell, {width: Math.max(152, 12 * scaledSize),
+          borderColor: textStyle.dividerColor, borderWidth: StyleSheet.hairlineWidth}]}>
+          <TableCellText cell={cell} textStyle={textStyle} tones={tones} fontSize={fontSize} lineHeight={lineHeight}
+            isHeader={index < 0 || column === 0} align={segment.alignments[column]} onLinkPress={onLinkPress} />
+        </View>
+      ))}
+    </View>
+  );
   const toggleButtonBg = theme["--color-secondary"];
   const toggleButtonBorder = theme["--color-secondary-border"];
   const toggleButtonText = theme["--color-primary-text"];
@@ -305,7 +323,7 @@ export function RubatoTableBlock(props: {
             ))}
           </View>
 
-          {segment.rows.map((row, rowIdx) => (
+          {inlineRows.map((row, rowIdx) => (
             <View
               key={rowKey("fr", row, rowIdx)}
               style={[
@@ -383,7 +401,7 @@ export function RubatoTableBlock(props: {
                 onLinkPress={onLinkPress}
               />
             </View>
-            {segment.rows.map((row, rowIdx) => (
+            {inlineRows.map((row, rowIdx) => (
               <View
                 key={rowKey("sl", row, rowIdx)}
                 onLayout={(e) => reportRowHeight(rowIdx + 1, "left", e.nativeEvent.layout.height)}
@@ -450,7 +468,7 @@ export function RubatoTableBlock(props: {
                 ))}
               </View>
 
-              {segment.rows.map((row, rowIdx) => (
+              {inlineRows.map((row, rowIdx) => (
                 <View
                   key={rowKey("sr", row, rowIdx)}
                   onLayout={(e) => reportRowHeight(rowIdx + 1, "right", e.nativeEvent.layout.height)}
@@ -493,7 +511,7 @@ export function RubatoTableBlock(props: {
         </View>
       ) : (
         <View style={styles.cards}>
-          {segment.rows.map((row, rowIdx) => {
+          {inlineRows.map((row, rowIdx) => {
             const titleCell = row[0]!;
             const toneIdx = row.findIndex((c, idx) => idx > 0 && c.tone !== undefined);
             const toneCell = toneIdx > 0 ? row[toneIdx] : undefined;
@@ -578,6 +596,25 @@ export function RubatoTableBlock(props: {
           })}
         </View>
       )}
+      {segment.rows.length > INLINE_TABLE_ROWS ? (
+        <Pressable accessibilityRole="button" onPress={() => setFull(true)} style={{paddingVertical: 12}}>
+          <Text style={{color: toggleButtonText}}>{ko ? `${segment.rows.length}행 모두 보기` : `Show all ${segment.rows.length} rows`}</Text>
+        </Pressable>
+      ) : null}
+      {full ? <Modal visible animationType="slide" onRequestClose={() => setFull(false)}>
+        <SafeAreaView style={{flex: 1, backgroundColor: theme["--color-sheet"]}}>
+          <Pressable accessibilityRole="button" onPress={() => setFull(false)} style={{alignSelf: "flex-end", padding: 14}}>
+            <Text style={{color: toggleButtonText}}>{ko ? "완료" : "Done"}</Text>
+          </Pressable>
+          <ScrollView horizontal nestedScrollEnabled>
+            <View>
+              {fullRow(segment.headers, -1)}
+              <FlatList data={segment.rows} windowSize={7} nestedScrollEnabled
+                keyExtractor={(row, index) => rowKey("full", row, index)} renderItem={({item, index}) => fullRow(item, index)} />
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal> : null}
     </View>
   );
 }

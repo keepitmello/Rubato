@@ -1,11 +1,12 @@
 // Quiet one-line span summary in the companion room and the bottom sheet that opens when tapped.
 // Mirrors the desktop room's RubatoSegnoInner.tsx wording and placement, using a native pageSheet
 // modal on the phone so reading tool details never disturbs the chat scroll position.
+import { pollSnapshot, type PollSnapshot } from "../../lib/rubatoPollSnapshot";
 import { ToolDetail } from "../../lib/ToolDetail";
 import { columnStyle } from "../../lib/rubatoResponsive";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Modal, Platform, Pressable, FlatList, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -13,14 +14,12 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { phoneLocale } from "./copy";
 import {
-  innerBlocks,
   innerTimeRange,
   spanDuration,
   spanActivityLabel,
   toolDuration,
   toolRowDisplay,
   wakeLabel,
-  type InnerBlock,
   type RoomInnerItem,
   type RoomSpanPlace,
   type RoomSpanSummary,
@@ -48,7 +47,7 @@ export function useRoomSpanSummaries(input: {
   const [spans, setSpans] = useState<ReadonlyArray<RoomSpanSummary | null>>([]);
   const key = input.boundaries.join(",");
   const cacheKey = JSON.stringify([environmentId, companionId, after, key]);
-  const last = useRef<{ key: string; revision?: string } | null>(null);
+  const last = useRef<{ key: string; data: PollSnapshot<RoomSpanSummary | null> } | null>(null);
 
   useEffect(() => {
     if (!active || !environmentId || !companionId) return;
@@ -57,39 +56,32 @@ export function useRoomSpanSummaries(input: {
     const controller = new AbortController();
     const boundaries = key ? key.split(",").map(Number) : [];
     const load = async () => {
-      const revision = last.current?.key === cacheKey ? last.current.revision : undefined;
-      const body: Record<string, unknown> = { companionId, boundaries };
+      const revision = last.current?.key === cacheKey ? last.current.data.revision : undefined;
+      const body: Record<string, unknown> = { companionId, boundaries, versioned: true };
       if (after !== undefined) body.after = after;
       if (revision !== undefined) body.revision = revision;
-      let answer: {
-        spans?: ReadonlyArray<RoomSpanSummary | null>;
-        revision?: string;
-        unchanged?: true;
-      } | null = null;
       try {
-        answer = await postRubato<{
-          spans?: ReadonlyArray<RoomSpanSummary | null>;
-          revision?: string;
-          unchanged?: true;
-        }>(
+        const answer = await postRubato<unknown>(
           environmentId,
           "/rubato/companion",
           "inner",
           body,
           { timeoutMs: 6_000, signal: controller.signal },
         );
+        if (!stopped) {
+          const previous = last.current?.key === cacheKey ? last.current.data : undefined;
+          const data = pollSnapshot(previous, answer, "spans");
+          last.current = { key: cacheKey, data };
+          if (previous?.rows !== data.rows) setSpans(data.rows);
+        }
       } catch {
-        // Keep the last summaries shown while the Mac is unreachable or restarting.
-      }
-      if (!stopped && answer?.spans) {
-        last.current = { key: cacheKey, ...(answer.revision ? { revision: answer.revision } : {}) };
-        setSpans(answer.spans);
+        // Keep the last summaries while offline.
       }
       if (!stopped) {
         timer = setTimeout(() => void load(), working ? SUMMARY_POLL_WORKING_MS : SUMMARY_POLL_IDLE_MS);
       }
     };
-    void load();
+    timer = setTimeout(() => void load(), 180);
     return () => {
       stopped = true;
       controller.abort();
@@ -118,33 +110,33 @@ function useRoomInnerItems(input: {
   const enabled = !live || input.visible;
 
   useEffect(() => {
-    if (!place || !requestKey || !enabled) return;
+    if (!place || !requestKey) {
+      setState(current => current.key === null ? current : { key: null, items: null, failed: false });
+      return;
+    }
+    if (!enabled) return;
+    let previous: PollSnapshot<RoomInnerItem> | undefined;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
     const load = async () => {
-      const body: Record<string, unknown> = { companionId };
+      const body: Record<string, unknown> = { companionId, versioned: true, revision: previous?.revision };
       if (place.after !== null) body.after = place.after;
       if (place.until !== null) body.until = place.until;
-      let answer: { items?: ReadonlyArray<RoomInnerItem> } | null = null;
-      let loadFailed = false;
       try {
-        answer = await postRubato<{ items?: ReadonlyArray<RoomInnerItem> }>(
+        const answer = await postRubato<unknown>(
           environmentId,
           "/rubato/companion",
           "inner-items",
           body,
           { timeoutMs: 8_000, signal: controller.signal },
         );
+        if (stopped) return;
+        const next = pollSnapshot(previous, answer, "items");
+        if (next.rows !== previous?.rows) setState({ key: requestKey, items: next.rows, failed: false });
+        previous = next;
       } catch {
-        loadFailed = true;
-      }
-      if (!stopped) {
-        if (loadFailed) {
-          setState((current) => (current.key === requestKey && current.items !== null ? current : { key: requestKey, items: null, failed: true }));
-        } else {
-          setState({ key: requestKey, items: Array.isArray(answer?.items) ? answer.items : [], failed: false });
-        }
+        if (!stopped && !previous) setState({ key: requestKey, items: null, failed: true });
       }
       if (!stopped && live) {
         timer = setTimeout(() => void load(), ITEMS_LIVE_POLL_MS);
@@ -244,7 +236,6 @@ export function RoomInnerSheet(props: {
     visible: props.visible,
     place,
   });
-  const blocks = useMemo(() => (items ? innerBlocks(items) : []), [items]);
   const subtitle = useMemo(() => {
     const range = items ? innerTimeRange(items) : null;
     if (!range) return "";
@@ -306,11 +297,14 @@ export function RoomInnerSheet(props: {
           </View>
         </View>
 
-        <ScrollView
+        <FlatList
+          data={items ?? []}
+          keyExtractor={pieceKey}
+          windowSize={7}
+          renderItem={({item, index}) => <ActivityPiece item={item} previous={items?.[index - 1]?.kind} isKorean={isKorean} />}
           style={{ ...columnStyle("activity"), flex: 1 }}
           contentContainerStyle={{ paddingTop: 4, paddingBottom: Math.max(28, insets.bottom + 12) }}
-        >
-          {items === null ? (
+          ListEmptyComponent={items === null ? (
             <View className="items-center py-12" style={{ gap: 10 }}>
               {failed ? (
                 <Text className="text-center text-sm text-foreground-muted">
@@ -323,38 +317,26 @@ export function RoomInnerSheet(props: {
                 </>
               )}
             </View>
-          ) : items.length === 0 ? (
+          ) : (
             <View className="items-center py-12">
               <Text className="text-sm text-foreground-muted">{isKorean ? "아직 기록된 작업이 없습니다." : "Nothing yet."}</Text>
             </View>
-          ) : (
-            blocks.map((block, index) => (
-              <View key={blockKey(block, index)} style={{ marginTop: gapBefore(blocks[index - 1], block) }}>
-                {block.kind === "tools" ? (
-                  block.items.map((item, at) => <ToolRow key={pieceKey(item, at)} item={item} isKorean={isKorean} />)
-                ) : (
-                  <InnerPiece item={block.item} isKorean={isKorean} />
-                )}
-              </View>
-            ))
           )}
-        </ScrollView>
+        />
       </View>
     </Modal>
   );
 }
 
-function blockKey(block: InnerBlock, index: number): string {
-  return block.kind === "tools" ? pieceKey(block.items[0]!, index) : pieceKey(block.item, index);
-}
-
-/** Space above a block: calls sit close under the thought that led to them; a new thought or wake breathes. */
-function gapBefore(previous: InnerBlock | undefined, block: InnerBlock): number {
-  if (!previous) return block.kind === "piece" && block.item.kind === "wake" ? 12 : 6;
-  if (block.kind === "tools") return previous.kind === "piece" && previous.item.kind !== "compaction" ? 2 : 10;
-  if (block.item.kind === "wake") return 24;
-  return 14;
-}
+const ActivityPiece = memo(function ActivityPiece({item, previous, isKorean}: {
+  item: RoomInnerItem; previous: RoomInnerItem["kind"] | undefined; isKorean: boolean;
+}) {
+  const marginTop = !previous ? (item.kind === "wake" ? 12 : 6)
+    : item.kind === "tool" ? (previous === "tool" ? 0 : previous === "compaction" ? 10 : 2)
+    : item.kind === "wake" ? 24 : 14;
+  return <View style={{marginTop}}>{item.kind === "tool" ? <ToolRow item={item} isKorean={isKorean} />
+    : <InnerPiece item={item} isKorean={isKorean} />}</View>;
+});
 
 /** The list's margin, the icon's column and its gap: every title starts on one line. */
 const MARGIN = 20;

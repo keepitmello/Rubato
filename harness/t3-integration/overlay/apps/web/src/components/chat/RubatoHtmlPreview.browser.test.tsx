@@ -24,6 +24,7 @@ describe("RubatoHtmlPreview", () => {
 
     const caption = screen.container.querySelector("figcaption");
     expect(caption?.textContent).toBe("인터랙티브 샘플");
+    await expect.poll(() => screen.container.querySelector("iframe")).not.toBeNull();
     const iframe = screen.container.querySelector("iframe")!;
     expect(iframe).not.toBeNull();
     expect(iframe.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
@@ -48,10 +49,8 @@ describe("RubatoHtmlPreview", () => {
   it("accepts only the inline frame's height even when the modal reports the same channel", async () => {
     await page.viewport(960, 900);
     await using screen = await render(<RubatoHtmlPreview code="<p>Short</p>" title={null} isStreaming={false} />);
+    await expect.poll(() => screen.container.querySelector("iframe")).not.toBeNull();
     const inline = screen.container.querySelector("iframe")!;
-    await expect.poll(() => inline.clientHeight).toBeGreaterThan(320);
-    await page.elementLocator(screen.container.querySelector("button")!).click();
-    const modal = document.querySelector<HTMLIFrameElement>("[data-rubato-html-preview-modal] iframe")!;
     const id = JSON.parse(inline.srcdoc.match(/var id = (.*);/)![1]!);
     const report = (frame: HTMLIFrameElement, height: number) => act(() => {
       window.dispatchEvent(new MessageEvent("message", {
@@ -60,10 +59,13 @@ describe("RubatoHtmlPreview", () => {
       }));
     });
     await report(inline, 400);
-    expect(inline.clientHeight).toBe(404);
+    expect(inline.clientHeight).toBe(400);
+    await page.elementLocator(screen.container.querySelector("button")!).click();
+    const modal = document.querySelector<HTMLIFrameElement>("[data-rubato-html-preview-modal] iframe")!;
+    expect(screen.container.querySelector("iframe")).toBeNull();
     await report(modal, 700);
     await page.elementLocator(document.querySelector('[data-html-preview-action="close"]')!).click();
-    expect(inline.clientHeight).toBe(404);
+    await expect.poll(() => screen.container.querySelector("iframe")?.clientHeight).toBe(400);
   });
 
   it("shows a loading placeholder while streaming", async () => {

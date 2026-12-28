@@ -2,7 +2,8 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { RoomInnerSheet, RoomSpanLine } from "./RoomInnerSheet";
+import { useProposals } from "./proposalsStore";
+import { useRoomSpanSummaries, RoomInnerSheet, RoomSpanLine } from "./RoomInnerSheet";
 import { postRubato } from "./rubatoHttp";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -80,7 +81,9 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: ({ children }: { children: ReactNode }) => children,
   Modal: ({ children }: { children: ReactNode }) => children,
-  ScrollView: ({ children }: { children: ReactNode }) => children,
+  useWindowDimensions: () => ({fontScale: 1}),
+  FlatList: ({ data, renderItem, ListEmptyComponent }: { data: unknown[]; renderItem: (entry: {item: unknown; index: number}) => ReactNode; ListEmptyComponent: ReactNode }) =>
+    data.length ? data.map((item, index) => createElement("div", {key:index}, renderItem({ item, index }))) : ListEmptyComponent,
   ActivityIndicator: () => null,
   Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) =>
     createElement("button", { onClick: onPress }, children),
@@ -217,18 +220,19 @@ it("pauses live item requests offscreen and resumes immediately with the same se
   })));
   const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   post.mockReset();
-  post.mockResolvedValue({ items: [] });
+  post.mockResolvedValueOnce({ items: [], revision: "rev" }).mockResolvedValue({ unchanged: true, revision: "rev" });
   try {
     await render(true);
     await tick(2500);
     expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1]?.[3]).toMatchObject({versioned:true, revision:"rev"});
     await render(false);
     post.mockClear();
     await tick(60_000);
     expect(post).not.toHaveBeenCalled();
     await render(true);
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post.mock.calls[0]?.slice(0, 4)).toEqual(["mac", "/rubato/companion", "inner-items", { companionId: "test", after: 10 }]);
+    expect(post.mock.calls[0]?.slice(0, 4)).toEqual(["mac", "/rubato/companion", "inner-items", { companionId: "test", after: 10, versioned: true }]);
     // Background the room with a request in flight. Its stale result must not restart polling.
     let finish!: () => void;
     post.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ items: [] }); }));
@@ -242,6 +246,50 @@ it("pauses live item requests offscreen and resumes immediately with the same se
     expect(post).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    post.mockReset();
+  }
+});
+
+it("reuses span and proposal rows, honors waking on unchanged, and releases images on leave", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const post = vi.mocked(postRubato);
+  const root = createRoot(document.createElement("div"));
+  let proposals!: ReturnType<typeof useProposals>;
+  let spans!: ReturnType<typeof useRoomSpanSummaries>;
+  const environmentId = "mac" as EnvironmentId;
+  const companionId = "segno";
+  function Room() {
+    proposals = useProposals(environmentId, companionId, true);
+    spans = useRoomSpanSummaries({environmentId, companionId, boundaries: [1], after: undefined, working: true, active: true});
+    return null;
+  }
+  post.mockReset();
+  const avatar = {kind: "avatar", createdAt: 1, image: {url: "data:image/png;base64,AAA"}};
+  post.mockImplementation(async (_env, _route, action, body) => {
+    if (body?.revision) return {unchanged: true, revision: "v1", waking: true};
+    if (action === "inner") return {spans: [null], revision: "v1"};
+    return {proposals: [{...avatar, id:"1", status:"applied"}, {...avatar, id:"2"}], revision:"v1"};
+  });
+  try {
+    await act(async () => root.render(createElement(Room)));
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    const initial = {rows: proposals.proposals, spans};
+    expect(initial.rows[0]).toMatchObject({image:null});
+    expect(initial.rows[1]).toMatchObject({image:avatar.image.url});
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(spans).toBe(initial.spans);
+    expect(proposals.proposals).toBe(initial.rows);
+    expect(proposals.waking).toBe(true);
+    expect(post.mock.calls.some(args => args[2] === "inner" && args[3]?.revision === "v1" && args[3]?.versioned)).toBe(true);
+    expect(post.mock.calls.findLast(args => args[2] === "proposals")?.[3]).toMatchObject({roomOpen: true, language:"ko", versioned:true, revision:"v1"});
+    await act(async () => root.render(null));
+    await act(async () => root.render(createElement(Room)));
+    expect(post.mock.calls.at(-1)?.[3]?.revision).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
     vi.useRealTimers();
     vi.unstubAllGlobals();
     post.mockReset();

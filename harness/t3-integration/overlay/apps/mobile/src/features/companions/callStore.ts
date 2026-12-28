@@ -1,3 +1,4 @@
+import { pollSnapshot, type PollSnapshot } from "../../lib/rubatoPollSnapshot";
 // Calls with companions on the phone. The Mac's call service owns every call
 // (harness/companion/call-agent); the phone asks it through /rubato/call (dial, answer, decline,
 // hangup, live, calls) and carries the audio over LiveKit, reached on the tailnet
@@ -153,14 +154,28 @@ export interface CallableCompanion {
   readonly reason?: string;
 }
 
+const liveByEnv = new Map<EnvironmentId, PollSnapshot<CallRecord>>();
 export const callApi = {
-  live: (env: EnvironmentId) => postRubato<CallRecord[]>(env, CALL_ROUTE, "live", {}, { timeoutMs: 6_000 }),
-  calls: (env: EnvironmentId, companion: string, since?: number, signal?: AbortSignal) =>
-    postRubato<CallRecord[]>(env, CALL_ROUTE, "calls", since === undefined ? { companion } : { companion, since }, signal ? { signal } : {}),
+  async live(env: EnvironmentId) {
+    const previous = liveByEnv.get(env);
+    const response = await postRubato<unknown>(env, CALL_ROUTE, "live",
+      { versioned: true, summaryOnly: true, revision: previous?.revision }, { timeoutMs: 6_000 });
+    const next = pollSnapshot(previous, response, "calls");
+    if (liveByEnv.get(env) === previous) {
+      liveByEnv.set(env, next);
+      if (liveByEnv.size > 16) liveByEnv.delete(liveByEnv.keys().next().value!);
+    }
+    return next.rows;
+  },
+  async calls(env: EnvironmentId, companion: string, previous?: PollSnapshot<CallRecord>, signal?: AbortSignal) {
+    const response = await postRubato<unknown>(env, CALL_ROUTE, "calls",
+      { companion, versioned: true, summaryOnly: true, revision: previous?.revision }, signal ? { signal } : {});
+    return pollSnapshot(previous, response, "calls");
+  },
   async call(env: EnvironmentId, companion: string, callId: string, signal?: AbortSignal) {
     const records = await postRubato<CallRecord[]>(env, CALL_ROUTE, "calls", { companion, callId }, signal ? { signal } : {});
     // Older paired Macs ignore the id filter and return the room's history.
-    return records.find((item) => item.id === callId && item.companion === companion) ?? null;
+    return pollSnapshot<CallRecord>(undefined, records, "calls").rows.find((item) => item.id === callId && item.companion === companion) ?? null;
   },
   companions: (env: EnvironmentId, options?: { readonly waitForConnectionMs?: number }) =>
     postRubato<CallableCompanion[]>(env, CALL_ROUTE, "companions", {}, options),
@@ -236,12 +251,21 @@ function safeAndroidCall<T>(action: (mod: NonNullable<typeof RubatoAndroidCall>)
 let view: CallView = { current: null, ringing: null, error: null, version: 0, minimized: false };
 let androidKeepScreenOn = false;
 const listeners = new Set<() => void>();
+const roomListeners = new Set<() => void>();
+export function subscribeRoomCalls(listener: () => void) {
+  roomListeners.add(listener);
+  return () => { roomListeners.delete(listener); };
+}
 function publish(next: Partial<CallView>) {
+  const previous = view;
   view = { ...view, ...next };
   const keepScreenOn = Boolean(view.current && !view.minimized);
   if (keepScreenOn !== androidKeepScreenOn) {
     androidKeepScreenOn = keepScreenOn;
     safeAndroidCall((mod) => mod.setKeepScreenOn(keepScreenOn));
+  }
+  if (previous.version !== view.version || Boolean(previous.current) !== Boolean(view.current)) {
+    for (const listener of roomListeners) listener();
   }
   for (const listener of listeners) listener();
 }
@@ -250,6 +274,14 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 export const readCallView = () => view;
+
+const readVersion = () => view.version;
+const readOnCall = () => view.current !== null;
+export const useCallVersion = () => useSyncExternalStore(subscribeRoomCalls, readVersion);
+export const useOnCall = () => useSyncExternalStore(subscribeRoomCalls, readOnCall);
+
+export const useCallError = () => useSyncExternalStore(subscribe, () => view.error);
+export const useRinging = () => useSyncExternalStore(subscribe, () => view.ringing !== null);
 
 export function useCallView(): CallView {
   return useSyncExternalStore(subscribe, readCallView);
@@ -435,15 +467,23 @@ async function join(environmentId: EnvironmentId, joined: Joined, callKit: boole
   next.on(RoomEvent.Disconnected, () => {
     if (room === next) void finish("remoteEnded");
   });
-  const segments = new Map<string, CallLine>();
+  const latest = new Map<CallLine["who"], { id: string; line: CallLine }>();
   next.registerTextStreamHandler("lk.transcription", async (reader, participant) => {
     const who = participant.identity === next.localParticipant.identity ? "me" : "companion";
     const segment = reader.info.attributes?.["lk.segment_id"] ?? reader.info.id;
+    const previous = latest.get(who);
+    const entry: { id: string; line: CallLine } = previous?.id === segment ? previous : { id: segment, line: { who, text: "", at: Date.now() } };
     let text = "";
+    let started = false;
     for await (const chunk of reader) {
       text += chunk;
-      segments.set(segment, { who, text, at: segments.get(segment)?.at ?? Date.now() });
-      update(next, { lines: [...segments.values()] });
+      if (!started) {
+        started = true;
+        latest.set(who, entry);
+      }
+      if (latest.get(who) !== entry) continue;
+      entry.line = { who, text, at: entry.line.at };
+      update(next, { lines: Array.from(latest.values(), value => value.line) });
     }
   });
   try {
@@ -729,7 +769,7 @@ export async function pollLiveRings() {
   let ownerEndedRing = false;
   try {
     for (const environmentId of pairedEnvironmentIds()) {
-      let live: CallRecord[];
+      let live: readonly CallRecord[];
       try {
         live = await callApi.live(environmentId);
       } catch {

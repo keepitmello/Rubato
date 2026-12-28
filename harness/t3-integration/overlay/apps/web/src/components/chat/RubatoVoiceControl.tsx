@@ -32,22 +32,32 @@ function DictationWave(props: { readonly readLevel: () => number; readonly sampl
     if (!canvas) return;
     let last = performance.now();
     let frame = 0;
+    let width = 0, height = 0, ratio = 1, color = "";
+    const context = canvas.getContext("2d");
+    const measure = () => {
+      ratio = window.devicePixelRatio || 1;
+      width = canvas.clientWidth;
+      height = canvas.clientHeight;
+      color = getComputedStyle(canvas).color;
+      if (canvas.width !== Math.round(width * ratio)) canvas.width = Math.round(width * ratio);
+      if (canvas.height !== Math.round(height * ratio)) canvas.height = Math.round(height * ratio);
+    };
+    measure();
+    const size = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    size?.observe(canvas);
+    const theme = new MutationObserver(measure);
+    theme.observe(document.documentElement, { attributeFilter: ["class", "data-theme", "style"] });
+    window.addEventListener("resize", measure);
     const draw = (time: number) => {
+      last = Math.max(last, time - 4 * WAVE_SAMPLE_MS);
       while (time - last >= WAVE_SAMPLE_MS) {
         last += WAVE_SAMPLE_MS;
         levels.current.push(sampling.current ? readLevel.current() : 0);
         if (levels.current.length > 400) levels.current.splice(0, levels.current.length - 400);
       }
-      const ratio = window.devicePixelRatio || 1;
-      const width = canvas.clientWidth;
-      const height = canvas.clientHeight;
-      if (canvas.width !== Math.round(width * ratio)) canvas.width = Math.round(width * ratio);
-      if (canvas.height !== Math.round(height * ratio)) canvas.height = Math.round(height * ratio);
-      const context = canvas.getContext("2d");
       if (context) {
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
         context.clearRect(0, 0, width, height);
-        const color = getComputedStyle(canvas).color;
         context.strokeStyle = color;
         context.fillStyle = color;
         context.lineCap = "round";
@@ -78,7 +88,12 @@ function DictationWave(props: { readonly readLevel: () => number; readonly sampl
       frame = window.requestAnimationFrame(draw);
     };
     frame = window.requestAnimationFrame(draw);
-    return () => window.cancelAnimationFrame(frame);
+    return () => {
+      size?.disconnect();
+      theme.disconnect();
+      window.removeEventListener("resize", measure);
+      window.cancelAnimationFrame(frame);
+    };
   }, []);
   return <canvas ref={canvasRef} aria-hidden className="rubato-voice-wave h-6 w-28 shrink text-foreground sm:w-40" />;
 }

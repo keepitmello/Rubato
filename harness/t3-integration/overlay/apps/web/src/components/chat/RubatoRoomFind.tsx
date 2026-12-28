@@ -1,3 +1,5 @@
+import { retainEqual } from "../../state/rubatoRoomCache";
+import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { CompanionTimeline, CompanionTimelineMatch } from "@t3tools/shared/rubatoCompanionTimeline";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
@@ -43,8 +45,16 @@ export function useRoomFind(input: {
   const find = useStore(threadFindStoreOf(ownerWindow), (state) =>
     state.threadKey === threadKey ? state : CLOSED_THREAD_FIND,
   );
-  const open = find !== CLOSED_THREAD_FIND && !hidden;
-  const query = open ? find.query.trim() : "";
+  const visible = useRubatoRoomVisible(!hidden);
+  const open = find !== CLOSED_THREAD_FIND && visible;
+  const raw = open ? find.query.trim() : "";
+  const [settled, setSettled] = useState("");
+  useEffect(() => {
+    if (!raw) { setSettled(""); return; }
+    const timer = window.setTimeout(() => setSettled(raw), 120);
+    return () => window.clearTimeout(timer);
+  }, [raw]);
+  const query = raw ? settled : "";
   const [selection, setSelection] = useState({ request: -1, id: "", navigation: 0 });
   const [dayKey, setDayKey] = useState<string | null>(null);
   const [page, setPage] = useState<Page | null>(null);
@@ -52,7 +62,7 @@ export function useRoomFind(input: {
   const [retry, setRetry] = useState(0);
   const stepRef = useRef<(delta: 1 | -1) => void>(() => {});
   const data = page?.data;
-  const ready = page?.query === query;
+  const ready = page?.query === raw;
   const matches = ready ? page.data.matches : [];
   const selected = selection.request === find.navigationId ? selection.id : find.start?.entryId;
   const index = matches.findIndex((hit) => hit.entryId === selected);
@@ -95,28 +105,21 @@ export function useRoomFind(input: {
   // Cancel superseded days, edits and searches. Refresh sparse classifications after the
   // background worker catches up, even if there has been no new message in the meantime.
   useEffect(() => {
-    if (hidden || !threadId || !environmentId) return;
-    let stop: (() => void) | undefined;
-    const debounce = window.setTimeout(() => {
-      stop = startRoomPoll(30_000, async (signal) => {
-        try {
-          const result = await postRubato<CompanionTimeline>(environmentId, "/rubato/companion", "timeline", {
-            threadId, ...(dayKey ? { dayKey } : {}), ...(query ? { query } : {}),
-          }, "companion messages", signal);
-          if (signal.aborted) return;
-          setError(false);
-          setPage({ data: result, query });
-          if (dayKey && !result.days.some((day) => day.dayKey === dayKey)) setDayKey(null);
-        } catch {
-          if (!signal.aborted) setError(true);
-        }
-      });
-    }, query ? 120 : 0);
-    return () => {
-      stop?.();
-      window.clearTimeout(debounce);
-    };
-  }, [environmentId, threadId, dayKey, query, hidden, revision, retry]);
+    if (!visible || !threadId || !environmentId || raw !== query) return;
+    return startRoomPoll(30_000, async (signal) => {
+      try {
+        const result = await postRubato<CompanionTimeline>(environmentId, "/rubato/companion", "timeline", {
+          threadId, ...(dayKey ? { dayKey } : {}), ...(query ? { query } : {}),
+        }, "companion messages", signal);
+        if (signal.aborted) return;
+        setError(false);
+        setPage((previous) => retainEqual(previous, { data: result, query }));
+        if (dayKey && !result.days.some((day) => day.dayKey === dayKey)) setDayKey(null);
+      } catch {
+        if (!signal.aborted) setError(true);
+      }
+    });
+  }, [environmentId, threadId, dayKey, query, raw, visible, revision, retry]);
 
   return {
     data, matches, active, choose, dayKey, setDayKey, error, retry: () => setRetry((n) => n + 1),
@@ -128,7 +131,7 @@ export function useRoomFind(input: {
     bar: open && threadKey ? (
       <div data-rubato-room-find="">
         <ThreadFindBar open query={find.query} matchCount={matches.length} activeIndex={activeIndex}
-          status={error ? "error" : query && !ready ? "loading" : null}
+          status={error ? "error" : raw && !ready ? "loading" : null}
           onRetry={() => { setError(false); setRetry((n) => n + 1); }}
           navigationId={navigation} settled={ready || error} focusRequestId={find.focusRequestId}
           onQueryChange={(value) => setThreadFindQuery(threadKey, value)}

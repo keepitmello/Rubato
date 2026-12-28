@@ -173,6 +173,21 @@ describe("page translation", () => {
     expect(button.getAttribute("title")).toBe("취소하기");
   });
 
+  it("rejects excluded subtrees before testing any descendant", async () => {
+    const root = mount("");
+    const wrapper = document.createElement("section");
+    wrapper.innerHTML = '<code><i></i></code><section class="chat-markdown"><i></i></section><div translate="no"><i></i></div><button>Cancel</button>';
+    let visits = 0;
+    for (const el of wrapper.querySelectorAll("i")) {
+      const fail = () => { visits++; throw new Error("visited an excluded child"); };
+      Object.assign(el, { matches: fail, closest: fail });
+    }
+    root.append(wrapper);
+    await settle();
+    expect(wrapper.querySelector("button")!.textContent).toBe("취소하기");
+    expect(visits).toBe(0);
+  });
+
   it("never touches messages, code, the composer or anything marked translate=no", async () => {
     const root = mount(
       [

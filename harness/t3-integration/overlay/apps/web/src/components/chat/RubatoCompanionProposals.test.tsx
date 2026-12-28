@@ -18,7 +18,7 @@ vi.mock("../../state/rubatoCompanion", () => ({
     applyProposal: fake.apply,
     decideProposal: fake.decide,
     declineProposal: fake.decline,
-    proposals: async () => ({ proposals: [] }),
+    roomProposals: async () => ({ proposals: [] }),
     avatar: async () => ({ avatar: { url: "data:image/png;base64,NEW", version: 2 } }),
   },
 }));

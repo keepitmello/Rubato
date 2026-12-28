@@ -80,3 +80,30 @@ test('a tailnet device is told why when the Mac has no tailnet address for calls
   assert.match(error.message, /Tailscale is Stopped/);
   assert.deepEqual(box.seen.map(item => item.url), ['/reach'], 'the call is not taken');
 });
+
+for (const action of ['calls', 'live']) test(`${action}: summaries and revisions are independent opt-ins over an older agent`, async t => {
+  const metadata = { id: 'a', companion: 'roo', createdAt: 12, answeredAt: 23, status: 'active', direction: 'incoming' };
+  const transcript = ['old', '[voice] hello', '[sigh]', '<soft>world</soft>', '<breath>'].map((text, at) => ({ text, at, who: 'me' }));
+  const records = [{ ...metadata, transcript }, { id: 'b', status: 'ringing', transcript: [] },
+    { id: 'c', transcript: [{ text: ' ' }, { text: '[voice]' }, { text: '[sigh]' }] }];
+  const box = await control(t, url => [200, url.includes('callId=') ? records.slice(0, 1) : records]);
+  const service = createCallService({ base: box.base });
+  const poll = async body => (await ask(service, action, body)).json();
+  assert.deepEqual(await poll({}), records);
+  const summary = await poll({ summaryOnly: true });
+  assert.deepEqual(summary[0], { ...metadata, transcriptCount: 5, summaryOnly: true,
+    transcript: [{ who: 'me', at: 1, text: 'hello' }, { who: 'me', at: 3, text: 'world' }] });
+  assert.deepEqual(summary[1], { ...records[1], transcriptCount: 0, summaryOnly: true });
+  assert.deepEqual(summary[2].transcript, records[2].transcript.slice(-2));
+  const args = { versioned: true, summaryOnly: true };
+  const { calls, revision } = await poll(args);
+  assert.deepEqual(calls, summary);
+  assert.deepEqual(await poll({ ...args, revision }), { unchanged: true, revision });
+  assert.deepEqual((await poll({ versioned: true, revision })).calls, records);
+  if (action === 'calls') assert.deepEqual((await poll({ ...args, callId: 'a', revision })).calls, records.slice(0, 1));
+  records[0].status = 'ended';
+  const changed = await poll({ ...args, revision });
+  assert.notEqual(changed.revision, revision);
+  transcript.push({ text: 'new', at: 10 });
+  assert.equal((await poll({ ...args, revision: changed.revision })).calls[0].transcriptCount, 6);
+});

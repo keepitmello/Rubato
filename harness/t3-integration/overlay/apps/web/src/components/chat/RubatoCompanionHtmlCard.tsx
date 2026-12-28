@@ -1,3 +1,4 @@
+import { useRubatoPreview } from "../../hooks/useRubatoPreview";
 // Inline live preview card for an HTML file attached in a companion's chat room.
 // Renders the HTML directly inside the bubble in a sandboxed iframe (pointer-events disabled so
 // wheel scrolling stays with the chat room and any click opens the full interactive viewer in the
@@ -7,7 +8,7 @@ import { Globe2Icon, Maximize2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { cn } from "../../lib/utils";
 import { workspaceAssetResource } from "../files/filePreviewMode";
 
@@ -32,8 +33,14 @@ export function RubatoCompanionHtmlCard({
   readonly threadRef: ScopedThreadRef | undefined;
 }) {
   const absolutePath = resolveAbsolutePath(path, cwd);
+  const { anchor, near } = useRubatoPreview<HTMLDivElement>();
+  const expanded = useRightPanelStore((state) => {
+    const panel = selectActiveRightPanelSurface(state.byThreadKey, threadRef);
+    return panel?.kind === "file" && panel.relativePath === absolutePath;
+  });
+  const inline = near && !expanded;
   const resource =
-    environmentId && threadRef
+    inline && environmentId && threadRef
       ? workspaceAssetResource({
           kind: "workspace-file",
           threadRef,
@@ -58,6 +65,7 @@ export function RubatoCompanionHtmlCard({
 
   return (
     <div
+      ref={anchor}
       role="button"
       tabIndex={threadRef ? 0 : -1}
       aria-label={`${label} — Open larger`}
@@ -87,7 +95,7 @@ export function RubatoCompanionHtmlCard({
         </span>
       </div>
       <div className="relative h-[17rem] w-full overflow-hidden bg-background">
-        {src !== null ? (
+        {!inline ? null : src !== null ? (
           <iframe
             src={src}
             title={label}

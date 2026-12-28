@@ -6,7 +6,7 @@ import {
   decodeCompanions,
   encodeCompanions,
   knownThreadId,
-  sameCompanionsSnapshot,
+  shareCompanions, sameCompanionsSnapshot,
   type CompanionEntry,
 } from "./companionModel";
 
@@ -32,6 +32,10 @@ const roo: CompanionEntry = {
 describe("the kept companion list", () => {
   it("skips identical refreshes but sees a same-size avatar replacement and a call status change", () => {
     expect(sameCompanionsSnapshot([roo], [{ ...roo }])).toBe(true);
+    const other = {...roo, id: "other"};
+    const next = shareCompanions([roo, other], [{...other, calls: false}, {...roo}]);
+    expect(next[0]).not.toBe(other);
+    expect(next[1]).toBe(roo);
     expect(sameCompanionsSnapshot([roo], [{ ...roo, art: roo.art!.replace("AAAA", "BBBB") }])).toBe(false);
     expect(sameCompanionsSnapshot([roo], [{ ...roo, callable: null }])).toBe(false);
   });

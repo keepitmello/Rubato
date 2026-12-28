@@ -41,7 +41,7 @@ vi.mock("../../components/ui/Dialog", () => ({
 }));
 
 import {
-  clearColdCacheGuardStateForTests,
+  prefetchThreadCache, clearColdCacheGuardStateForTests,
   confirmColdCacheBeforeSend,
   formatColdCachePrompt,
   resolveSessionCacheVisibility,
@@ -219,4 +219,19 @@ describe("mobile coldCacheGuard", () => {
       showAutoCompact: true,
     });
   });
+});
+
+it("bounds send even when a shared prefetch is still waiting for the Mac", async () => {
+  const { rubatoFetch } = await import("../companions/rubatoHttp");
+  vi.useFakeTimers();
+  try {
+    vi.mocked(rubatoFetch).mockImplementationOnce(() => new Promise(() => {}));
+    prefetchThreadCache(target.environmentId, target.threadId);
+    const settled = vi.fn();
+    void confirmColdCacheBeforeSend({...target, contextWindow: null}).then(settled);
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledWith(true);
+  } finally { vi.useRealTimers(); }
 });

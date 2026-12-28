@@ -1,3 +1,4 @@
+import { roomList, type RoomList, retainEqual } from "./rubatoRoomCache";
 // Voice calls with companions, the app side (harness/companion/call-agent owns calls; the server's
 // /rubato/call route passes the person's actions to it, src/call/service.mjs). Any window of the app
 // rings when a companion calls, the first device to answer takes the call, and the others stop.
@@ -42,6 +43,8 @@ export interface CallRecord {
   readonly createdAt: number;
   readonly answeredAt: number | null;
   readonly endedAt: number | null;
+  readonly transcriptCount?: number;
+  readonly summaryOnly?: boolean;
   readonly transcript: readonly CallLine[];
 }
 interface Joined {
@@ -54,8 +57,9 @@ const act = <T>(env: EnvironmentId | null, action: string, body: Record<string, 
   postRubato<T>(env, CALL_ROUTE, action, body, "voice calls", signal);
 
 export const rubatoCall = {
-  live: (env: EnvironmentId | null, signal?: AbortSignal) => act<CallRecord[]>(env, "live", {}, signal),
-  calls: (env: EnvironmentId | null, companion: string, signal?: AbortSignal) => act<CallRecord[]>(env, "calls", { companion }, signal),
+  live: (env: EnvironmentId | null, signal: AbortSignal, revision?: string) => act<RoomList<CallRecord, "calls">>(env, "live", { versioned: true, summaryOnly: true, revision }, signal),
+  calls: (env: EnvironmentId | null, companion: string, signal: AbortSignal, revision?: string, callId?: string) =>
+    act<RoomList<CallRecord, "calls">>(env, "calls", { companion, versioned: true, ...(callId ? { callId } : { summaryOnly: true, revision }) }, signal),
   dial: (env: EnvironmentId | null, companion: string) => act<Joined>(env, "dial", { companion }),
   answer: (env: EnvironmentId | null, callId: string) => act<Joined>(env, "answer", { callId }),
   decline: (env: EnvironmentId | null, callId: string) => act<CallRecord>(env, "decline", { callId }),
@@ -70,7 +74,7 @@ export interface CallView {
   readonly ringing: CallRecord | null;
   /** The call this device is on. */
   readonly current: { readonly call: CallRecord; readonly state: CallAgentState; readonly muted: boolean;
-    readonly lines: readonly CallLine[] } | null;
+    readonly lastLine: CallLine | undefined } | null;
   readonly error: string | null;
   /** Bumps whenever a call this device saw ends, so a room redraws its call cards. */
   readonly version: number;
@@ -247,8 +251,12 @@ export function useRubatoCallRinging(companionTitle: (companion: string) => stri
   titleOf = companionTitle;
   useEffect(() => {
     if (env === null) return;
+    const cursor = roomList<CallRecord>("calls");
     const stop = startRingPollLoop({
-      fetchLive: (signal) => rubatoCall.live(env, signal),
+      fetchLive: async (signal) => {
+        const answer = await rubatoCall.live(env, signal, cursor.revision);
+        return signal.aborted ? [] : cursor.accept(answer);
+      },
       onLive: applyLiveCalls,
       isHidden: () => document.hidden,
       subscribeWake: (wake) => {
@@ -303,7 +311,7 @@ const CONNECT_MS = 20_000;
 
 async function join(env: EnvironmentId, joined: Joined) {
   callEnv = env;
-  publish({ ringing: null, error: null, current: { call: joined.call, state: "connecting", muted: false, lines: [] } });
+  publish({ ringing: null, error: null, current: { call: joined.call, state: "connecting", muted: false, lastLine: undefined } });
   ringtone(false); notify(null, null);
   // Any failure on the way in ends the call and says why, instead of leaving it connecting.
   const giveUp = window.setTimeout(() => {
@@ -330,15 +338,16 @@ async function join(env: EnvironmentId, joined: Joined) {
     }) as never);
     next.on(RoomEvent.ParticipantAttributesChanged!, ((_changed: unknown, participant: LiveKitParticipant) => stateOf(participant)) as never);
     next.on(RoomEvent.ParticipantConnected!, ((participant: LiveKitParticipant) => stateOf(participant)) as never);
-    const segments = new Map<string, CallLine>();
+    let latest: string | undefined;
     next.registerTextStreamHandler("lk.transcription", async (reader, participant) => {
       const who = participant.identity === next.localParticipant.identity ? "me" : "companion";
       const segment = reader.info.attributes?.["lk.segment_id"] ?? reader.info.id;
+      const at = Date.now();
+      latest = segment;
       let text = "";
       for await (const chunk of reader) {
         text += chunk;
-        segments.set(segment, { who, text, at: segments.get(segment)?.at ?? Date.now() });
-        update({ lines: [...segments.values()] });
+        if (segment === latest) update({ lastLine: { who, text, at } });
       }
     });
     next.on(RoomEvent.Disconnected!, (() => void finish()) as never);
@@ -399,6 +408,10 @@ export const rubatoCallActions = {
   dismissError: () => publish({ error: null }),
 };
 
+export function useOnCall() {
+  return useSyncExternalStore(subscribe, () => view.current !== null);
+}
+
 export function useRubatoCall(): CallView {
   return useSyncExternalStore(subscribe, () => view);
 }
@@ -421,7 +434,7 @@ export function useCallableCompanion(env: EnvironmentId | null, companion: strin
     if (!visible) return;
     return startRoomPoll(30_000, async (signal) => {
       const list = await act<CallableCompanion[]>(env, "companions", {}, signal);
-      if (!signal.aborted) setCallable(list.find((item) => item.id === companion) ?? null);
+      if (!signal.aborted) setCallable((old) => retainEqual(old, list.find((item) => item.id === companion) ?? null));
     });
   }, [env, companion, visible]);
   return callable;
@@ -433,14 +446,15 @@ export function useCallableCompanion(env: EnvironmentId | null, companion: strin
  */
 export function useRoomCalls(env: EnvironmentId | null, companion: string | undefined) {
   const version = useSyncExternalStore(subscribe, () => view.version);
-  const onCall = useSyncExternalStore(subscribe, () => view.current !== null);
+  const onCall = useOnCall();
   const visible = useRubatoRoomVisible(env !== null && !!companion);
   const [calls, setCalls] = useState<readonly CallRecord[]>([]);
   useEffect(() => {
     if (!visible || env === null || !companion) return;
+    const cursor = roomList<CallRecord>("calls");
     return startRoomPoll(onCall ? 5_000 : 15_000, async (signal) => {
-      const list = await rubatoCall.calls(env, companion, signal);
-      if (!signal.aborted) setCalls(list);
+      const list = await rubatoCall.calls(env, companion, signal, cursor.revision);
+      if (!signal.aborted) setCalls(cursor.accept(list));
     });
   }, [env, companion, version, onCall, visible]);
   return calls;

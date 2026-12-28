@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { agyChoiceName } from "@t3tools/shared/rubatoCompanionModelChoice";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -54,7 +55,7 @@ it("can dismiss and reopen Android companion creation, then create with the fift
     expect(createCompanion).not.toHaveBeenCalled();
     pick("Gemini · Antigravity");
     expect(choose.mock.calls.at(-1)?.[1]).toHaveLength(5);
-    await act(async () => { pick("gemini-helium"); });
+    await act(async () => { pick(agyChoiceName("gemini-helium", "gemini-helium")); });
     expect(createCompanion).toHaveBeenCalledTimes(1);
     expect(createCompanion).toHaveBeenCalledWith("mac", { instanceId: "agy-work", model: "gemini-helium" });
     expect(alert).not.toHaveBeenCalled();

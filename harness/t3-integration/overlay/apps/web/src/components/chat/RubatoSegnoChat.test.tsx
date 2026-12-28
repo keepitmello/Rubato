@@ -588,3 +588,16 @@ it("snaps to the end when a room mounted hidden becomes visible", () => {
   expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 2600, behavior: "instant" });
   expect(pillText()).toBeNull();
 });
+
+it("keeps the same row DOM on a same-day prepend and skips zero-gap writes", () => {
+  render(entries);
+  const row = () => host.querySelector('[data-timeline-row-id="b"]');
+  const before = row();
+  expect(before).not.toBeNull();
+  const scroller = host.querySelector<HTMLElement>("[data-rubato-segno-scroller]")!;
+  scrollTo(scroller, 1500);
+  scroller.scrollTo = vi.fn();
+  render([entry("previous", "assistant", -1, "earlier"), ...entries]);
+  expect(row()).toBe(before);
+  expect(scroller.scrollTo).not.toHaveBeenCalled();
+});

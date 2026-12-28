@@ -145,8 +145,8 @@ export function CallScreen(props: { readonly current: CurrentCall; readonly comp
   const short = useWindowDimensions().height - insets.top - insets.bottom < 560;
   const art = props.companion?.art ?? null;
   const title = props.companion?.title ?? current.call.title ?? current.call.companion;
-  const theirs = [...current.lines].reverse().find((line) => line.who === "companion");
-  const mine = [...current.lines].reverse().find((line) => line.who === "me");
+  const theirs = current.lines.find((line) => line.who === "companion");
+  const mine = current.lines.find((line) => line.who === "me");
   return (
     <Modal visible animationType="fade" presentationStyle="overFullScreen" transparent statusBarTranslucent onRequestClose={callActions.hangUp}>
       <CallBackdrop art={art} />

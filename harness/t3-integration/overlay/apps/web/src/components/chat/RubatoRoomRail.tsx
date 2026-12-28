@@ -1,3 +1,4 @@
+import { roomFormat } from "../../state/rubatoRoomCache";
 import type {
   CompanionTimeline, CompanionTimelineDay, CompanionTimelineMatch, CompanionTimelineTick,
 } from "@t3tools/shared/rubatoCompanionTimeline";
@@ -137,6 +138,7 @@ export function RubatoRoomRail(props: RailProps) {
     return { marks: scale, slot };
   };
   const point = (slot: number) => {
+    if (preview === slot && !timer.current) return;
     reset();
     setReading({ marks, slot });
   };
@@ -153,9 +155,7 @@ export function RubatoRoomRail(props: RailProps) {
     else props.onJump(mark.tick.entryId);
   };
   const tick = preview === null ? null : marks[preview]?.tick;
-  const time = (iso: string) => new Date(iso).toLocaleTimeString(language, {
-    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  });
+  const time = (iso: string) => roomFormat(language, "rail").format(new Date(iso));
   return (
     <nav ref={root} data-rubato-room-rail="" data-searching={props.searching || undefined}
       aria-label={ko ? "하루 대화" : "Conversation by day"}
@@ -188,10 +188,12 @@ export function RubatoRoomRail(props: RailProps) {
             setReading(at(e.clientY));
           }}
           onPointerMove={(e) => {
-            if (held.current?.pointer === e.pointerId) setReading(at(e.clientY));
+            if (held.current?.pointer === e.pointerId) {
+              const target = at(e.clientY);
+              if (target.slot !== preview) setReading(target);
+            }
             else if (!held.current && e.pointerType === "mouse" && !e.buttons) {
-              reset();
-              setReading(at(e.clientY));
+              point(at(e.clientY).slot);
             }
           }}
           onPointerUp={(e) => {

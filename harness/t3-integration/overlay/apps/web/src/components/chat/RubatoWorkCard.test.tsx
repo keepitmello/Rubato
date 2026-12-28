@@ -17,9 +17,10 @@ vi.mock("../../state/queries", () => ({
   },
 }));
 vi.mock("../../state/rubatoCompanion", () => ({
-  rubatoCompanion: { thread: async (env: string, sessionId: string) => ({ threadId: threads.get(`${env}:${sessionId}`) ?? null }) },
+  rubatoCompanion: { thread: vi.fn(async (env: string, sessionId: string) => ({ threadId: threads.get(`${env}:${sessionId}`) ?? null })) },
 }));
 
+import { rubatoCompanion } from "../../state/rubatoCompanion";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -67,6 +68,18 @@ describe("the work card", () => {
 });
 
 describe("finding the launched thread", () => {
+  it("shares an in-flight lookup between two cards", async () => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    threads.set("E:shared", "one-thread");
+    vi.mocked(rubatoCompanion.thread).mockClear();
+    function Card() { return <span>{useLaunchedThreadId("E" as never, "shared")}</span>; }
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    await act(async () => root.render(<><Card /><Card /></>));
+    expect(host.textContent).toBe("one-threadone-thread");
+    expect(rubatoCompanion.thread).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+  });
   it("drops the thread it found once the card shows another conversation or environment", async () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     threads.set("E:A", "thread-A");

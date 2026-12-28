@@ -15,6 +15,7 @@ vi.mock("../../../modules/rubato-call", () => ({
 }));
 vi.mock("./callStore", () => ({
   IDLE_RING_POLL_MS: 15_000, startCallBridge: () => {}, hasVoipPush: () => fake.token,
+  useCallError: () => null, useRinging: () => false, useOnCall: () => fake.current,
   pollLiveRings: fake.live, useCallView: () => ({
     current: fake.current ? { call: { id: "call", companion: "test" }, environmentId: "mac" } : null,
     error: null, ringing: null, minimized: false,

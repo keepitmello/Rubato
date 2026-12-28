@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
+import { HiddenThreadContext } from "./backgroundThread";
 import { RubatoCallCard } from "./RubatoCallCard";
 import { useCompanionLiveWork } from "./RubatoSegnoInner";
 import { useCompanionProposals } from "./RubatoCompanionProposals";
@@ -14,7 +15,7 @@ const api = vi.hoisted(() => ({
   post: vi.fn(async (_env: string, _route: string, _action: string) => []),
 }));
 vi.mock("../../state/rubatoCompanion", () => ({
-  rubatoCompanion: { live: api.live, proposals: api.proposals },
+  rubatoCompanion: { live: api.live, roomProposals: api.proposals },
   useReadyEnvironmentId: () => "mac",
 }));
 vi.mock("../../state/rubatoHttp", () => ({ postRubato: api.post, RubatoRequestError: Error }));
@@ -54,6 +55,12 @@ it("pauses room reads when hidden but keeps listening for a call, then refreshes
     expect(api.post.mock.calls.filter(([, , action]) => action === "live").length).toBeGreaterThan(rings);
     await change("visible");
     expect(counts()).toEqual(before.map((n) => n + 1));
+    await act(async () => root.render(<HiddenThreadContext value={true}><Room /></HiddenThreadContext>));
+    const retained = counts();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(counts()).toEqual(retained);
+    await act(async () => root.render(<HiddenThreadContext value={false}><Room /></HiddenThreadContext>));
+    expect(counts()).toEqual(retained.map((n) => n + 1));
   } finally {
     act(() => root.unmount());
     visibility.mockRestore();
@@ -76,6 +83,26 @@ it("a closed call card does not read the transcript; opening it still shows both
     expect(reads).toBe(0);
     await act(async () => host.querySelector("button")!.click());
     expect([...host.querySelectorAll("[data-rubato-call-line]")].map((el) => el.textContent)).toEqual(["one", "two"]);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("loads a full transcript only upon opening a summary", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const call = { id: "abc", companion: "roo", status: "ended", direction: "outgoing", reason: null,
+    createdAt: 10, answeredAt: 10, endedAt: 20, transcript: [], summaryOnly: true, transcriptCount: 1 } as const;
+  api.post.mockClear().mockResolvedValueOnce({ calls: [{ ...call, summaryOnly: false,
+    transcript: [{ who: "me", text: "full transcript", at: 11 }] }], revision: "full" } as never);
+  try {
+    await act(async () => root.render(<RubatoCallCard environmentId={EnvironmentId.make("mac")} call={call} title="Roo" locale="en" />));
+    expect(api.post).not.toHaveBeenCalled();
+    await act(async () => host.querySelector("button")!.click());
+    expect(api.post).toHaveBeenCalledWith("mac", "/rubato/call", "calls", { companion: "roo", versioned: true, callId: call.id }, "voice calls", expect.any(AbortSignal));
+    expect(host.textContent).toContain("full transcript");
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

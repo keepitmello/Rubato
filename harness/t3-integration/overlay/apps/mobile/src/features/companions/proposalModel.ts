@@ -27,7 +27,7 @@ export type Proposal =
       readonly status: ProposalStatus;
       readonly label: string;
       /** The drawn picture, as a URL the phone can show (a data URL from the Mac). */
-      readonly image: string;
+      readonly image: string | null;
       readonly reason?: string;
     };
 
@@ -66,7 +66,8 @@ export function decodeProposal(value: unknown): Proposal | null {
   const note = typeof item.reason === "string" ? { reason: item.reason } : {};
   if (item.kind === "avatar" || item.kind === "icon") {
     const url = (item.image as { url?: unknown } | null | undefined)?.url;
-    return typeof url === "string" && url ? { kind: item.kind, id: item.id, createdAt, status, label, image: url, ...note } : null;
+    if (status === "open" && (typeof url !== "string" || !url)) return null;
+    return { kind: item.kind, id: item.id, createdAt, status, label, image: status === "open" ? url as string : null, ...note };
   }
   if (item.kind === "piece" && item.items !== undefined) {
     // Reject an incomplete revision rather than silently omitting choices from the decision.
@@ -113,6 +114,6 @@ export function decodeProposal(value: unknown): Proposal | null {
 }
 
 export function decodeProposals(value: unknown): Proposal[] {
-  const list = (value as { proposals?: unknown } | null)?.proposals;
+  const list = Array.isArray(value) ? value : (value as { proposals?: unknown } | null)?.proposals;
   return Array.isArray(list) ? list.flatMap((item) => decodeProposal(item) ?? []) : [];
 }

@@ -13,6 +13,7 @@ const native = vi.hoisted(() => ({
   setSpeaker: vi.fn(),
   refuseCallKit: true,
   history: vi.fn(),
+  stream: vi.fn(),
   hangup: vi.fn(),
   dial: vi.fn(),
   answer: vi.fn(),
@@ -118,7 +119,7 @@ vi.mock("livekit-client", () => {
       native.roomListeners.set(event, list);
       return this;
     }
-    registerTextStreamHandler() {}
+    registerTextStreamHandler(_name: string, handler: unknown) { native.stream(handler); }
     async startAudio() {
       return native.startAudio();
     }
@@ -260,6 +261,28 @@ beforeEach(() => {
 });
 
 describe("a call on the phone", () => {
+  it("keeps transcript updates out of room subscriptions and retains only the last line per speaker", async () => {
+    const { callActions, readCallView, subscribeRoomCalls } = await store();
+    const notify = vi.fn();
+    const unsubscribe = subscribeRoomCalls(notify);
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(notify).toHaveBeenCalledOnce();
+    const handler = native.stream.mock.lastCall![0];
+    for (const id of ["first", "next", "last"]) {
+      await handler({ info: {id}, async *[Symbol.asyncIterator]() { yield id; yield "!"; } }, {identity: id === "next" ? "me" : "other"});
+    }
+    expect(readCallView().current?.lines.map(line => line.text)).toEqual(["last!", "next!"]);
+    expect(notify).toHaveBeenCalledOnce();
+    unsubscribe();
+    callActions.hangUp();
+  });
+  it("asks for summaries and shares the snapshot on an unchanged revision", async () => {
+    const {callApi} = await store();
+    native.history.mockResolvedValueOnce({calls: [{id:"1"}], revision:"a"}).mockResolvedValueOnce({unchanged:true, revision:"a"});
+    const first = await callApi.calls("mac" as never, "roo");
+    expect(await callApi.calls("mac" as never, "roo", first)).toBe(first);
+    expect(native.history.mock.lastCall![0]).toMatchObject({versioned:true,summaryOnly:true,revision:"a"});
+  });
   it("asks for just one call and still picks the right one if an older Mac answers with history", async () => {
     const { callApi } = await store();
     const wanted = { id: "picked", companion: "roo" };

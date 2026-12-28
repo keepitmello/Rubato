@@ -182,6 +182,14 @@
 [data-rubato-segno-room] [data-rubato-segno-row][data-side="segno"] {
   justify-content: flex-start;
 }
+/* Skip only previously measured rows. New rows must establish their real
+   heights before prepend anchoring. Never contain sticky headers or menus. */
+[data-rubato-segno-scroller]:not([data-thread-find-highlights])
+  [data-timeline-row-id][data-room-measured]:not([data-menu-open], :focus-within) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+  overflow-clip-margin: 2rem;
+}
 /* The time beside a bubble, on hover: outside the bubble, at its foot. */
 [data-rubato-segno-at] {
   align-self: flex-end;
@@ -318,6 +326,7 @@
 [data-rubato-segno-images] img {
   display: block;
   width: 100%;
+  aspect-ratio: auto 4 / 3;
   max-height: 14rem;
   object-fit: cover;
   border-radius: 0.75rem;
@@ -466,7 +475,7 @@
   to { transform: none; opacity: 1; }
 }
 @keyframes rubato-segno-arrive {
-  from { transform: scale(0.95) translateY(3px); opacity: 0; filter: blur(2px); }
+  from { transform: scale(0.95) translateY(3px); opacity: 0; }
   to { transform: none; opacity: 1; }
 }
 

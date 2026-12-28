@@ -53,7 +53,7 @@ export function RubatoCallLayer() {
     );
   if (!shown) return null;
   const name = titleOf(shown.companion);
-  const last = current?.lines.at(-1);
+  const last = current?.lastLine;
   return (
     <div data-rubato-call-layer="">
       <div data-rubato-call-sheet="" data-ringing={current ? undefined : ""} role={current ? "status" : "alertdialog"}>

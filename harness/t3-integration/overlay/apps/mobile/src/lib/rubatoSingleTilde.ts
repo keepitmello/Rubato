@@ -1,3 +1,4 @@
+import { boundedTextCache } from "./rubatoBoundedCache";
 import type { Nodes } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -22,8 +23,9 @@ function inUrlToken(markdown: string, offset: number): boolean {
  * Escapes every lone ~ in prose so md4c's GitHub flavor, which strikes `~text~`, leaves it a
  * tilde. `~~double~~` still strikes, as on the Mac (remark-gfm `singleTilde: false`).
  */
-export function markdownWithLiteralSingleTildes(markdown: string): string {
-  if (!markdown.includes("~")) return markdown;
+export const markdownWithLiteralSingleTildes = boundedTextCache(64, 16_000, computeMarkdownWithLiteralSingleTildes);
+function computeMarkdownWithLiteralSingleTildes(markdown: string): string {
+  if (!markdown.includes("~") || !/(?:^|[^~\\])~(?!~)/.test(markdown)) return markdown;
   const offsets: number[] = [];
   const visit = (node: Nodes) => {
     if (node.type === "text") {

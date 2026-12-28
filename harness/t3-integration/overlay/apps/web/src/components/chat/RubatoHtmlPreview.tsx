@@ -1,5 +1,6 @@
+import { useRubatoPreview } from "../../hooks/useRubatoPreview";
 import { Maximize2Icon, XIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { subscribeUiLanguage, uiLanguage, uiText } from "~/rubatoI18n";
 
@@ -22,12 +23,14 @@ function buildSandboxedDocument(source: string, channelId: string): string {
   const resizeScript = `<script>
 (function(){
   var id = ${JSON.stringify(channelId)};
+  var previous = 0;
   function report(){
     var h = Math.max(
       document.documentElement ? document.documentElement.scrollHeight : 0,
       document.body ? document.body.scrollHeight : 0
     );
-    if (h > 0 && window.parent) {
+    if (h > 0 && h !== previous && window.parent) {
+      previous = h;
       window.parent.postMessage({ type: "rubato-html-height", id: id, height: h }, "*");
     }
   }
@@ -77,21 +80,29 @@ export function RubatoHtmlPreview(props: {
   const [expanded, setExpanded] = useState(false);
   const [height, setHeight] = useState(320);
 
-  const srcDoc = isStreaming ? "" : buildSandboxedDocument(code, channelId);
+  const { anchor, near } = useRubatoPreview<HTMLElement>();
+  const inline = near && !expanded && !isStreaming;
+  const active = inline || expanded;
+  const srcDoc = useMemo(() => active ? buildSandboxedDocument(code, channelId) : "", [active, code, channelId]);
+  const measured = useRef(height);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to iframe postMessage height updates
   useEffect(() => {
+    if (!inline) return;
     const onMessage = (event: MessageEvent) => {
       if (!event.source || event.source !== inlineFrame.current?.contentWindow) return;
       const data = event.data as { type?: unknown; id?: unknown; height?: unknown } | null;
       if (!data || data.type !== "rubato-html-height" || data.id !== channelId) return;
       if (typeof data.height === "number" && Number.isFinite(data.height) && data.height > 0) {
-        setHeight(Math.max(180, Math.min(560, Math.ceil(data.height) + 4)));
+        const next = Math.max(180, Math.min(560, Math.ceil(data.height)));
+        if (measured.current === next) return;
+        measured.current = next;
+        setHeight(next);
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [channelId]);
+  }, [channelId, inline]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the portal modal on global Escape key
   useEffect(() => {
@@ -109,7 +120,7 @@ export function RubatoHtmlPreview(props: {
 
   return (
     <>
-      <figure
+      <figure ref={anchor}
         data-rubato-html-preview=""
         className="my-3 w-full"
       >
@@ -129,7 +140,7 @@ export function RubatoHtmlPreview(props: {
 
           {isStreaming ? (
             <div className="h-44 w-full animate-pulse bg-muted/40" aria-hidden />
-          ) : (
+          ) : !inline ? <div style={{ height }} aria-hidden /> : (
             <iframe
               ref={inlineFrame}
               srcDoc={srcDoc}

@@ -1,3 +1,4 @@
+import { samePayload } from "../../lib/rubatoPollSnapshot";
 // A companion as this phone knows it, and the copy of the list the phone keeps between launches.
 // The list is the app's first tab and a room needs its thread id before it can show anything, so
 // waiting for the Mac on every launch left the room on "loading" until the connection, the list
@@ -81,12 +82,14 @@ export function encodeCompanions(companions: readonly CompanionEntry[]): string 
 /** Faces can be megabytes of base64. Compare their strings directly without copying them
  * into two JSON buffers every time the Mac reports an unchanged roster. */
 export function sameCompanionsSnapshot(a: readonly CompanionEntry[], b: readonly CompanionEntry[]): boolean {
-  return a.length === b.length && a.every((entry, index) => {
-    const other = b[index]!;
-    if (entry === other) return true;
-    const { art, ...details } = entry;
-    const { art: otherArt, ...otherDetails } = other;
-    return art === otherArt && JSON.stringify(details) === JSON.stringify(otherDetails);
+  return a.length === b.length && a.every((entry, index) => samePayload(entry, b[index]));
+}
+
+export function shareCompanions(previous: readonly CompanionEntry[], next: readonly CompanionEntry[]) {
+  const byKey = new Map(previous.map(item => [`${item.environmentId}:${item.id}`, item]));
+  return next.map(item => {
+    const old = byKey.get(`${item.environmentId}:${item.id}`);
+    return old && samePayload(old, item) ? old : item;
   });
 }
 

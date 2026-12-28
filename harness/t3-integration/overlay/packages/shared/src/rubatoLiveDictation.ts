@@ -471,15 +471,17 @@ export function createLiveResampler(outRate = LIVE_SAMPLE_RATE) {
   };
 }
 
+const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 /** 16-bit little-endian PCM as base64, the way `input_audio_buffer.append` takes it. */
 export function pcmToBase64(pcm: Int16Array): string {
-  const bytes = new Uint8Array(pcm.length * 2);
-  for (let index = 0; index < pcm.length; index += 1) {
-    const value = pcm[index]! & 0xffff;
-    bytes[index * 2] = value & 0xff;
-    bytes[index * 2 + 1] = value >> 8;
+  const bytes = LITTLE_ENDIAN ? new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength) : new Uint8Array(pcm.byteLength);
+  if (!LITTLE_ENDIAN) {
+    const view = new DataView(bytes.buffer);
+    for (let i = 0; i < pcm.length; i++) view.setInt16(2 * i, pcm[i]!, true);
   }
+  const native = bytes as Uint8Array & { toBase64?: () => string };
+  if (native.toBase64) return native.toBase64();
   const parts: string[] = [];
   for (let index = 0; index < bytes.length; index += 3) {
     const a = bytes[index]!;
@@ -848,11 +850,14 @@ class LiveConnection {
     const socket = this.socket;
     if (!socket || socket.readyState !== 1 || this.closed || this.committed) return;
     if (this.pendingSamples === 0 || (!all && this.pendingSamples < SEND_SAMPLES)) return;
-    const pcm = new Int16Array(this.pendingSamples);
-    let offset = 0;
-    for (const piece of this.pending) {
-      pcm.set(piece, offset);
-      offset += piece.length;
+    // Keep 10 ms metering and 50 ms wire cadence independent. Replay may already be one batch.
+    const pcm = this.pending.length === 1 ? this.pending[0]! : new Int16Array(this.pendingSamples);
+    if (this.pending.length > 1) {
+      let offset = 0;
+      for (const piece of this.pending) {
+        pcm.set(piece, offset);
+        offset += piece.length;
+      }
     }
     this.pending = [];
     this.pendingSamples = 0;

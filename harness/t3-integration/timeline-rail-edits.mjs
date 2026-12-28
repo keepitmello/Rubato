@@ -8,6 +8,7 @@
 // thread hands the rail each turn's time from its user message. Companion rooms have their own
 // day-at-a-time rail and search only the messages actually shown as bubbles.
 export const timelineRailOverlays = [
+  'apps/web/src/components/chat/rubatoWheelZoom.ts',
   'apps/web/src/components/chat/RubatoRoomFind.tsx',
   'apps/web/src/components/chat/RubatoRoomRail.tsx',
   'apps/web/src/components/chat/RubatoRoomRail.css',
@@ -23,6 +24,16 @@ export const timelineRailOverlays = [
 ];
 
 export const timelineRailEdits = {
+  'apps/web/src/components/chat/threadFindHighlights.ts': [
+    ['  const rowBox = row.getBoundingClientRect();\n  if (matches.length === 0 || rowBox.bottom < zone.top || rowBox.top > zone.bottom) return;',
+      '  if (!matches.length) return;\n  const rowBox = row.getBoundingClientRect();\n  if (rowBox.bottom < zone.top || rowBox.top > zone.bottom) return;','replace'],
+  ],
+  'apps/web/src/components/chat/ZoomableImage.tsx': [
+    ['import { flushSync } from "react-dom";', 'import { flushSync } from "react-dom";\nimport { wheelZoom } from "./rubatoWheelZoom";','replace'],
+    ['    const wheel = (event: WheelEvent) => {', '    const pinch = wheelZoom(zoom, MAX_ZOOM, changeZoom);\n    const wheel = (event: WheelEvent) => {','replace'],
+    ['      changeZoom(zoom * Math.exp(-delta * 0.01), {', '      pinch.push(delta, {','replace'],
+    ['      viewport.removeEventListener("wheel", wheel);', '      pinch.cancel();\n      viewport.removeEventListener("wheel", wheel);','replace'],
+  ],
   'apps/web/src/components/ChatView.tsx': [
     ['      gaps: historyGaps,\n      onLoadEarlier: (throughEntryId, runId) => {\n',
       '      gaps: historyGaps,\n'

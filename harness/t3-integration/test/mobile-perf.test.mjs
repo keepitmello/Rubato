@@ -31,7 +31,7 @@ test('companionsStore shares one AppState-gated poller and skips identical publi
   const source = await overlay('apps/mobile/src/features/companions/companionsStore.ts');
   assert.match(source, /\bAppState\b/);
   assert.match(source, /\bactiveWatchers\b/);
-  assert.match(source, /\bsameCompanionsSnapshot\b/);
+  assert.match(source, /\bshareCompanions\b/);
 });
 
 test('RubatoPiInventory settles sessions whose deleted project returns null so they are not rescanned every 5s', async () => {

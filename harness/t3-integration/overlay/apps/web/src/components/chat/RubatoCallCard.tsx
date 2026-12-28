@@ -1,10 +1,12 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import { roomFormat, roomList } from "../../state/rubatoRoomCache";
 // A call in a companion's room (user 0d108939): one card for how it went, opened in place to read
 // what both sides said. Words come from the call log (harness/companion/call-agent), which hears the
 // person and the companion alike; the thread only ever had the person's half.
 import { PhoneIcon, PhoneIncomingIcon, PhoneMissedIcon, PhoneOffIcon, PhoneOutgoingIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import type { CallRecord } from "../../state/rubatoCall";
+import { rubatoCall, type CallRecord } from "../../state/rubatoCall";
 import { callHeadline, spokenText } from "./rubatoCallRoom";
 import "./RubatoCall.css";
 
@@ -15,11 +17,25 @@ function Icon({ call }: { call: CallRecord }) {
   return call.direction === "incoming" ? <PhoneIncomingIcon className="size-4.5" /> : <PhoneOutgoingIcon className="size-4.5" />;
 }
 
-export function RubatoCallCard({ call, title, locale }: { call: CallRecord; title: string; locale: string | undefined }) {
+export function RubatoCallCard({ call, title, locale, environmentId }: { environmentId?: EnvironmentId | undefined; call: CallRecord; title: string; locale: string | undefined }) {
   const [open, setOpen] = useState(false);
   const headline = callHeadline(call);
-  const clock = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(call.createdAt);
-  const lines = open ? call.transcript.map((line) => ({ ...line, text: spokenText(line.text) })).filter((line) => line.text) : [];
+  const clock = roomFormat(locale).format(call.createdAt);
+  const [detail, setDetail] = useState<{ source: CallRecord; full: CallRecord | null }>();
+  const partial = open && (call.summaryOnly || call.transcript.length < (call.transcriptCount ?? 0));
+  const full = detail?.source === call ? detail.full : undefined;
+  useEffect(() => {
+    if (!partial || !environmentId || full) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void rubatoCall.calls(environmentId, call.companion, signal, undefined, call.id)
+      .then((answer) => roomList<CallRecord>("calls").accept(answer).find((row) => row.id === call.id) ?? null)
+      .catch(() => null)
+      .then((full) => { if (!signal.aborted) setDetail({ source: call, full }); });
+    return () => controller.abort();
+  }, [partial, call, environmentId, !!full]);
+  const record = partial ? full : call;
+  const lines = open && record ? record.transcript.map((line) => ({ ...line, text: spokenText(line.text) })).filter((line) => line.text) : [];
   return (
     <div data-rubato-call-card="" data-status={call.status}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -40,7 +56,7 @@ export function RubatoCallCard({ call, title, locale }: { call: CallRecord; titl
       </button>
       {open ? (
         <div data-rubato-call-transcript="">
-          {lines.length === 0 ? (
+          {!record ? <span>{record === null ? "Transcript unavailable" : "…"}</span> : lines.length === 0 ? (
             <span data-rubato-call-empty="">Nothing was said on this call.</span>
           ) : (
             lines.map((line, index) => (

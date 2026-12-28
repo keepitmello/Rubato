@@ -26,6 +26,7 @@ export function railLayout(count: number, available: number) {
 }
 
 export function tickAt(y: number, count: number, pitch: number) {
+  "worklet";
   return Math.max(0, Math.min(count - 1, Math.floor(y / pitch)));
 }
 
@@ -126,7 +127,7 @@ export function nextHit(matches: readonly CompanionTimelineMatch[], active: stri
 }
 
 export function matchPieces(text: string, query: string) {
-  if (!query) return [text];
+  if (!query || !text.toLowerCase().includes(query.toLowerCase())) return [text];
   const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return text.split(new RegExp(`(${escaped})`, "giu"));
 }

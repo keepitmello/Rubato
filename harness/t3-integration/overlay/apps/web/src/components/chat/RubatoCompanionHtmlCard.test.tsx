@@ -17,9 +17,7 @@ vi.mock("~/assets/assetUrls", () => ({
   useAssetUrlState: () => assetState.current,
 }));
 vi.mock("~/rightPanelStore", () => ({
-  useRightPanelStore: {
-    getState: () => ({ openFile: openFileMock }),
-  },
+  useRightPanelStore: Object.assign(() => false, { getState: () => ({ openFile: openFileMock }) }),
 }));
 
 const { RubatoCompanionHtmlCard } = await import("./RubatoCompanionHtmlCard");

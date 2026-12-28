@@ -14,6 +14,8 @@
 // A remote device with no tailnet address yet gets 503 with the reason instead of a loopback URL.
 //   POST decline { callId }           decline a ringing call
 //   POST hangup { callId }            end a call
+import { createHash } from 'node:crypto';
+
 export const CALL_CONTROL = 'http://127.0.0.1:18790';
 
 const ACTIONS = {
@@ -51,6 +53,28 @@ export function joinFor(value, remote) {
   return remoteUrl ? { ...join, url: remoteUrl } : null;
 }
 
+// Keep the same spoken lines as the room preview, even with an older loopback agent.
+function summarizeCall(call) {
+  const lines = call.transcript ?? [];
+  const preview = [];
+  for (let i = lines.length - 1; i >= 0 && preview.length < 2; i--) {
+    const line = lines[i];
+    const text = (line.text ?? '').replace(/\[[^\]]{1,80}\]\s*/g, '').replace(/\[[^\]]{0,80}$/, '')
+      .replace(/<[^>]+>|<\/?[a-z]{2,12}/g, '').trim();
+    if (text) preview.push({ ...line, text });
+  }
+  return { ...call, transcript: preview.length ? preview.reverse() : lines.slice(-2),
+    transcriptCount: lines.length, summaryOnly: true };
+}
+
+// Legacy history and live are bare arrays. Only versioned requests need an envelope.
+function callPoll(records, body) {
+  const calls = body.summaryOnly === true && typeof body.callId !== 'string' ? records.map(summarizeCall) : records;
+  if (body.versioned !== true) return calls;
+  const revision = createHash('sha256').update(JSON.stringify(calls)).digest('base64url');
+  return body.revision === revision ? { unchanged: true, revision } : { calls, revision };
+}
+
 export function createCallService({ base = process.env.RUBATO_CALL_CONTROL || CALL_CONTROL, fetch: call = globalThis.fetch } = {}) {
   return {
     async act(action, body = {}, { remote = false } = {}) {
@@ -74,6 +98,8 @@ export function createCallService({ base = process.env.RUBATO_CALL_CONTROL || CA
         const join = joinFor(value, remote);
         if (join === null) return { status: 503, value: { error: { code: 'call-unreachable',
           message: `This Mac's call audio is not reachable from this device: ${value.remoteReason ?? 'no tailnet address'}.` } } };
+        if ((action === 'calls' || action === 'live') && Array.isArray(join))
+          return { status: 200, value: callPoll(join, body) };
         return { status: 200, value: join };
       }
       return { status: response.status, value: { error: { code: response.status === 409 ? 'conflict' : 'failed',

@@ -9,6 +9,8 @@
 //   and the project lists leave out its folder (state/rubatoCompanion.ts).
 // Registered after settings-layout-edits.mjs, whose Settings lines these anchor on.
 export const companionOverlays = [
+  'apps/web/src/hooks/useRubatoPreview.ts',
+  'apps/web/src/state/rubatoRoomCache.ts',
   'apps/server/src/RubatoListRoles.ts',
   'apps/server/src/RubatoListRoles.test.ts',
   'packages/client-runtime/src/platform/rubatoListRoles.test.ts',

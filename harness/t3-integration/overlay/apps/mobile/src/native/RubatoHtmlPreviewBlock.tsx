@@ -1,5 +1,6 @@
 import { useLocale } from "gt-react-native";
-import { useMemo, useState } from "react";
+import { useRowVisible } from "./RubatoRoomVisibility";
+import { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -44,6 +45,8 @@ export function RubatoHtmlPreviewBlock(props: {
   // The preview page, its frame and its buttons wear the active theme: an opaque card to read on.
   const surfaceBg = theme["--color-card"];
   const pageForeground = theme["--color-foreground"];
+  const visible = useRowVisible();
+  const measured = useRef(DEFAULT_INLINE_HEIGHT);
   const [expanded, setExpanded] = useState(false);
   const { height: viewportHeight } = useWindowDimensions();
   const [scrollHeight, setScrollHeight] = useState(DEFAULT_INLINE_HEIGHT);
@@ -72,7 +75,10 @@ export function RubatoHtmlPreviewBlock(props: {
       Number.isFinite(parsed.height) &&
       parsed.height > 0
     ) {
-      setScrollHeight(parsed.height);
+      const next = Math.ceil(parsed.height);
+      if (next === measured.current) return;
+      measured.current = next;
+      setScrollHeight(next);
     }
   };
 
@@ -98,7 +104,7 @@ export function RubatoHtmlPreviewBlock(props: {
             </View>
           ) : (
             <View style={{ height, backgroundColor: surfaceBg }}>
-              <WebView
+              {visible && !expanded ? <WebView
                 source={{ html: srcDoc, baseUrl: "about:blank" }}
                 originWhitelist={["about:*", "data:*"]}
                 javaScriptEnabled
@@ -112,7 +118,7 @@ export function RubatoHtmlPreviewBlock(props: {
                 onShouldStartLoadWithRequest={(req) => allowIsolatedPreviewUrl(req.url)}
                 onMessage={handleMessage}
                 style={[styles.webview, { backgroundColor: surfaceBg }]}
-              />
+              /> : null}
               <Pressable
                 onPress={() => setExpanded(true)}
                 hitSlop={8}
@@ -170,7 +176,7 @@ export function RubatoHtmlPreviewBlock(props: {
               </Text>
             </Pressable>
           </View>
-          <WebView
+          {expanded ? <WebView
             source={{ html: srcDoc, baseUrl: "about:blank" }}
             originWhitelist={["about:*", "data:*"]}
             javaScriptEnabled
@@ -182,7 +188,7 @@ export function RubatoHtmlPreviewBlock(props: {
             setSupportMultipleWindows={false}
             onShouldStartLoadWithRequest={(req) => allowIsolatedPreviewUrl(req.url)}
             style={[styles.webview, { backgroundColor: surfaceBg }]}
-          />
+          /> : null}
         </View>
       </Modal>
     </>

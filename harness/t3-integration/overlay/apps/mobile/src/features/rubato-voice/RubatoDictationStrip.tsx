@@ -65,11 +65,11 @@ function WaveBar(props: { readonly history: SharedValue<ReadonlyArray<number>>; 
     // The left end fades out, as the strip's does.
     const edge = Math.min(1, (index + 1) / 6);
     return {
-      height: quiet ? 2 : Math.max(5, Math.min(WAVE_HEIGHT, level * WAVE_HEIGHT * 1.15)),
+      transform: [{ scaleY: (quiet ? 2 : Math.max(5, Math.min(WAVE_HEIGHT, level * WAVE_HEIGHT * 1.15))) / WAVE_HEIGHT }],
       opacity: (quiet ? 0.35 : 0.85) * edge,
     };
   });
-  return <Animated.View className="rounded-full bg-foreground" style={[{ width: 2, marginRight: SPACING - 2 }, style]} />;
+  return <Animated.View className="rounded-full bg-foreground" style={[{ width: 2, height: WAVE_HEIGHT, marginRight: SPACING - 2 }, style]} />;
 }
 
 /** The microphone gliding left: bars for sound, dots for quiet. `sampling` is whether it is read at all. */
@@ -85,14 +85,12 @@ function GlidingWaveform(props: { readonly audioLevels: SharedValue<ReadonlyArra
   useFrameCallback((frame) => {
     "worklet";
     elapsed.value += frame.timeSincePreviousFrame ?? 16;
-    let next: number[] | null = null;
-    while (elapsed.value >= STEP) {
-      elapsed.value -= STEP;
-      const levels = audioLevels.value;
-      const level = sampling.value ? (levels[levels.length - 1] ?? 0) : 0;
-      next = [...(next ?? history.value).slice(1), level];
-    }
-    if (next !== null) history.value = next;
+    const count = Math.min(HISTORY, Math.floor(elapsed.value / STEP));
+    if (!count) return;
+    elapsed.value %= STEP;
+    const levels = audioLevels.value;
+    const level = sampling.value ? (levels[levels.length - 1] ?? 0) : 0;
+    history.value = history.value.slice(count).concat(Array<number>(count).fill(level));
   });
   const glide = useAnimatedStyle(() => ({ transform: [{ translateX: SPACING - (elapsed.value / STEP) * SPACING }] }));
   const onLayout = (event: LayoutChangeEvent) =>

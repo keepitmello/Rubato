@@ -267,7 +267,12 @@ export async function confirmColdCacheBeforeSend(
   if (cached && now - cached.fetchedAt <= FRESH_MS) {
     cache = cached.cache;
   } else {
-    const fetched = await fetchThreadCache(input.environmentId, input.threadId, SEND_FETCH_TIMEOUT_MS);
+    // A shared prefetch can have a longer lifetime than this send. Don't cancel it for other readers.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fetched = await Promise.race([
+      fetchThreadCache(input.environmentId, input.threadId, SEND_FETCH_TIMEOUT_MS),
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), SEND_FETCH_TIMEOUT_MS); }),
+    ]).finally(() => clearTimeout(timer));
     cache = fetched ?? cached?.cache ?? null;
   }
 

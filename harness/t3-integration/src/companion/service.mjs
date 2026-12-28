@@ -504,8 +504,14 @@ export function createCompanionService(options = {}) {
         const meeting = input?.roomOpen === true && settlementRow(env, { event: 'open', language: input.language });
         const woke = meeting && meeting.opened && !meeting.state.firstGreetingDelivered && !meeting.state.firstChatAt
           ? companion.readState(env).woke : undefined;
-        return { ...((woke?.pending === 'fresh' || woke?.at !== undefined) && { waking: true }),
-          proposals: manage.listProposals({ env }).map((item) => manage.proposalView(item, { env })) };
+        const waking = woke?.pending === 'fresh' || woke?.at !== undefined;
+        const includeClosedImages = input?.versioned !== true || input.includeClosedImages === true;
+        const result = waking ? { waking: true } : {};
+        if (input?.versioned === true) {
+          result.revision = manage.proposalRevision({ env, waking, includeClosedImages });
+          if (input.revision === result.revision) return { ...result, unchanged: true };
+        }
+        return { ...result, proposals: manage.listProposals({ env }).map(item => manage.proposalView(item, { env, includeClosedImages })) };
       }
       case 'propose': {
         // Text only: don't expose the engine's local picture file reader over HTTP.
@@ -597,6 +603,7 @@ export function createCompanionService(options = {}) {
         const sessionId = companion.readState(env).sessionId;
         const after = Number.isFinite(input.after) ? input.after : -Infinity;
         const until = Number.isFinite(input.until) ? input.until : null;
+        if (input.versioned === true) return inner.versionedSpan(sessionId, after, until, input.revision);
         return { items: sessionId ? await inner.span(sessionId, after, until) : [] };
       }
       // The kind of work the companion's tool does right now ('search', 'file', 'terminal', 'other')

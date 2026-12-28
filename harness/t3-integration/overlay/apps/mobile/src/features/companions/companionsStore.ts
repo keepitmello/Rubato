@@ -21,7 +21,7 @@ import {
   decodeCompanions,
   encodeCompanions,
   knownThreadId,
-  sameCompanionsSnapshot,
+  shareCompanions,
   type CallEffort,
   type CallVoiceModel,
   type CallVoiceModelOption,
@@ -344,7 +344,10 @@ export function refreshCompanions(environmentIds: readonly EnvironmentId[]): Pro
     answered.add(id);
     const next = environmentIds.flatMap(env => env === id ? rooms : view.companions.filter(c => c.environmentId === env));
     writeIdentities(rooms);
-    if (!sameCompanionsSnapshot(view.companions, next)) publish({ companions: next, error: null });
+    const shared = shareCompanions(view.companions, next);
+    if (shared.length !== view.companions.length || shared.some((item, i) => item !== view.companions[i])) {
+      publish({ companions: shared, error: null });
+    }
   })).then((results) => {
     if (loading?.promise !== promise) return;
     // If every request failed (or the phone was unpaired), prune the old pairing here too.
@@ -442,7 +445,10 @@ export function useCompanions(visible = true, companionId?: string, environmentI
     () => {
       const companions = stored.companions
         .filter((item) => environmentIds.includes(item.environmentId))
-        .map((item) => ({ ...item, title: entryTitle(item.id, item.macTitle) }));
+        .map((item) => {
+          const title = entryTitle(item.id, item.macTitle);
+          return title === item.title ? item : { ...item, title };
+        });
       // Only a kept companion or an answer from a currently paired Mac is evidence of a loaded roster.
       const loaded = companions.length > 0 || environmentIds.some(id => stored.answered.has(id));
       return { ...stored, companions, loaded };

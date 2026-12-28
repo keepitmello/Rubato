@@ -5,14 +5,14 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { PhoneIcon } from "lucide-react";
 
 import { useRubatoCompanion } from "../../state/rubatoCompanion";
-import { rubatoCallActions, useCallableCompanion, useRubatoCall } from "../../state/rubatoCall";
+import { rubatoCallActions, useCallableCompanion, useOnCall } from "../../state/rubatoCall";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export function RubatoCallComposerButton(props: { environmentId: EnvironmentId; threadId: string | null }) {
   const companion = useRubatoCompanion().companions.find((item) => props.threadId !== null && item.threadId === props.threadId);
   const callable = useCallableCompanion(props.environmentId, companion?.id);
-  const onCall = useRubatoCall().current !== null;
+  const onCall = useOnCall();
   if (!companion || !callable || onCall) return null;
   return (
     <Tooltip>

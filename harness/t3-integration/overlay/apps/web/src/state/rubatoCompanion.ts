@@ -1,3 +1,4 @@
+import { retainEqual, type RoomList } from "./rubatoRoomCache";
 import type { ProposalDecision, ProposalEdit } from "@t3tools/shared/rubatoProposal";
 // The companion (Segno): Settings › Companion, the rail's Segno button and the sidebar,
 // which leaves Segno's conversation out of the thread list. The files belong to the Rubato
@@ -410,7 +411,7 @@ export const rubatoCompanion = {
   decideTelegram: (env: EnvironmentId | null, id: string, decision: "approve" | "reject", text?: string, companionId = selectedCompanionId) =>
     call<{ telegram: TelegramStatus }>(env, "telegram-decide", { companionId, id, decision, ...(text === undefined ? {} : { text }) }),
   /** The task panel beside Segno's chat: leads it follows, endings not closed yet, held messages. */
-  panel: (env: EnvironmentId | null, companionId = selectedCompanionId) => call<SegnoPanel>(env, "panel", { companionId }),
+  panel: (env: EnvironmentId | null, companionId = selectedCompanionId, signal?: AbortSignal) => call<SegnoPanel>(env, "panel", { companionId }, signal),
   presentations: (env: EnvironmentId, companionId: string, signal: AbortSignal) =>
     call<RoomDelivery>(env, "presentations", { companionId }, signal),
   presentation: (env: EnvironmentId, companionId: string, key: string, signal: AbortSignal) =>
@@ -445,6 +446,9 @@ export const rubatoCompanion = {
   setIcon: (env: EnvironmentId | null, companionId: string, image: string | null) =>
     call<{ icon: CompanionAvatar | null }>(env, "set-icon", { companionId, image }),
   /** The changes it proposed, newest last. */
+  roomProposals: (env: EnvironmentId, companionId: string, signal: AbortSignal, revision?: string) =>
+    call<RoomList<CompanionProposal, "proposals"> & { waking?: boolean }>(env, "proposals",
+      { companionId, versioned: true, revision, ...(companionId === "segno" && { roomOpen: true, language: uiLanguage() }) }, signal),
   proposals: (env: EnvironmentId | null, companionId: string, signal?: AbortSignal, roomOpen = false) =>
     call<{ proposals: CompanionProposal[]; waking?: boolean }>(env, "proposals",
       { companionId, ...(roomOpen && { roomOpen, language: uiLanguage() }) }, signal),
@@ -489,12 +493,13 @@ export const rubatoCompanion = {
   live: (env: EnvironmentId | null, companionId: string, after?: number, signal?: AbortSignal) =>
     call<{ work: string | null; steps?: unknown }>(env, "live", { companionId, ...(after === undefined ? {} : { after }) }, signal),
   /** The pieces of one span: after `after`, up to and including `until` (null: up to now). */
-  innerItems: (env: EnvironmentId | null, companionId: string, after: number | null, until: number | null) =>
-    call<{ items: readonly SegnoInnerItem[] }>(env, "inner-items", {
+  innerItems: (env: EnvironmentId | null, companionId: string, after: number | null, until: number | null, signal: AbortSignal, revision?: string) =>
+    call<RoomList<SegnoInnerItem, "items">>(env, "inner-items", {
+      versioned: true, revision,
       companionId,
       ...(after === null ? {} : { after }),
       ...(until === null ? {} : { until }),
-    }),
+    }, signal),
 };
 
 /** The primary environment's id once its HTTP connection is ready; null until then. */
@@ -596,12 +601,13 @@ function refresh(env: EnvironmentId | null): Promise<void> {
         const conversationThreadIds = Array.isArray(status.conversations)
           ? await threadsOf(env, status.conversations)
           : previous?.conversationThreadIds ?? [];
-        return { ...status, ...titled(status), threadId, conversationThreadIds };
+        const next = { ...status, ...titled(status), threadId, conversationThreadIds };
+        return previous ? retainEqual(previous, next) : next;
       }));
       if (revision !== settingsRevision) return;
       const selected = companions.find(item => item.id === selectedCompanionId) ?? companions[0];
       if (selected) selectedCompanionId = selected.id;
-      publish({ status: selected ?? null, threadId: selected?.threadId ?? null, selectedId: selectedCompanionId, companions });
+      publish({ status: selected ?? null, threadId: selected?.threadId ?? null, selectedId: selectedCompanionId, companions: companions.length === view.companions.length && companions.every((item, i) => item === view.companions[i]) ? view.companions : companions });
     } catch {
       // No companion route on this server: nothing shows.
     } finally {
