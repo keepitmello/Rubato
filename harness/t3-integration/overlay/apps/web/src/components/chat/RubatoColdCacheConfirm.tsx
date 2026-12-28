@@ -101,13 +101,8 @@ export function RubatoColdCacheConfirmHost(props: { readonly threadKey: string |
   const pending = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const open = pending !== null && props.threadKey !== null && pending.threadKey === props.threadKey;
 
-  // Switching away from the thread cancels the pending confirmation cleanly.
-  useEffect(() => {
-    if (pending !== null && pending.threadKey !== props.threadKey) {
-      settleRubatoColdCacheConfirm(false);
-    }
-  }, [pending, props.threadKey]);
-
+  // Only the thread that requested the confirmation may cancel it when leaving.
+  // A side chat mounts another host alongside this one.
   useEffect(() => () => {
     if (pendingConfirm !== null && pendingConfirm.threadKey === props.threadKey) {
       settleRubatoColdCacheConfirm(false);
