@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { createSessionHost, startSessionServer } from '../src/host.mjs';
 import { SessionFiles } from '../src/session-files.mjs';
 import { SessionClient } from '../src/client.mjs';
+import { Directory } from '../src/contracts.mjs';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 
 test('text events keep their session sequence but do not rebuild the directory; lifecycle changes still publish', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'rb-directory-'));
@@ -148,4 +150,23 @@ test('the directory changes by the entries that changed, not by resending every 
   editSessionList(recording(many.slice()), many, moved);
   assert.deepEqual(written, [many[900]]);
   assert.equal(editSessionList(recording(many.slice()), many, many.map((entry) => ({ ...entry }))), false);
+});
+
+test('a direct session read does not hide a newly discovered conversation from directory subscribers', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-read-before-poll-'));
+  const host = createSessionHost({ sessionsDir: root, serverId: 'test', pollMs: 20, idleMs: null });
+  t.after(async () => { await host.close(); await rm(root, { recursive: true, force: true }); });
+  // Deliver the next timer tick after the independent read, not during fixture creation.
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  await host.start();
+  const external = await new SessionFiles(root).create({ cwd: root, title: 'From another presentation' });
+  const endpoint = host.serverServices.attachClient({});
+  t.after(() => endpoint.release());
+  const call = (member, ...args) => endpoint.invokeService({ serviceId: Directory.id, member, args }, () => {}, BACKGROUND_CONTEXT);
+  // Reading the file refreshes the index even when the transcript is too large for the requested size.
+  await assert.rejects(call('transcript', external.id, { maxBytes: 1 }), /exceeds/);
+  t.mock.timers.tick(20);
+  // The explicit list shares the in-flight poll, as it can in the socket transport.
+  assert.deepEqual((await call('list')).map(s => s.sessionId), [external.id]);
+  assert.deepEqual(host.directory.value.sessions.map(s => s.sessionId), [external.id]);
 });

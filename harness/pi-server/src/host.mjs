@@ -464,6 +464,7 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
   const probes = new Map();
   let records = [];
   let published = [];
+  let publishedListingRevision;
   let refreshing;
   let stopped = false;
   let lastThreadRequestsPollAt = -Infinity;
@@ -485,15 +486,11 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
   };
   // `touchedAt` tells a presentation how long a stored session's prompt cache can still live.
   const refresh = ({ incremental = false } = {}) => refreshing ??= (async () => {
-    if (incremental) {
-      const polled = await files.poll();
-      if (!polled.changed) return directory.value;
-      metrics.lists++;
-      records = wireDirectory(polled.records.map((item) => ({ ...item, touchedAt: files.touchedAt(item.file) ?? null })));
-      publish(); return directory.value;
-    }
+    const polled = await files.poll({ full: !incremental });
+    if (incremental && !polled.changed && polled.revision === publishedListingRevision) return directory.value;
     metrics.lists++;
-    records = wireDirectory((await files.list()).map((item) => ({ ...item, touchedAt: files.touchedAt(item.file) ?? null })));
+    records = wireDirectory(polled.records.map((item) => ({ ...item, touchedAt: files.touchedAt(item.file) ?? null })));
+    publishedListingRevision = polled.revision;
     publish(); return directory.value;
   })()
     .finally(() => { refreshing = undefined; });

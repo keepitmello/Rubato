@@ -173,6 +173,7 @@ export class SessionFiles {
   #rootFiles = new Set();
   #recordsByFile = new Map();
   #lastRecords;
+  #listingRevision = 0;
   constructor(root, { SessionManager, indexPath, saveIntervalMs = 30000, fullScanIntervalMs = 600000, onError = () => {} } = {}) {
     if (!path.isAbsolute(root)) throw new TypeError('sessionsDir must be absolute');
     if (indexPath !== undefined && !path.isAbsolute(indexPath)) throw new TypeError('indexPath must be absolute');
@@ -285,8 +286,11 @@ export class SessionFiles {
     this.#stopWatch();
     await this.flush();
   }
+  #fullScan() {
+    return this.#refreshing ??= this.#scan().finally(() => { this.#refreshing = undefined; });
+  }
   async list() {
-    const records = await (this.#refreshing ??= this.#scan().finally(() => { this.#refreshing = undefined; }));
+    const records = await this.#fullScan();
     // Callers must not mutate cached metadata or a concurrent caller's result.
     return records.map((record) => ({ ...record }));
   }
@@ -296,30 +300,33 @@ export class SessionFiles {
    * `.jsonl` files changed, stats only those files. Falls back to a full scan on structural
    * changes or after `fullScanIntervalMs`.
    */
-  async poll() {
+  async poll({ full = false } = {}) {
+    // A resolve/transcript call can consume watcher changes without publishing them.
+    // Return the revision of the actual rows, not just whether this poll did work.
+    const result = changed => ({ changed, revision: this.#listingRevision, records: this.#lastRecords.map(r => ({ ...r })) });
     if (this.#refreshing) {
-      const records = await this.#refreshing;
-      return { changed: true, records: records.map((record) => ({ ...record })) };
+      await this.#refreshing;
+      return result(true);
     }
     const canIncremental = this.#watching && this.#lastRecords !== undefined && !this.#needsFullScan
       && (Date.now() - this.#lastFullScanAt) < this.#fullScanIntervalMs;
-    if (!canIncremental) {
-      const records = await this.list();
-      return { changed: true, records };
+    if (full || !canIncremental) {
+      await this.#fullScan();
+      return result(true);
     }
     // Single stat on the root dir catches hardlink unlinks / creations even if macOS FSEvents drops them.
     if (this.#canonicalRoot) {
       const rootInfo = await stat(this.#canonicalRoot, { bigint: true }).catch(() => undefined);
       if (!rootInfo) {
-        const records = await this.list();
-        return { changed: true, records };
+        await this.#fullScan();
+        return result(true);
       }
       if (rootInfo.mtimeNs !== this.#rootMtimeNs) {
         this.#rootMtimeNs = rootInfo.mtimeNs;
         const entries = await readdir(this.#canonicalRoot, { withFileTypes: true }).catch(() => undefined);
         if (!entries) {
-          const records = await this.list();
-          return { changed: true, records };
+          await this.#fullScan();
+          return result(true);
         }
         const currentRootFiles = new Set();
         for (const entry of entries) {
@@ -336,14 +343,14 @@ export class SessionFiles {
       }
     }
     if (this.#dirtyFiles.size === 0) {
-      return { changed: false, records: this.#lastRecords.map((record) => ({ ...record })) };
+      return result(false);
     }
     let changed = false;
-    const records = await (this.#refreshing ??= this.#incrementalScan().then((res) => {
+    await (this.#refreshing ??= this.#incrementalScan().then((res) => {
       changed = res.changed;
       return res.records;
     }).finally(() => { this.#refreshing = undefined; }));
-    return { changed, records: records.map((record) => ({ ...record })) };
+    return result(changed);
   }
   /**
    * When the file was last written, as the latest scan saw it (epoch ms). Pi's listing has
@@ -406,6 +413,7 @@ export class SessionFiles {
     if (!changed) return { changed: false, records: this.#lastRecords };
     this.#scheduleSave();
     const sorted = [...this.#recordsByFile.values()].sort(newestFirst);
+    this.#listingRevision++;
     this.#lastRecords = sorted;
     return { changed: true, records: sorted };
   }
@@ -453,6 +461,7 @@ export class SessionFiles {
     this.#scheduleSave();
     const sorted = result.sort(newestFirst);
     this.#recordsByFile = new Map(sorted.map((item) => [item.file, item]));
+    if (sorted.length !== this.#lastRecords?.length || sorted.some((row, i) => row !== this.#lastRecords[i])) this.#listingRevision++;
     this.#lastRecords = sorted;
     this.#dirtyFiles.clear();
     this.#needsFullScan = false;
