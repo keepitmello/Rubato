@@ -163,3 +163,19 @@ test('mobile splash screen centres the rounded glass icon on Ocean light/dark ca
     assert.ok(!edited.includes('welcome-light.png') && !edited.includes('welcome-dark.png'), 'upstream welcome splash PNGs removed');
   }
 });
+
+test('an edit rewinds only for a replacement going to the phone outbox', {skip: !process.env.T3_SOURCE}, async () => {
+  const pin = JSON.parse(await readFile(new URL('../upstream.json', import.meta.url), 'utf8'));
+  const path = 'apps/mobile/src/state/use-thread-composer-state.ts';
+  const original = execFileSync('git', ['-C', process.env.T3_SOURCE, 'show', `${pin.upstreamCommit}:${path}`], {encoding: 'utf8'});
+  const composer = mobileEdits[path].reduce((text, [anchor, addition, mode]) =>
+    text.replace(anchor, mode === 'replace' ? addition : addition + anchor), original);
+  const send = composer.slice(composer.indexOf('const onSendMessage ='));
+  const rewind = send.indexOf('await rewindBeforeSend(');
+  const enqueue = send.indexOf('const enqueuePromise = enqueueThreadOutboxMessage(');
+  assert.ok(rewind > 0 && rewind < enqueue, 'rewind before enqueueing the replacement');
+  for (const gate of ['if (contextBlockReason)', 'if (sideChatCommand)', 'if (modelUnavailable) {', 'if (feedbackCommand)', 'if (response === "responded")', 'if (!confirmed) return null;']) {
+    const at = send.indexOf(gate);
+    assert.ok(at >= 0 && at < rewind, `must not rewind before ${gate}`);
+  }
+});
