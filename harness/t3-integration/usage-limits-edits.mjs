@@ -28,6 +28,8 @@ export const usageLimitsOverlays = [
   'apps/server/src/usage/RubatoUsageLimits.ts',
   'apps/server/src/usage/RubatoUsageLimits.test.ts',
   'apps/web/src/components/usage/RubatoUsagePoolSection.tsx',
+  'apps/web/src/components/usage/rubatoUsageEnvironmentFilter.ts',
+  'apps/web/src/components/usage/rubatoUsageEnvironmentFilter.test.ts',
   'apps/web/src/components/usage/rubatoUsageLayout.ts',
   'apps/web/src/components/usage/rubatoUsageLayout.test.ts',
   'packages/shared/src/rubatoUsageLayout.ts',
@@ -63,6 +65,23 @@ const PACE_TICK_NEW = [
 ].join('\n');
 
 export const usageLimitsEdits = {
+  'apps/web/src/components/usage/UsagePage.tsx': [
+    [
+      '} from "./usagePagePreferences";\n',
+      '} from "./usagePagePreferences";\nimport { readSavedUsageEnvironmentIds, saveUsageEnvironmentIds } from "./rubatoUsageEnvironmentFilter";\n',
+      'replace',
+    ],
+    [
+      '  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =\n    useState<ReadonlySet<EnvironmentId> | null>(null);',
+      '  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =\n    useState<ReadonlySet<EnvironmentId> | null>(readSavedUsageEnvironmentIds);',
+      'replace',
+    ],
+    [
+      '            onSelectionChange={setSelectedEnvironmentIds}',
+      '            onSelectionChange={(next) => {\n              setSelectedEnvironmentIds(next);\n              saveUsageEnvironmentIds(next);\n            }}',
+      'replace',
+    ],
+  ],
   'apps/web/src/components/usage/UsageLimitsPooled.tsx': [
     ['} from "./UsageLimits";\n', '} from "./UsageLimits";\nimport { paceForecast } from "@t3tools/shared/rubatoUsagePace";\nimport { PACE_TICK, PaceForecastLine, RubatoPoolSection, SegmentNameHeader, SegmentWeightRow } from "./RubatoUsagePoolSection";\nimport { useRubatoUsageLayout } from "./rubatoUsageLayout";\nimport { useRubatoUsageAccountPrefs } from "./rubatoUsageWeights";\n', 'replace'],
     [PACE_TICK_OLD, PACE_TICK_NEW, 'replace'],
