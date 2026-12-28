@@ -222,15 +222,16 @@ export function RubatoSegnoPanel({
       </div>
     </aside>
   );
-  if (!isOverlay) return panel;
   return (
     <>
-      <div
-        aria-hidden="true"
-        data-rubato-segno-panel-backdrop=""
-        onClick={onClose}
-        className="absolute inset-0 z-25 bg-foreground/15 backdrop-blur-[1px] [-webkit-app-region:no-drag]"
-      />
+      {isOverlay ? (
+        <div
+          aria-hidden="true"
+          data-rubato-segno-panel-backdrop=""
+          onClick={onClose}
+          className="absolute inset-0 z-25 bg-foreground/15 backdrop-blur-[1px] [-webkit-app-region:no-drag]"
+        />
+      ) : null}
       {panel}
     </>
   );

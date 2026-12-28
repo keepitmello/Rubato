@@ -7,7 +7,7 @@
 // the app has one (RubatoSegnoSpace.css), and the chat, the composer and the panel stay opaque.
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRightIcon, ChevronRightIcon, CircleAlertIcon, ImageIcon, ImageOffIcon, ListChecksIcon, NotebookTextIcon, SearchIcon, XIcon } from "lucide-react";
-import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { Activity, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
@@ -605,17 +605,18 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
         <div className="absolute top-[3.4rem] right-3 z-20 flex gap-1.5">{roomControls}</div>
       )}
     </div>
-    {layout.panelMode !== "closed" ? (
+    {/* Preserve unsent answers across resizes without polling the hidden panel. */}
+    <Activity mode={layout.panelMode === "closed" ? "hidden" : "visible"}>
       <RubatoSegnoPanel
         environmentId={environmentId}
         companionId={companionId}
         companionTitle={identity.title}
         threadId={choice?.threadId ?? null}
-        mode={layout.panelMode}
+        mode={layout.panelMode === "overlay" ? "overlay" : "docked"}
         width={layout.panelMode === "docked" ? layout.panelWidth : undefined}
         onClose={closeRecordsPanel}
       />
-    ) : null}
+    </Activity>
     </div>
     </CompanionHeaderActionsSlotContext.Provider>
     </CompanionOverlayHostContext.Provider>
