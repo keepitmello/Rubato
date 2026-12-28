@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+// @vitest-environment jsdom
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -106,4 +108,27 @@ describe("RubatoColdCacheConfirm", () => {
     expect(text).toContain("42k");
     expect(text).not.toContain("%");
   });
+});
+
+it.each(["main", "side"])("a cold send from %s stays open with both chats mounted", async (owner) => {
+  const pane = document.createElement("div");
+  const root = createRoot(pane);
+  const render = (main: string, side: string) => act(async () => {
+    root.render(<><RubatoColdCacheConfirmHost threadKey={main} /><RubatoColdCacheConfirmHost threadKey={side} /></>);
+  });
+  const request = () => confirmRubatoColdCacheSend({ threadKey: owner, cache: coldCache, contextWindow: null });
+  try {
+    await render("main", "side");
+    let decision!: Promise<boolean>;
+    await act(async () => { decision = request(); });
+    expect(pane.querySelectorAll("[data-cold-cache-dialog]")).toHaveLength(1);
+    await act(async () => { pane.querySelector<HTMLButtonElement>('[data-cold-cache-action="send"]')!.click(); });
+    await expect(decision).resolves.toBe(true);
+
+    await act(async () => { decision = request(); });
+    await render(owner === "main" ? "next" : "main", owner === "side" ? "next" : "side");
+    await expect(decision).resolves.toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
