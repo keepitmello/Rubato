@@ -448,8 +448,14 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
     await check(source);
     if (downloading) await downloading;
     // A version the last download failed on gets one more try here.
-    if (state.phase !== "downloaded" && state.availableVersion !== null && isNewer(state.availableVersion)) {
-      await download(state.availableVersion);
+    const offered = state.availableVersion;
+    if (offered !== null && isNewer(offered) && state.downloadedVersion !== offered) {
+      await download(offered);
+      // A failed newer download leaves the previous release ready for a manual install.
+      // The phone requested the newest release, not a restart into that older one.
+      if (state.downloadedVersion !== offered) {
+        return { accepted: false, reason: state.message ?? "The requested update is not ready.", state };
+      }
     }
     if (state.phase === "downloaded") return install(source);
     if (state.phase === "up-to-date")
