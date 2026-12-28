@@ -26,16 +26,29 @@ const WINDOW_MINS = { "5h": 5 * 60, weekly: 7 * 24 * 60 };
 // Upstream T3's name, so a later pin bump keeps the same folder.
 const USAGE_HOME = "usage-home";
 const TOKEN_FILE = "antigravity-oauth-token";
+const TOKEN_FILES = [
+  "antigravity-oauth-token-unified",
+  "antigravity-oauth-token-unified-session",
+  TOKEN_FILE,
+];
+const PRIMARY_TOKEN_FILES = new Set(["antigravity-oauth-token-unified", TOKEN_FILE]);
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
 
 /** Where a profile's usage home lives, and where its last answer is kept. */
 export function agyUsagePaths({ profileDirectory, home = homedir() } = {}) {
   if (!profileDirectory) return { home: undefined, cache: join(home, ".rubato", "agy-usage.json") };
   const usageHome = join(profileDirectory, USAGE_HOME);
+  const sourceDir = join(profileDirectory, "antigravity-acp");
+  const usageDir = join(usageHome, ".gemini", "antigravity-cli");
   return {
     home: usageHome,
-    token: join(profileDirectory, "antigravity-acp", TOKEN_FILE),
-    usageToken: join(usageHome, ".gemini", "antigravity-cli", TOKEN_FILE),
+    token: join(sourceDir, TOKEN_FILE),
+    usageToken: join(usageDir, TOKEN_FILE),
+    tokenPairs: TOKEN_FILES.map((name) => ({
+      name,
+      source: join(sourceDir, name),
+      target: join(usageDir, name),
+    })),
     cache: join(usageHome, "rubato-usage.json"),
   };
 }
@@ -94,16 +107,19 @@ export function agyUsageWindows(stdout) {
 /** Copies the profile's current sign-in into its usage home; false when it has none. */
 async function copySignIn(paths) {
   await mkdir(dirname(paths.usageToken), { recursive: true, mode: 0o700 });
-  try {
-    await copyFile(paths.token, paths.usageToken);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-    // Signed out: an older account's copy must not answer for this profile.
-    await rm(paths.usageToken, { force: true });
-    return false;
+  let copiedPrimary = false;
+  for (const pair of paths.tokenPairs ?? [{ name: TOKEN_FILE, source: paths.token, target: paths.usageToken }]) {
+    try {
+      await copyFile(pair.source, pair.target);
+      await chmod(pair.target, 0o600).catch(() => undefined);
+      if (PRIMARY_TOKEN_FILES.has(pair.name)) copiedPrimary = true;
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      // Signed out or migrated token filename: never leave a stale copy behind.
+      await rm(pair.target, { force: true });
+    }
   }
-  await chmod(paths.usageToken, 0o600).catch(() => undefined);
-  return true;
+  return copiedPrimary;
 }
 
 function usageEnvironment(env, usageHome) {
@@ -208,5 +224,10 @@ export function readAgyUsage({
 /** After a sign-in or sign-out the kept answer and copy belong to the previous account. */
 export async function forgetAgyUsage({ profileDirectory, home = homedir() } = {}) {
   const paths = agyUsagePaths({ profileDirectory, home });
-  await Promise.all([paths.cache, paths.usageToken].filter(Boolean).map((file) => rm(file, { force: true })));
+  const targets = [
+    paths.cache,
+    paths.usageToken,
+    ...(paths.tokenPairs?.map((pair) => pair.target) ?? []),
+  ].filter(Boolean);
+  await Promise.all([...new Set(targets)].map((file) => rm(file, { force: true })));
 }

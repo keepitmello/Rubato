@@ -182,6 +182,8 @@ export const SESSION_ALWAYS_LOAD = resolveAgyAlwaysLoad({ isSession: true, nativ
 
 const SHARED_APPDATA_ENTRIES = Object.freeze([
   'antigravity-oauth-token',
+  'antigravity-oauth-token-unified',
+  'antigravity-oauth-token-unified-session',
   'installation_id',
   'settings.json',
   'mcp',
@@ -189,7 +191,11 @@ const SHARED_APPDATA_ENTRIES = Object.freeze([
   'bin',
   'builtin',
 ]);
-const AUTH_TOKEN_ENTRIES = new Set(['antigravity-oauth-token']);
+const AUTH_TOKEN_ENTRIES = new Set([
+  'antigravity-oauth-token',
+  'antigravity-oauth-token-unified',
+  'antigravity-oauth-token-unified-session',
+]);
 const STALE_APPDATA_SLOT_MS = 14 * 24 * 60 * 60 * 1000;
 
 export class EmptyAgyModelCatalogError extends Error {

@@ -16,7 +16,10 @@ export function agySignedIn({ env, platform = process.platform, model = 'agy/che
     const { binaryPath, isolated, profileArgs } = resolveAgyTarget(model, { ...env, HOME: home }, platform);
     if (!existsSync(binaryPath)) return false;
     const profile = isolated ? path.join(profileArgs[1], 'antigravity-acp') : path.join(home, '.gemini', 'antigravity-cli');
-    if (existsSync(path.join(profile, 'antigravity-oauth-token'))) return true;
+    if (
+      existsSync(path.join(profile, 'antigravity-oauth-token-unified')) ||
+      existsSync(path.join(profile, 'antigravity-oauth-token'))
+    ) return true;
     if (isolated) return false;
     const recent = JSON.parse(readFileSync(path.join(home, '.rubato', 'agy-usage.json'), 'utf8'));
     return !recent.unavailable && Array.isArray(recent.windows) && Date.now() - Date.parse(recent.checkedAt) < 300_000;

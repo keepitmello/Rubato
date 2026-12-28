@@ -165,3 +165,20 @@ test("instances on one login share a usage key; another login does not", () => {
   assert.notEqual(agyUsageAccountKey("/state/a"), agyUsageAccountKey("/state/b"));
   assert.notEqual(agyUsageAccountKey(undefined), agyUsageAccountKey("/state/a"));
 });
+
+test("a profile signed in with agy 1.6+ unified token files is read and cleaned on forget", async () => {
+  const dir = profile({ signedIn: false });
+  writeFileSync(join(dir, "antigravity-acp", "antigravity-oauth-token-unified"), '{"token":"unified"}');
+  writeFileSync(join(dir, "antigravity-acp", "antigravity-oauth-token-unified-session"), "");
+  const { run, calls } = fakeRun();
+  const usage = await readAgyUsage({ profileDirectory: dir, env: {}, now: () => NOW, run });
+  assert.equal(calls.length, 1);
+  assert.equal(usage.windows.length, 3);
+  const copiedUnified = join(dir, "usage-home", ".gemini", "antigravity-cli", "antigravity-oauth-token-unified");
+  const copiedSession = join(dir, "usage-home", ".gemini", "antigravity-cli", "antigravity-oauth-token-unified-session");
+  assert.equal(readFileSync(copiedUnified, "utf8"), '{"token":"unified"}');
+  assert.equal(existsSync(copiedSession), true);
+  await forgetAgyUsage({ profileDirectory: dir });
+  assert.equal(existsSync(copiedUnified), false);
+  assert.equal(existsSync(copiedSession), false);
+});

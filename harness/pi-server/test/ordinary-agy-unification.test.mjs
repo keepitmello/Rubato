@@ -1008,6 +1008,18 @@ test('concurrent sessions get isolated app-data slots, link shared auth, migrate
   await assertSharedFile(path.join(slotB.slotDir, 'antigravity-oauth-token'), path.join(canonical, 'antigravity-oauth-token'));
   assert.equal(await lstat(path.join(slotA.slotDir, 'conversations', 'legacy-sid.db')).then(() => true, () => false), false, 'never copies internal AGY SQLite databases');
 
+  // agy 1.6+ unified file token storage (used on headless Linux without org.freedesktop.secrets)
+  await writeFile(path.join(canonical, 'antigravity-oauth-token-unified'), 'unified-tok-456');
+  await writeFile(path.join(canonical, 'antigravity-oauth-token-unified-session'), '');
+  const slotUnified = await prepareAgyAppDataSlot({ account: { profile, isolated: true }, geminiDir, slotId: 'thread-unified' });
+  await assertSharedFile(path.join(slotUnified.slotDir, 'antigravity-oauth-token-unified'), path.join(canonical, 'antigravity-oauth-token-unified'));
+  await assertSharedFile(path.join(slotUnified.slotDir, 'antigravity-oauth-token-unified-session'), path.join(canonical, 'antigravity-oauth-token-unified-session'));
+  await rm(path.join(canonical, 'antigravity-oauth-token-unified'));
+  await rm(path.join(canonical, 'antigravity-oauth-token-unified-session'));
+  await prepareAgyAppDataSlot({ account: { profile, isolated: true }, geminiDir, slotId: 'thread-unified' });
+  assert.equal(await lstat(path.join(slotUnified.slotDir, 'antigravity-oauth-token-unified')).then(() => true, () => false), false, 'removes stale unified token on sign-out');
+  assert.equal(await lstat(path.join(slotUnified.slotDir, 'antigravity-oauth-token-unified-session')).then(() => true, () => false), false, 'removes stale unified session marker on sign-out');
+
   // Speed Index + isolated /system-prompt verification against fake ACP peer
   const peer = path.join(root, 'peer.mjs');
   await writeFile(peer, `
