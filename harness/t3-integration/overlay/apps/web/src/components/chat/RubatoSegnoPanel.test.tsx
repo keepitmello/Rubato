@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
-const sent = vi.hoisted(() => ({ calls: [] as Array<{ text: string; itemId?: string }>, prompts: [] as unknown[], fail: null as string | null }));
+const sent = vi.hoisted(() => ({ calls: [] as Array<{ text: string; itemId?: string }>, prompts: [] as unknown[], draft: "", fail: null as string | null }));
 const view = {
   id: "segno",
   title: "Segno",
@@ -52,7 +52,10 @@ vi.mock("../../state/rubatoSegnoMemory", () => ({
   }),
 }));
 vi.mock("../../composerDraftStore", () => ({
-  useComposerDraftStore: { getState: () => ({ setPrompt: (ref: unknown, text: string) => sent.prompts.push({ ref, text }) }) },
+  useComposerDraftStore: { getState: () => ({
+    getComposerDraft: (ref: { threadId: string }) => ref.threadId === "segno-thread" ? { prompt: sent.draft } : null,
+    setPrompt: (ref: unknown, text: string) => sent.prompts.push({ ref, text }),
+  }) },
 }));
 vi.mock("../ChatMarkdown", () => ({ default: ({ text }: { text: string }) => <p data-testid="markdown">{text}</p> }));
 
@@ -64,6 +67,7 @@ beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   sent.calls = [];
   sent.prompts = [];
+  sent.draft = "";
   sent.fail = null;
   host = document.createElement("div");
   document.body.append(host);
@@ -134,6 +138,17 @@ it("puts a memory line in the composer as a change request instead of writing it
   expect(rows[1]!.textContent).toContain("Between us");
   await click(rows[0]!);
   expect(sent.prompts).toEqual([{ ref: expect.objectContaining({ threadId: "segno-thread" }), text: "> 맡길 땐 끝까지 맡긴다.\n\n" }]);
+  expect(sent.calls).toEqual([]);
+});
+
+it("keeps the unsent room draft when a status-board row is quoted", async () => {
+  sent.draft = "Keep my pending message:\n  indented text  ";
+  await mount();
+  await click(host.querySelector("[data-rubato-segno-status] button"));
+  expect(sent.prompts).toEqual([{
+    ref: expect.objectContaining({ threadId: "segno-thread" }),
+    text: sent.draft + "\n\n> " + view.status.sections[0]!.items[0]!.text + "\n\n",
+  }]);
   expect(sent.calls).toEqual([]);
 });
 

@@ -131,7 +131,10 @@ export function RubatoSegnoPanel({
     (line: string) => {
       if (environmentId === null || threadId === null) return;
       const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));
-      useComposerDraftStore.getState().setPrompt(ref, changeRequestText(line, ""));
+      const store = useComposerDraftStore.getState();
+      const draft = store.getComposerDraft(ref)?.prompt ?? "";
+      const quote = changeRequestText(line, "");
+      store.setPrompt(ref, draft ? `${draft}\n\n${quote}` : quote);
       window.requestAnimationFrame(() =>
         document.querySelector<HTMLElement>('[data-rubato-segno-chat] [contenteditable="true"]')?.focus(),
       );
