@@ -205,6 +205,9 @@ export class SessionFiles {
         const first = parts[0];
         if (first && first.endsWith(ARTIFACTS_SUFFIX)) return;
         if (parts.length > 2) return;
+        // Rotated segments share the live session ID; only the sibling live file belongs in the directory.
+        if (parts.length === 2 && first.endsWith(ARCHIVE_SUFFIX) &&
+            this.#rootFiles.has(path.join(canonicalRoot, first.slice(0, -ARCHIVE_SUFFIX.length) + '.jsonl'))) return;
         const base = parts[parts.length - 1];
         if (base && base.startsWith('.')) return;
         if (filename.endsWith('.jsonl')) {
