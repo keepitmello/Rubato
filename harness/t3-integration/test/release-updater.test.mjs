@@ -371,6 +371,28 @@ test("a phone update never installs an older cached release after the newer down
   assert.equal(calls.quitAndInstall.length, 1);
 });
 
+test("a phone update does not install the cached release when the PC cannot check the feed", async () => {
+  const { updater, fake, calls, events } = makeUpdater({ platform: 'win32' });
+  updater.start();
+  await updater.check('startup'); // PC has 0.1.48 ready. The phone separately offered 0.1.49.
+  fake.latest = '0.1.49';
+  fake.checkError = new Error('feed is unavailable');
+
+  const failed = await updater.updateNow('phone');
+  assert.equal(failed.accepted, false);
+  assert.match(failed.reason, /feed is unavailable/);
+  assert.equal(failed.state.phase, 'downloaded', 'the local installer remains available for an explicit restart');
+  assert.equal(failed.state.downloadedVersion, '0.1.48');
+  assert.equal(calls.quitAndInstall.length, 0);
+  assert.deepEqual(events, [], 'the failed remote check must not drain the engine');
+
+  fake.checkError = null;
+  const recovered = await updater.updateNow('phone');
+  assert.equal(recovered.accepted, true);
+  assert.deepEqual(events, ['prepare', 'record:0.1.49']);
+  assert.equal(calls.quitAndInstall.length, 1);
+});
+
 test('Windows constrained hardware postpones only background discovery', async () => {
   const { releaseStartupDelay, RUBATO_RELEASE_STARTUP_DELAY_MS } = await import('../overlay/apps/desktop/src/updates/RubatoReleaseUpdater.ts');
   const gib = 1024 ** 3;
