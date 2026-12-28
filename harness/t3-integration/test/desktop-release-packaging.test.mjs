@@ -28,7 +28,7 @@ import {
   RUBATO_PRODUCT_NAME,
   RUBATO_PUBLISH_CONFIG,
 } from "../packaging/electron-builder.rubato.mjs";
-import { callAssets, CALL_VENDOR, verifyCallAsset } from "../packaging/call-runtime.mjs";
+import { callAssets, callBundledBinaries, CALL_VENDOR, verifyCallAsset } from "../packaging/call-runtime.mjs";
 import { verifyDesktopPackage } from "../packaging/verify-desktop-package.mjs";
 import {
   applyRubatoBuiltClientIcons,
@@ -101,7 +101,7 @@ const FAKE_BACKEND_ASAR = makeMinimalAsar({
 
 async function fakeCallRuntime(scratch, target) {
   const dir = path.join(scratch, `runtime-${target}`);
-  for (const { binary } of callAssets[target]) {
+  for (const { binary } of callBundledBinaries(target)) {
     const file = path.join(dir, binary);
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, `${target}:${binary}`, { mode: 0o755 });
@@ -418,7 +418,7 @@ test("stage-rubato-bundle: stages full Resources/rubato layout for desktop and W
       assert.equal(bundle.platform, nativeTarget.split("-")[0]);
       assert.equal(CALL_VENDOR, "harness/companion/call-agent/vendor");
       const files = [target === "win32-x64" ? "livekit/livekit-server.exe" : "livekit/livekit-server"];
-      if (target === "darwin-arm64") files.push("node/node");
+      if (target === "darwin-arm64") files.push("node/node", "macos-stt/rubato-macos-stt");
       for (const binary of files) {
         const rel = `${CALL_VENDOR}/${binary}`;
         assert.equal(shouldStripPath(rel, bundle.platform, bundle.arch), false);
@@ -603,9 +603,10 @@ test("verify-desktop-package: validates macOS .app and Windows win-unpacked and 
     const vendor = path.join(macRes, "rubato", CALL_VENDOR);
     await rm(path.join(vendor, "livekit/livekit-server"));
     await writeFile(path.join(vendor, "node/node"), "");
+    await rm(path.join(vendor, "macos-stt/rubato-macos-stt"));
     const badRuntime = await verifyDesktopPackage({ appPath: macApp, target: "darwin-arm64" });
     assert.equal(badRuntime.ok, false);
-    for (const binary of ["livekit/livekit-server", "node/node"]) {
+    for (const binary of ["livekit/livekit-server", "node/node", "macos-stt/rubato-macos-stt"]) {
       assert.ok(badRuntime.errors.includes(`Missing or empty call runtime: ${CALL_VENDOR}/${binary}`));
     }
 

@@ -16,8 +16,11 @@ export interface VoiceSettingsStatus {
   readonly gatewayUrl?: string | null;
   readonly model: string | null;
   readonly defaultModel: string;
-  readonly liveProvider?: "auto" | "elevenlabs" | "openai";
-  readonly effectiveLiveProvider?: "elevenlabs" | "openai";
+  readonly liveProvider?: "auto" | "elevenlabs" | "openai" | "macos";
+  readonly effectiveLiveProvider?: "elevenlabs" | "openai" | "macos";
+  readonly macosSpeech?: {
+    readonly supported: boolean;
+  };
   readonly apiKey: {
     /** "settings": saved here. "environment": OPENAI_API_KEY of the app. */
     readonly source: "settings" | "environment" | null;
@@ -45,7 +48,7 @@ export const rubatoVoiceSettings = {
   saveApiKey: (env: EnvironmentId | null, openaiApiKey: string | null) => call(env, "save", { openaiApiKey }),
   saveElevenLabsApiKey: (env: EnvironmentId | null, elevenlabsApiKey: string | null) =>
     call(env, "save", { elevenlabsApiKey }),
-  saveLiveProvider: (env: EnvironmentId | null, liveProvider: "auto" | "elevenlabs" | "openai") =>
+  saveLiveProvider: (env: EnvironmentId | null, liveProvider: "auto" | "elevenlabs" | "openai" | "macos") =>
     call(env, "save", { liveProvider }),
   saveModel: (env: EnvironmentId | null, model: string) => call(env, "save", { model }),
   /** `null` goes back to this Mac's languages. */

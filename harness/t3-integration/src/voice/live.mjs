@@ -121,8 +121,10 @@ export async function mintLiveTranscription({
   ...session
 } = {}) {
   const clientSupportsElevenLabs = Array.isArray(supportedProviders) && supportedProviders.includes('elevenlabs');
+  // macOS on-device STT runs server-side inside call-agent; browser/mobile composer dictation falls back to auto.
+  const cloudProvider = provider === 'elevenlabs' || provider === 'openai' ? provider : 'auto';
   // Clients that did not advertise ElevenLabs can only open an OpenAI socket.
-  let liveProvider = clientSupportsElevenLabs ? provider : 'openai';
+  let liveProvider = clientSupportsElevenLabs ? cloudProvider : 'openai';
   const wantsElevenLabs = liveProvider !== 'openai';
   const useGateway = !apiKey && typeof gatewayUrl === 'string' && gatewayUrl.trim() !== '';
 

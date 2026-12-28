@@ -9,11 +9,11 @@ so a call sounds like the companion and says only what it said.
 caller ─ audio ─▶ LiveKit server (local)
                      │
                      ▼
-               call worker (agent.mjs)
-               ├ end of turn: local VAD + turn detector v1 (local v1-mini fallback)
-               ├ transcription: ElevenLabs scribe_v3_live default (OpenAI gpt-live-transcribe fallback)
-               ├ words: the companion's session, sentence by sentence (bridge.mjs)
-               └ voice: Fish Audio with the companion's voice-reply settings
+                call worker (agent.mjs)
+                ├ end of turn: local VAD + turn detector v1 (local v1-mini fallback)
+                ├ transcription: ElevenLabs scribe_v3_live default (OpenAI fallback, or macOS on-device Speech)
+                ├ words: the companion's session, sentence by sentence (bridge.mjs)
+                └ voice: Fish Audio with the companion's voice-reply settings
 ```
 
 ## Run
@@ -81,6 +81,22 @@ list of names and terms the person says often, go to transcription as hints.
 Voice replies and calls use a personal Fish key when available. Live transcription likewise
 prefers personal keys for the selected providers. Each uses the built-in Rubato AI gateway
 when its key is missing, unless `RUBATO_AI_GATEWAY_URL=off`.
+
+### macOS on-device transcription (`liveProvider: "macos"`)
+
+On macOS, setting `liveProvider` to `"macos"` in `~/.rubato/voice.json` (or `RUBATO_CALL_STT_PROVIDER=macos`
+for calls only) switches call transcription to Apple's on-device Speech framework via the native helper
+(`macos-stt/main.swift`, bundled at `vendor/macos-stt/rubato-macos-stt`). No call audio is sent to cloud
+STT providers and no ElevenLabs/OpenAI key is required.
+
+- On macOS 26+ when compiled with the macOS 26 SDK (such as Rubato's `macos-26` release builds), the helper
+  prefers Apple's official `SpeechAnalyzer` / `SpeechTranscriber` streaming engine when the requested
+  locale's on-device model is installed.
+- On macOS 13.5–15 (or when compiled with an older local SDK such as macOS 15.4), it falls back cleanly to
+  Apple's official `SFSpeechRecognizer` with `requiresOnDeviceRecognition = true`.
+- Local builds can compile the helper with `node harness/companion/call-agent/macos-stt/build.mjs` and
+  override its path with `RUBATO_MACOS_STT_BIN`.
+- Composer dictation in the web/mobile UI still uses cloud live tokens (`auto`) when `liveProvider` is `"macos"`.
 
 The page offers each companion's voice-reply setting first, then other engines to compare by ear,
 all in the companion's own voice: Fish `s2.1-pro` and `drama-3`, and ElevenLabs `eleven_v4_turbo`

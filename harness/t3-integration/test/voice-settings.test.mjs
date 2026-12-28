@@ -139,3 +139,20 @@ test('a browser upload without a filename header is named after its content type
   assert.equal(cancelled.status, 200);
   assert.equal((await cancelled.json()).status, 'cancelled');
 });
+
+test('liveProvider accepts macos, persists it, and reports macOS Speech platform capability', async () => {
+  const configPath = tempConfig();
+  const saved = await (await handleVoiceSettingsRequest(
+    settingsRequest('save', { liveProvider: 'macos' }),
+    { configPath, env: {} },
+  )).json();
+  assert.equal(saved.liveProvider, 'macos');
+  assert.equal(saved.macosSpeech.supported, process.platform === 'darwin');
+  assert.equal(saved.effectiveLiveProvider, process.platform === 'darwin' ? 'macos' : 'elevenlabs');
+
+  const reset = await (await handleVoiceSettingsRequest(
+    settingsRequest('save', { liveProvider: 'auto' }),
+    { configPath, env: {} },
+  )).json();
+  assert.equal(reset.liveProvider, 'auto');
+});

@@ -180,6 +180,10 @@ test('voice settings validate, persist, rotate and clear without returning short
   assert.equal(rotated.elevenlabsSource, 'settings');
   assert.deepEqual(rotated.languages, ['ko']);
   await assert.rejects(voice.change(ctx, 'save', { liveProvider: 'invented' }));
+  const macosSaved = await voice.change(ctx, 'save', { liveProvider: 'macos' });
+  assert.equal(macosSaved.liveProvider, 'macos');
+  const shownAfterMacos = await voice.show(ctx);
+  assert.equal(shownAfterMacos.choices.liveProvider.includes('macos'), process.platform === 'darwin');
   const cleared = await voice.change(ctx, 'save', { openaiApiKey: null });
   assert.equal(cleared.openaiSource, null);
   hidden([save, rotated, cleared, await voice.show(ctx)], openaiApiKey, elevenlabsApiKey, first, second);

@@ -15,9 +15,10 @@ import { WebSocket } from 'ws';
 import { resolveAiGatewayUrl, resolveVoiceDeviceId } from '../../t3-integration/src/voice/gateway.mjs';
 import { ELEVENLABS_LIVE_MODEL, LIVE_SECRET_TTL_SECONDS, LIVE_TRANSCRIPTION_MODEL, mintLiveTranscription } from '../../t3-integration/src/voice/live.mjs';
 import { createBridge, createSpeechBetween, cutFrom } from './bridge.mjs';
-import { readElevenLabsKey, readLiveKitCloud, readOpenAiKey, readSttProvider, resolveCompanion, voiceChoices } from './companion.mjs';
+import { readElevenLabsKey, readLiveKitCloud, readOpenAiKey, readSttProvider, readVoiceLanguages, resolveCompanion, voiceChoices } from './companion.mjs';
 import { CUE_SAMPLE_RATE, createCues, cuePcm } from './cues.mjs';
 import { AGENT_NAME } from './livekit.mjs';
+import { MACOS_STT_MODEL, MacOsStt, findMacOsSttBinary, resolveMacOsLocale } from './macos-stt.mjs';
 import { GatewayOpenAiStt } from './openai-gateway-stt.mjs';
 
 export function turnDetectorOptions(env = process.env) {
@@ -191,8 +192,30 @@ function tokenConnector(first, mint, connect) {
 
 /** Prefer eligible personal keys, with LiveKit failover when both exist. Otherwise use live dictation's gateway. */
 export async function transcriptionEngine(companion, { vad, env = process.env, wsConnect = scribeV3LiveWsConnect, fetchImpl,
-  openAiBaseURL } = {}) {
+  openAiBaseURL, macOsSttOptions } = {}) {
   const provider = readSttProvider(env);
+  if (provider === 'macos') {
+    const platform = macOsSttOptions?.platform ?? process.platform;
+    if (platform !== 'darwin') {
+      throw new Error('macOS on-device speech recognition is only supported on macOS');
+    }
+    const binary = macOsSttOptions?.binary ?? findMacOsSttBinary(env, { platform });
+    if (!binary) {
+      throw new Error('macOS speech helper binary not found (build harness/companion/call-agent/macos-stt or set RUBATO_MACOS_STT_BIN)');
+    }
+    const languages = readVoiceLanguages(env);
+    const locale = macOsSttOptions?.locale ?? resolveMacOsLocale(languages, env);
+    const macStt = new MacOsStt({
+      env,
+      platform,
+      binary,
+      locale,
+      keywords: companion.keywords,
+      ...(vad ? { vad } : {}),
+      ...macOsSttOptions,
+    });
+    return { id: `macos:${MACOS_STT_MODEL}`, fallback: null, stt: macStt };
+  }
   let elevenLabsKey = provider !== 'openai' && readElevenLabsKey(env);
   const openAiKey = provider !== 'elevenlabs' && readOpenAiKey(env);
   const openAiOptions = { model: LIVE_TRANSCRIPTION_MODEL, useRealtime: true, language: 'ko', keywords: companion.keywords,

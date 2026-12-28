@@ -54,12 +54,28 @@ export function readElevenLabsKey(env = process.env) {
   catch { return null; }
 }
 
-/** Preferred realtime transcription provider from ~/.rubato/voice.json ('auto' | 'elevenlabs' | 'openai'). */
+const VALID_CALL_STT_PROVIDERS = new Set(['auto', 'elevenlabs', 'openai', 'macos']);
+
+/**
+ * Preferred realtime transcription provider for calls: RUBATO_CALL_STT_PROVIDER override first,
+ * else ~/.rubato/voice.json liveProvider ('auto' | 'elevenlabs' | 'openai' | 'macos').
+ */
 export function readSttProvider(env = process.env) {
-  const raw = readVoiceConfig(env)?.liveProvider;
+  const raw = env.RUBATO_CALL_STT_PROVIDER ?? readVoiceConfig(env)?.liveProvider;
   if (typeof raw !== 'string') return 'auto';
   const normalized = raw.trim().toLowerCase();
-  return normalized === 'elevenlabs' || normalized === 'openai' || normalized === 'auto' ? normalized : 'auto';
+  return VALID_CALL_STT_PROVIDERS.has(normalized) ? normalized : 'auto';
+}
+
+/** Preferred dictation/call languages from ~/.rubato/voice.json, or null when unset. */
+export function readVoiceLanguages(env = process.env) {
+  const raw = readVoiceConfig(env)?.languages;
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[\s,]+/) : [];
+  const cleaned = list
+    .filter(entry => typeof entry === 'string')
+    .map(entry => entry.trim())
+    .filter(Boolean);
+  return cleaned.length ? cleaned : null;
 }
 
 /**

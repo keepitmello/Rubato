@@ -6,8 +6,8 @@ import { postRubato } from "../companions/rubatoHttp";
 const VOICE_SETTINGS_ROUTE = "/rubato/voice/settings";
 const CONNECTION_WAIT_MS = 15_000;
 
-export type VoiceLiveProvider = "auto" | "elevenlabs" | "openai";
-export const VOICE_LIVE_PROVIDERS: readonly VoiceLiveProvider[] = ["auto", "elevenlabs", "openai"];
+export type VoiceLiveProvider = "auto" | "elevenlabs" | "openai" | "macos";
+export const VOICE_LIVE_PROVIDERS: readonly VoiceLiveProvider[] = ["auto", "elevenlabs", "openai", "macos"];
 
 export interface VoiceKeyStatus {
   readonly source: "settings" | "environment" | "config-file" | null;
@@ -23,7 +23,10 @@ export interface VoiceSettingsStatus {
   readonly model: string | null;
   readonly defaultModel: string;
   readonly liveProvider?: VoiceLiveProvider;
-  readonly effectiveLiveProvider?: "elevenlabs" | "openai";
+  readonly effectiveLiveProvider?: "elevenlabs" | "openai" | "macos";
+  readonly macosSpeech?: {
+    readonly supported: boolean;
+  };
   readonly apiKey: VoiceKeyStatus;
   readonly elevenlabsApiKey?: VoiceKeyStatus;
   readonly shortcutToken: string | null;
@@ -41,9 +44,10 @@ export function toMicrophonePermission(response: {
   return response.granted ? "granted" : response.canAskAgain ? "ask" : "denied";
 }
 
-export function voiceProviderLabel(provider: VoiceLiveProvider | "elevenlabs" | "openai"): string {
+export function voiceProviderLabel(provider: VoiceLiveProvider | "elevenlabs" | "openai" | "macos"): string {
   if (provider === "elevenlabs") return "ElevenLabs";
   if (provider === "openai") return "OpenAI";
+  if (provider === "macos") return "macOS (On-Device)";
   return "Auto";
 }
 
@@ -60,6 +64,9 @@ export function voiceStatusBadge(status: Pick<VoiceSettingsStatus, "mode" | "rea
 export function voiceStatusDescription(
   status: Pick<VoiceSettingsStatus, "mode" | "effectiveLiveProvider">,
 ): string {
+  if (status.effectiveLiveProvider === "macos") {
+    return "Companion calls use macOS on-device speech recognition on your paired Mac.";
+  }
   if (status.mode === "gateway") {
     return "Built-in Rubato live dictation on your Mac. No personal API key is needed.";
   }

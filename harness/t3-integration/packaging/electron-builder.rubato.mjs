@@ -238,6 +238,8 @@ export function createRubatoBuilderConfig({
           "Rubato lets you and tools you run use the camera.",
         NSMicrophoneUsageDescription:
           "Rubato uses the microphone for voice input and companion calls.",
+        NSSpeechRecognitionUsageDescription:
+          "Rubato uses on-device speech recognition for companion calls when macOS Speech is selected.",
         NSAppleEventsUsageDescription:
           "Rubato uses Apple Events to automate macOS apps when requested.",
       },

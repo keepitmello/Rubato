@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { buildMacOsSttHelper } from "../../companion/call-agent/macos-stt/build.mjs";
 
 export const CALL_VENDOR = "harness/companion/call-agent/vendor";
 const livekit = "1.14.1";
@@ -33,6 +34,18 @@ export const callAssets = {
     binary: "node/node",
   }],
 };
+
+/** Local helper binaries compiled from Rubato source during macOS packaging. */
+export const callLocalBinaries = {
+  "win32-x64": [],
+  "wsl-x64": [],
+  "darwin-arm64": [{ binary: "macos-stt/rubato-macos-stt" }],
+};
+
+/** All call-agent vendor binaries expected in a packaged bundle for `target`. */
+export function callBundledBinaries(target) {
+  return [...(callAssets[target] ?? []), ...(callLocalBinaries[target] ?? [])];
+}
 
 export function verifyCallAsset({ url, sha256 }, data) {
   const actual = createHash("sha256").update(data).digest("hex");
@@ -76,6 +89,15 @@ export async function prepareCallRuntime(target, parent = tmpdir()) {
       }
       if (target !== "win32-x64") await chmod(dest, 0o755);
     }
+    if (target === "darwin-arm64") {
+      for (const { binary } of callLocalBinaries[target]) {
+        buildMacOsSttHelper({
+          output: path.join(vendor, binary),
+          arch: "arm64",
+          deploymentTarget: "13.5",
+        });
+      }
+    }
     return vendor;
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -85,7 +107,7 @@ export async function prepareCallRuntime(target, parent = tmpdir()) {
 if (import.meta.main) {
   const target = process.argv[2];
   const vendor = await prepareCallRuntime(target);
-  for (const { binary } of callAssets[target]) {
+  for (const { binary } of callBundledBinaries(target)) {
     execFileSync(path.join(vendor, binary), ["--version"], { stdio: "inherit", timeout: 15000 });
   }
   console.log(`RUBATO_CALL_RUNTIME_DIR=${vendor}`);
