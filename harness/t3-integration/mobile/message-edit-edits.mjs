@@ -18,9 +18,9 @@ export const mobileMessageEditEdits = {
   'apps/mobile/src/state/use-thread-composer-state.ts': [
     ['import { enqueueThreadOutboxMessage } from "./thread-outbox";\n',
       'import { rewindBeforeSend } from "../features/rubato-message-edit/beforeSend";\n'],
-    ['    const contextBlockReason = composerContextSendBlockReason(draft.context, resolve);\n',
-      '    // Rubato: a sent message under edit rewinds the conversation to just before it first\n'
-        + '    // (features/rubato-message-edit). If it cannot now, the edit stays in the composer.\n'
+    ['    onWillEnqueue?.();\n',
+      '    // Rubato: only rewind an edited message once validation and command handling\n'
+        + '    // have accepted a replacement turn for the outbox.\n'
         + '    try {\n'
         + '      await rewindBeforeSend({\n'
         + '        threadKey,\n'
