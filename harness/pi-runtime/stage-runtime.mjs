@@ -18,6 +18,11 @@ async function copyDependencyTree(source, output) {
     // copyfile fallback otherwise. -P preserves the validated symlink text;
     // -p preserves modes under restrictive umasks. This is not a hard link.
     await promisify(execFile)("/bin/cp", ["-cR", "-P", "-p", source, output]);
+  } else if (process.platform === "linux" && !process.versions.bun && !process.versions.electron) {
+    // Node's native synchronous tree copy avoids scheduling separate promise-based
+    // filesystem operations for every asset. Keep it off the caller's event loop.
+    const helper = fileURLToPath(new URL("./stage-copy.cjs", import.meta.url));
+    await promisify(execFile)(process.execPath, [helper, source, output]);
   } else {
     await cp(source, output, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
   }
