@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHook } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
@@ -329,4 +330,25 @@ test("runtime-owned files cannot escape their feature namespace or claim a packa
     await assert.rejects(stagePiRuntime({ ...input, features: [{ id: "owned", patches: [], files: [bad] }] }));
     assert.equal(existsSync(input.outputRoot), false);
   }
+});
+
+test("Linux staging doesn't schedule per-file filesystem requests on the caller for ordinary package assets", {
+  skip: process.platform !== "linux" || Boolean(process.versions.bun || process.versions.electron),
+}, async t => {
+  const input = await fixture(t);
+  const pkg = join(input.sourceRoot, "node_modules", PI_PACKAGES[0]);
+  // Count work rather than enforcing a duration that depends on runner load.
+  async function countStage(outputRoot) {
+    let requests = 0;
+    const hook = createHook({ init(_, type) { if (type === "FSREQPROMISE") requests++; } });
+    hook.enable();
+    try { await stagePiRuntime({ ...input, outputRoot }); } finally { hook.disable(); }
+    return requests;
+  }
+  const baseline = await countStage(input.outputRoot);
+  for (let i = 0; i < 96; i++) await writeFile(join(pkg, `asset-${i}.txt`), String(i));
+  const larger = join(input.parent, "larger");
+  const withAssets = await countStage(larger);
+  assert.equal(await readFile(join(larger, "node_modules", PI_PACKAGES[0], "asset-95.txt"), "utf8"), "95");
+  assert.ok(withAssets < baseline + 96, `96 regular files added ${withAssets - baseline} parent filesystem requests`);
 });
