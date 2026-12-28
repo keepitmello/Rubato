@@ -131,6 +131,8 @@ test('a launch result names its conversation even when the JSON is cut short', (
   assert.equal(launchResult('something else'), null);
   assert.equal(launchResult('Created "a" (S9) in /w; it is running.\n{"sessionId":"S9","thinking":"medium"}').effort, 'medium');
   assert.equal(launchResult('Created "a" (S9) in /w; it is running. It runs on gemini-4-neon at high effort.').effort, 'high');
+  assert.equal(launchResult('Created "a" (S9) in /w; it is running. It runs on agy/default/gemini-4-neon at off effort.\n{"sessionId":"S9","model":"agy/default/gemini-4-neon","thinking":"off"}').effort, undefined);
+  assert.equal(launchResult('Created "a" (S9) in /w; it is running. It runs on agy/default/gemini-4-neon at off effort.').effort, undefined);
   assert.equal(commitResult('Nothing changed; nothing committed.'), null);
 });
 

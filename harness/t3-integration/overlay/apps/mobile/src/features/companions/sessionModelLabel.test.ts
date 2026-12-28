@@ -7,6 +7,8 @@ describe("session activity model labels", () => {
     ["openai-codex/GPT-6.2-Sol", undefined, "6.2 sol"],
     ["rubato-agy-cli/agy-rubato-lead/Gemini 4 Neon", "medium", "Neon 4 medium"],
     ["gemini-4-neon-high", undefined, "Neon 4 high"],
+    ["agy/default/gemini-4-neon", "off", "Neon 4"],
+    ["agy/default/claude-opus-5-5", "off", "Claude Opus 5.5"],
     ["rubato-agy-cli/agy-rubato-lead/Gemini 4 Carbon", "medium", "Carbon 4 medium"],
     ["gemini-4-carbon-high", undefined, "Carbon 4 high"],
     ["rubato-agy-cli/agy-rubato-lead/Gemini Helium", "high", "Helium 4 high"],

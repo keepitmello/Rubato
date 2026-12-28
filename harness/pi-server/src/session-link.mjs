@@ -14,7 +14,7 @@ import { createAppThreadStore, finalTextOf, textOf } from './app-threads.mjs';
 import { SessionClient } from './client.mjs';
 import { FOLLOW_PREVIEW_CHARS, createFollower, writeFollowReport } from './companion-follow.mjs';
 import { externalNotice } from './external-follow.mjs';
-import { scheduledAgy } from './scheduled-agy.mjs';
+import { defaultAgyThinkingLevel, scheduledAgy } from './scheduled-agy.mjs';
 import { launchProductModel, productCatalogAliases } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { readSessionMetadata } from './session-metadata.mjs';
 import { AWAITED_WAKES_REQUEST, GOAL_PENDING_REQUEST, GOAL_RESUME_REQUEST, GOAL_START_REQUEST, PENDING_WORK_REQUEST, UI_METHODS } from './contracts.mjs';
@@ -1748,6 +1748,13 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       if (model !== undefined) {
         try { agy = scheduledAgy(model, thinking); }
         catch (error) { throw fail('invalid', error?.message ?? String(error)); }
+        if (agy && agy.thinking == null) {
+          const fallback = defaultAgyThinkingLevel(agy.model);
+          if (fallback) {
+            thinking = fallback;
+            agy = scheduledAgy(model, thinking);
+          }
+        }
       }
       // A repeated create is a second conversation, so it counts as a duplicate per folder.
       const release = admit(from, `create:${cwd}`, text, { inbound: false });
@@ -1766,8 +1773,10 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         try {
           if (agy) {
             const state = await worker.request({ type: 'get_state' });
+            // Scheduled AGY routes register with reasoning: false in Pi so state.thinkingLevel
+            // is always Pi's dummy "off"; never report that as the route's real effort.
             selected = { model: state?.model?.provider && state?.model?.id ? `${state.model.provider}/${state.model.id}` : model,
-              thinking: agy.thinking ?? state?.thinkingLevel ?? null };
+              thinking: agy.thinking ?? null };
             return;
           }
           if (model !== undefined) {

@@ -9,6 +9,16 @@ export const SCHEDULED_AGY_EFFORTS = Object.freeze(['minimal', 'low', 'medium', 
 export const SCHEDULED_AGY_CLAUDE_EFFORTS = AGY_CLAUDE_EFFORTS;
 const THINKING = new Set(SCHEDULED_AGY_EFFORTS);
 const CLAUDE_THINKING = new Set(SCHEDULED_AGY_CLAUDE_EFFORTS);
+const HIGH_DEFAULT_AGY_MODELS = new Set(['gemini-4-neon', 'gemini-helium', 'claude-opus-5-5', 'claude-sonnet-5-5']);
+const MEDIUM_DEFAULT_AGY_MODELS = new Set(['gemini-4-carbon', 'gemini-4-argon', 'gemini-4-hydrogen']);
+
+/** Default reasoning effort for built-in Antigravity models when no effort is explicitly requested. */
+export function defaultAgyThinkingLevel(model) {
+  const base = typeof model === 'string' ? model.trim().toLowerCase() : '';
+  if (HIGH_DEFAULT_AGY_MODELS.has(base)) return 'high';
+  if (MEDIUM_DEFAULT_AGY_MODELS.has(base)) return 'medium';
+  return null;
+}
 
 function validateScheduledEffort(model, slug, thinking) {
   if (thinking == null) return;

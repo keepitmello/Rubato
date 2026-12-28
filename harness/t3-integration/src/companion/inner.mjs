@@ -95,21 +95,33 @@ const atOf = (value) => {
  * with `Created "<title>" (<id>)` or `Forked into "<title>" (<id>)` and ends with the engine's JSON.
  */
 export const LAUNCH_TOOLS = { session_create: 'create', session_fork: 'fork' };
+const AGY_LAUNCH_MODEL = /^(?:agy\/|rubato-agy-(?:cli|profile)\/|gemini-)/i;
+const launchEffortFor = (model, effort) => {
+  const normalized = typeof effort === 'string' ? effort.trim().toLowerCase() : '';
+  if (!normalized) return null;
+  // Older engine runs reported Pi's dummy "off" thinkingLevel for scheduled AGY routes without explicit effort.
+  if (normalized === 'off' && typeof model === 'string' && AGY_LAUNCH_MODEL.test(model.trim())) return null;
+  return normalized;
+};
 export function launchResult(text) {
   const body = String(text ?? '');
   const json = body.indexOf('\n{');
   if (json >= 0) {
     try {
       const parsed = JSON.parse(body.slice(json + 1));
-      if (typeof parsed?.sessionId === 'string' && parsed.sessionId)
+      if (typeof parsed?.sessionId === 'string' && parsed.sessionId) {
+        const model = typeof parsed.model === 'string' ? parsed.model : null;
+        const effort = launchEffortFor(model, parsed.thinking);
         return { sessionId: parsed.sessionId, title: typeof parsed.title === 'string' ? parsed.title : null,
-          model: typeof parsed.model === 'string' ? parsed.model : null,
-          ...(typeof parsed.thinking === 'string' && parsed.thinking ? { effort: parsed.thinking } : {}) };
+          model,
+          ...(effort ? { effort } : {}) };
+      }
     } catch { /* cut short: the line below still names it */ }
   }
   const head = /^(?:Created|Forked into) "([^]*?)" \(([^()\s]+)\)/.exec(body);
-  const effort = / It runs on [^\n]+ at (minimal|low|medium|high|xhigh|max|off) effort\./i.exec(body)?.[1];
-  return head ? { sessionId: head[2], title: head[1], model: null, ...(effort ? { effort: effort.toLowerCase() } : {}) } : null;
+  const run = / It runs on ([^\n]+?) at (minimal|low|medium|high|xhigh|max|off) effort\./i.exec(body);
+  const effort = run ? launchEffortFor(run[1], run[2]) : null;
+  return head ? { sessionId: head[2], title: head[1], model: null, ...(effort ? { effort } : {}) } : null;
 }
 
 /** A companion_commit result (companion-home index.mjs; segno_commit in older transcripts): `Committed <sha>: <files>`, or nothing changed. */

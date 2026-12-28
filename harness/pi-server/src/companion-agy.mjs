@@ -15,7 +15,7 @@ import { createSpeedIndexStore, resolveSpeedIndexAgentDir } from '../../rubato-p
 import { agentHeader } from '../../t3-integration/overlay/apps/server/src/provider/agyPrompt.mjs';
 import { resolvePlainNodeExecutable } from '../../t3-integration/agy-lead.mjs';
 import { createAgySpeedTracker, defaultAgySpeedStateDir } from '../../t3-integration/src/agy-speed.mjs';
-import { SCHEDULED_AGY_EFFORTS } from './scheduled-agy.mjs';
+import { SCHEDULED_AGY_EFFORTS, defaultAgyThinkingLevel } from './scheduled-agy.mjs';
 import { hasToolHook } from '../../pi-runtime/features/tool-policy/hooks.mjs';
 import { isUnattendedEnv, REPORT_BROKEN_ENV_TOOL } from '../../pi-runtime/features/prompt-rules/broken-env.mjs';
 import { computerUseSupportedOnPlatform } from '../../pi-runtime/features/media-tools/src/research/computer-use-config.mjs';
@@ -621,12 +621,7 @@ export async function listConfiguredAgyModels(env = process.env) {
         api: 'rubato-ordinary-acp',
         reasoning: true,
         thinkingLevelMap: agyThinkingLevelMap(agyModel),
-        startThinkingLevel: (
-          agyModel === 'gemini-4-neon'
-          || agyModel === 'gemini-helium'
-          || agyModel === 'claude-opus-5-5'
-          || agyModel === 'claude-sonnet-5-5'
-        ) ? 'high' : 'medium',
+        startThinkingLevel: defaultAgyThinkingLevel(agyModel) ?? 'medium',
         input: ['text', 'image'],
         contextWindow: AGY_CONTEXT_WINDOW,
         maxTokens: agyModel === 'gemini-helium' ? 131_072 : 65_536,

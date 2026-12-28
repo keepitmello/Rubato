@@ -5,8 +5,10 @@ export function sessionModelLabel(model: string | null | undefined, effort?: str
   const bare = model?.trim().split("/").at(-1);
   if (!bare) return "";
   const formatted = formatModelSlugName(bare);
-  const level = effort?.trim().toLowerCase();
+  const rawLevel = effort?.trim().toLowerCase();
+  const isAgyRoute = /^(?:agy|rubato-agy-(?:cli|profile))\//i.test(model?.trim() ?? "");
   const gemini = /^(gemini[ -].+?)(?:[ -](minimal|low|medium|high|xhigh|max))?$/i.exec(bare);
+  const level = rawLevel && !(rawLevel === "off" && (gemini !== null || isAgyRoute)) ? rawLevel : undefined;
   if (gemini) {
     const label = rubatoAgyModelLabels[gemini[1]!.toLowerCase().replaceAll(" ", "-")];
     if (label) return [label, level || gemini[2]?.toLowerCase()].filter(Boolean).join(" ");

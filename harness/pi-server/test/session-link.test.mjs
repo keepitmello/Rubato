@@ -1760,6 +1760,29 @@ test('create writes SCHEDULED_AGY_ENTRY for Antigravity Neon models and returns 
     thinking: 'high',
   });
   assert.equal(createdClaude.thinking, 'high');
+
+  // Omitting effort on an AGY lead uses the model's real default (never Pi's dummy "off").
+  const createdDefaultNeon = await env.api.create({
+    from: segno.id,
+    cwd: env.root,
+    title: 'Neon default effort',
+    text: 'check default neon effort',
+    model: 'agy/gemini-4-neon',
+  });
+  assert.equal(createdDefaultNeon.thinking, 'high');
+  const defaultNeonRaw = await readFile((await env.host.resolveSession(createdDefaultNeon.sessionId)).file, 'utf8');
+  const defaultNeonEntry = defaultNeonRaw.trim().split('\n').map((line) => JSON.parse(line))
+    .find((entry) => entry.type === 'custom' && entry.customType === SCHEDULED_AGY_ENTRY);
+  assert.deepEqual(defaultNeonEntry?.data, { model: 'agy/gemini-4-neon', thinking: 'high' });
+
+  const createdDefaultCarbon = await env.api.create({
+    from: segno.id,
+    cwd: env.root,
+    title: 'Carbon default effort',
+    text: 'check default carbon effort',
+    model: 'agy/gemini-4-carbon',
+  });
+  assert.equal(createdDefaultCarbon.thinking, 'medium');
 });
 
 test('read and list include in-flight .live.json progress while a session is running and ignore it once idle', async (t) => {
