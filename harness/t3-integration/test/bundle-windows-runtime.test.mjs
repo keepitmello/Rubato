@@ -7,7 +7,7 @@ import test from "node:test";
 import { validateCandidateStage } from "../../pi-runtime/features/rubato-components/validate-stage.mjs";
 import { packWindowsBundleV2 } from "../../rubato-pi/src/bundle-archive.mjs";
 import { prestageRubatoBundleV2, verifyUnpackedStageIntegrity } from "../overlay/apps/desktop/src/rubato/RubatoBundleUnpack.ts";
-import { bundleWindowsRuntime, sealWindowsRuntime } from "../packaging/bundle-windows-runtime.mjs";
+import { bundleWindowsRuntime, resolveWsWrapper, sealWindowsRuntime } from "../packaging/bundle-windows-runtime.mjs";
 import { readEngineReceiptProtectedPaths } from "../packaging/stage-rubato-bundle.mjs";
 
 const stage = "engine/pi/rubato-pi-stage.json";
@@ -84,4 +84,13 @@ test("Windows runtime bundler preserves dynamic rubato-auth entrypoints", () => 
   const source = readFileSync(new URL("../packaging/bundle-windows-runtime.mjs", import.meta.url), "utf8");
   assert.match(source, /core\/model-runtime\.js/);
   assert.match(source, /utils\/open-browser\.js/);
+});
+
+test("Windows runtime bundler resolves ws/wrapper.mjs whether local or hoisted by dedupe", () => {
+  const local = "harness/companion/call-agent/node_modules/ws/wrapper.mjs";
+  const hoisted = "node_modules/ws/wrapper.mjs";
+  assert.equal(resolveWsWrapper([local, hoisted]), local);
+  assert.equal(resolveWsWrapper([local]), local);
+  assert.equal(resolveWsWrapper([hoisted]), hoisted);
+  assert.throws(() => resolveWsWrapper([]), /Missing ws\/wrapper\.mjs/);
 });

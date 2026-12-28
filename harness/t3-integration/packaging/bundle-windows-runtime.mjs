@@ -126,7 +126,7 @@ export async function bundleWindowsRuntime(source, out) {
   add(pi + "pi-coding-agent/dist/", "core/extensions/runner.js rubato-features/context-notes/extension.mjs");
   add(features, "media-tools/src/webfetch/content.js session-link/host-sdk.mjs");
   add("engine/pi/node_modules/", "jsdom/lib/jsdom/living/xhr/xhr-sync-worker.js");
-  add(call, "node_modules/ws/wrapper.mjs");
+  entries.add(resolveWsWrapper(files, call));
   add(
     "harness/",
     `
@@ -393,6 +393,12 @@ export async function bundleWindowsRuntime(source, out) {
   }
   sealWindowsRuntime(out);
   return { entries: entries.size, chunks: generated.size, files: inventory(out).length };
+}
+
+export function resolveWsWrapper(files, call = "harness/companion/call-agent/") {
+  const match = [call + "node_modules/ws/wrapper.mjs", "node_modules/ws/wrapper.mjs"].find((f) => files.includes(f));
+  if (!match) throw Error("Missing ws/wrapper.mjs in staged Windows runtime");
+  return match;
 }
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
