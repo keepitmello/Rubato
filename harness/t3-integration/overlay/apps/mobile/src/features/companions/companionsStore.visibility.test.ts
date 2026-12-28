@@ -142,3 +142,41 @@ it("drops unpaired rooms immediately and does not let an old Mac's refresh repla
     vi.unstubAllGlobals();
   }
 });
+
+it("does not treat the previous Mac's answer as an empty roster from the new Mac", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.resetModules();
+  const { useCompanions: useRoster } = await import("./companionsStore");
+  const root = createRoot(document.createElement("div"));
+  const fallback = catalog.getMockImplementation();
+  let online = false;
+  let state!: ReturnType<typeof useRoster>;
+  catalog.mockImplementation(async (env, _route, action) => {
+    if (action !== "companions") return { avatar: null };
+    if (env === "b" && !online) throw new Error("Mac is offline");
+    return { companions: env === "a" ? [] : [{ id: "friend", title: "Friend", sessionId: null }] };
+  });
+  function List() { state = useRoster(); return null; }
+  const pair = async (id: string) => {
+    hosts.ids = [id];
+    await act(async () => root.render(createElement(List)));
+  };
+  try {
+    await pair("a");
+    expect(state.loaded).toBe(true); // a confirmed empty answer
+    await pair("b");
+    expect(state.error).toBe("Mac is offline");
+    expect(state.loaded).toBe(false);
+    online = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(state.companions.map(c => c.title)).toEqual(["Friend"]);
+    expect(state.loaded).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    hosts.ids = ["mac"];
+    if (fallback) catalog.mockImplementation(fallback);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});

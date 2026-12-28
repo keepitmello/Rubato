@@ -79,8 +79,6 @@ interface CompanionsView {
   readonly companions: readonly CompanionEntry[];
   /** An empty roster is meaningful only after that particular machine answered. */
   readonly answered: ReadonlySet<EnvironmentId>;
-  /** Some paired Mac answered, now or on an earlier launch (the kept list); false while none has. */
-  readonly loaded: boolean;
   readonly error: string | null;
 }
 
@@ -103,7 +101,7 @@ function keep(companions: readonly CompanionEntry[]) {
   });
 }
 
-let view: CompanionsView = { companions: keptCompanions, answered: new Set(), loaded: keptCompanions.length > 0, error: null };
+let view: CompanionsView = { companions: keptCompanions, answered: new Set(), error: null };
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -351,21 +349,19 @@ export function refreshCompanions(environmentIds: readonly EnvironmentId[]): Pro
     const kept = view.companions.filter((item) => !answered.has(item.environmentId) && environmentIds.includes(item.environmentId));
     const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
     const nextCompanions = [...fresh, ...kept];
-    const nextLoaded = view.loaded || answered.size > 0;
     for (const id of view.answered) if (environmentIds.includes(id)) answered.add(id);
     const nextError =
       answered.size === 0 && failure ? (failure.reason instanceof Error ? failure.reason.message : String(failure.reason)) : null;
     lastRefreshedAt = Date.now();
     writeIdentities(fresh);
     if (
-      nextLoaded === view.loaded &&
       answered.size === view.answered.size && [...answered].every((id) => view.answered.has(id)) &&
       nextError === view.error &&
       sameCompanionsSnapshot(view.companions, nextCompanions)
     ) {
       return;
     }
-    publish({ companions: nextCompanions, answered, loaded: nextLoaded, error: nextError });
+    publish({ companions: nextCompanions, answered, error: nextError });
   }).finally(() => {
     if (loading?.promise === promise) loading = null;
   });
@@ -417,12 +413,12 @@ function syncSharedPoller(triggerImmediate = false) {
     stopSharedPoller();
     return;
   }
-  const intervalMs = waiting || !view.loaded ? QUICK_POLL_MS : SLOW_POLL_MS;
+  const intervalMs = waiting ? QUICK_POLL_MS : SLOW_POLL_MS;
   const keyChanged = key !== pollKey;
   pollKey = key;
   if (
     keyChanged ||
-    (triggerImmediate && Date.now() - lastRefreshedAt >= (waiting || !view.loaded ? QUICK_POLL_MS : MIN_RESUME_REFRESH_MS))
+    (triggerImmediate && Date.now() - lastRefreshedAt >= (waiting ? QUICK_POLL_MS : MIN_RESUME_REFRESH_MS))
   ) {
     void refreshCompanions(environmentIds);
   }
@@ -447,12 +443,14 @@ export function useCompanions(visible = true, companionId?: string, environmentI
   const stored = useSyncExternalStore(visible ? subscribe : noWatch, () => view);
   const names = useCompanionNames();
   const current = useMemo(
-    () => ({
-      ...stored,
-      companions: stored.companions
+    () => {
+      const companions = stored.companions
         .filter((item) => environmentIds.includes(item.environmentId))
-        .map((item) => ({ ...item, title: entryTitle(item.id, item.macTitle) })),
-    }),
+        .map((item) => ({ ...item, title: entryTitle(item.id, item.macTitle) }));
+      // Only a kept companion or an answer from a currently paired Mac is evidence of a loaded roster.
+      const loaded = companions.length > 0 || environmentIds.some(id => stored.answered.has(id));
+      return { ...stored, companions, loaded };
+    },
     // `names` changes when a rename does; the display name reads it.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
     [stored, names, environmentIds],
