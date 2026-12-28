@@ -1425,6 +1425,9 @@ export class RubatoPiBridge {
     if (!Number.isFinite(compared) && !this.wholeTooLarge.has(sessionId)) {
       try { return await this.transcript(sessionId, { maxBytes: COMPANION_WHOLE_MAX_BYTES }); }
       catch (error) {
+        // The engine sends PayloadTooLargeError's message, not its class, across the socket.
+        // On other errors leave the pass unfinished so the next poll retries the full history.
+        if (!/^Reply of \d+ bytes exceeds the \d+-byte frame budget$/.test(error?.message)) throw error;
         const since = companionSince(threadMessages);
         if (since === undefined) throw error;
         this.wholeTooLarge.add(sessionId);
