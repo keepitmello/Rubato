@@ -93,6 +93,35 @@ it("polls only while active, waits for the bottom and cancels a pending receipt 
   expect(state.post.mock.calls.filter(([, , action]) => action === "markRead")).toHaveLength(2);
 });
 
+it("keeps arrivals unread until the full-screen proposal review closes", async () => {
+  vi.useFakeTimers();
+  let asOf = 201;
+  state.post.mockImplementation(async (_env, _route, action) => action === "panel" ? { leads: [], finished: [] } : { ...snapshot, presentations: [], asOf });
+  function Room({ reviewing }: { reviewing: boolean }) {
+    const { reading } = useRoomDelivery(env, "segno", true);
+    const items = roomItems([{
+      role: "assistant", id: String(asOf), text: "Ready", createdAt: new Date(asOf - 1).toISOString(), streaming: false,
+    }], [], 500);
+    return <RoomReadReceipt environmentId={env} companionId="segno" state={reading}
+      active proposalReviewOpen={reviewing} items={items} />;
+  }
+  const render = (reviewing: boolean) => act(async () => root.render(<Room reviewing={reviewing} />));
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const receipts = () => state.post.mock.calls.filter(([, , action]) => action === "markRead");
+  await render(false);
+  await tick(300);
+  await render(true);
+  asOf = 401;
+  await render(true);
+  await tick(3_000);
+  await tick(800);
+  expect(receipts()).toHaveLength(0);
+  await render(false);
+  await tick(800);
+  expect(receipts()).toHaveLength(1);
+  expect(receipts()[0]?.[3]).toEqual({ companionId: "segno", at: 401 });
+});
+
 it("keeps the room content steady through idle read-cursor refreshes", async () => {
   vi.useFakeTimers();
   let asOf = snapshot.asOf;
