@@ -5,13 +5,20 @@
 // then blocks expo-audio from calling setAudioModeAsync / setIsAudioActiveAsync until the call ends.
 
 type CallAudioSuspender = () => Promise<void> | void;
+type CallAudioRestorer = () => Promise<void> | void;
 
 let activeCallAudioCount = 0;
 let suspender: CallAudioSuspender | null = null;
+let restorer: CallAudioRestorer | null = null;
 
-/** Registers the audioSession.ts hook that pauses active media/recording and drains its queue. */
-export function registerCallAudioSuspender(fn: CallAudioSuspender): void {
+/**
+ * Registers the audioSession.ts hooks: `fn` pauses active media/recording, holds shared iOS
+ * ownership so expo-audio cannot deactivate AVAudioSession mid-call, and drains its queue;
+ * `onRestore` releases that ownership once the last active call finishes.
+ */
+export function registerCallAudioSuspender(fn: CallAudioSuspender, onRestore?: CallAudioRestorer): void {
   suspender = fn;
+  restorer = onRestore ?? null;
 }
 
 /** True while a LiveKit companion call owns device audio and expo-audio must stay hands-off. */
@@ -35,6 +42,13 @@ export async function enterCallAudioSession(): Promise<() => void> {
     if (released) return;
     released = true;
     activeCallAudioCount = Math.max(0, activeCallAudioCount - 1);
+    if (activeCallAudioCount === 0) {
+      try {
+        void restorer?.();
+      } catch {
+        // Never throw from call teardown if audio session release fails.
+      }
+    }
   };
 }
 

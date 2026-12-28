@@ -44,7 +44,9 @@ describe("callAudioGate with audioSession", () => {
 
     const releaseCall = await enterCallAudioSession();
     expect(isCallAudioActive()).toBe(true);
-    expect(player.pause).toHaveBeenCalled();
+    expect(player.pause).toHaveBeenCalledWith(false);
+    expect(expoAudio.setAudioSessionOwner).toHaveBeenCalledWith(true);
+    expect(expoAudio.setAudioSessionOwner).not.toHaveBeenCalledWith(false);
     expect(expoAudio.setAudioModeAsync).not.toHaveBeenCalled();
     expect(expoAudio.setIsAudioActiveAsync).not.toHaveBeenCalled();
 
@@ -63,6 +65,7 @@ describe("callAudioGate with audioSession", () => {
     releaseCall();
     releaseCall();
     expect(isCallAudioActive()).toBe(false);
+    await vi.waitFor(() => expect(expoAudio.setAudioSessionOwner).toHaveBeenCalledWith(false));
 
     const after = acquireAudioSession("playback");
     expect(isAudioSessionOwner(after)).toBe(true);

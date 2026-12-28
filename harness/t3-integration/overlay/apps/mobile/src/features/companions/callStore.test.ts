@@ -50,6 +50,7 @@ const native = vi.hoisted(() => ({
   })),
   roomListeners: new Map<string, ((...args: unknown[]) => void)[]>(),
   startAudio: vi.fn(async () => {}),
+  setupIOSAudioManagement: vi.fn((_preferSpeaker?: boolean, _policy?: unknown) => () => {}),
 }));
 
 const ANDROID_COMM_PRESET = {
@@ -63,6 +64,10 @@ const ANDROID_COMM_PRESET = {
 
 vi.mock("@livekit/react-native", () => ({
   registerGlobals: () => {},
+  setupIOSAudioManagement: (preferSpeaker?: boolean, policy?: unknown) => {
+    native.events.push(policy ? "setupIOSAudio:call" : "setupIOSAudio:default");
+    return native.setupIOSAudioManagement(preferSpeaker, policy);
+  },
   AndroidAudioTypePresets: { communication: ANDROID_COMM_PRESET, media: {} },
   AudioSession: {
     configureAudio: (config: unknown) => {
@@ -159,7 +164,10 @@ vi.mock("../../../modules/rubato-call", () => ({
     requestEnd: native.requestEnd,
     setSpeaker: native.setSpeaker,
     reportConnected: () => {},
-    startOutgoingCall: async () => { if (native.refuseCallKit) throw new Error("another call is on"); },
+    startOutgoingCall: async () => {
+      native.events.push("startOutgoingCall");
+      if (native.refuseCallKit) throw new Error("another call is on");
+    },
     reportIncomingCall: async () => true,
     };
   },
@@ -221,6 +229,7 @@ beforeEach(() => {
   native.endCall.mockClear();
   native.requestEnd.mockClear();
   native.setSpeaker.mockClear();
+  native.setupIOSAudioManagement.mockClear();
   native.history.mockReset();
   native.dial.mockReset().mockResolvedValue({
     call: { id: "c1", uuid: "u1", companion: "roo", status: "active" },
@@ -755,5 +764,50 @@ describe("Android calls", () => {
 
     for (const fn of native.roomListeners.get("tu") ?? []) fn(remoteTrack);
     expect(readCallAudioDiagnostics().remoteAudioTracks).toBe(0);
+  });
+});
+
+describe("iOS CallKit audio coordination", () => {
+  it("claims callAudioGate before CallKit starts and configures playAndRecord/voiceChat policy before connect", async () => {
+    native.os = "ios";
+    native.refuseCallKit = false;
+    const { callActions, gate } = await store();
+    gate.registerCallAudioSuspender(
+      () => {
+        native.events.push("suspendExpoAudio");
+      },
+      () => {
+        native.events.push("restoreExpoAudio");
+      },
+    );
+
+    await callActions.dial("mac" as never, "segno", "Segno");
+    expect(gate.isCallAudioActive()).toBe(true);
+    expect(native.events.indexOf("suspendExpoAudio")).toBeLessThan(native.events.indexOf("startOutgoingCall"));
+    expect(native.events.indexOf("setupIOSAudio:call")).toBeLessThan(native.events.indexOf("connect"));
+    expect(native.setupIOSAudioManagement).toHaveBeenCalledWith(false, {
+      recording: {
+        audioCategory: "playAndRecord",
+        audioCategoryOptions: ["allowBluetooth", "allowBluetoothA2DP", "allowAirPlay"],
+        audioMode: "voiceChat",
+      },
+      recordingWithoutVoiceProcessing: {
+        audioCategory: "playAndRecord",
+        audioCategoryOptions: ["allowBluetooth", "allowBluetoothA2DP", "allowAirPlay"],
+        audioMode: "voiceChat",
+      },
+      playout: {
+        audioCategory: "playAndRecord",
+        audioCategoryOptions: ["allowBluetooth", "allowBluetoothA2DP", "allowAirPlay"],
+        audioMode: "voiceChat",
+      },
+      deactivateOnStop: false,
+    });
+
+    // Ending the call restores default iOS audio management and releases expo-audio ownership.
+    for (const fn of native.roomListeners.get("d") ?? []) fn();
+    await vi.waitFor(() => expect(gate.isCallAudioActive()).toBe(false));
+    expect(native.events.indexOf("disconnect")).toBeLessThan(native.events.indexOf("setupIOSAudio:default"));
+    expect(native.events.indexOf("setupIOSAudio:default")).toBeLessThan(native.events.indexOf("restoreExpoAudio"));
   });
 });

@@ -6,7 +6,13 @@ import { pollSnapshot, type PollSnapshot } from "../../lib/rubatoPollSnapshot";
 // VoIP push, or from /live while the app is open, and the system call screen answers it
 // (modules/rubato-call). The first device to answer takes the call; while a ring shows here the phone
 // keeps asking the Mac, and stops ringing once another device took it, it was declined or it ran out.
-import { AndroidAudioTypePresets, AudioSession, registerGlobals } from "@livekit/react-native";
+import {
+  AndroidAudioTypePresets,
+  AudioSession,
+  registerGlobals,
+  setupIOSAudioManagement,
+  type IOSAudioSessionPolicy,
+} from "@livekit/react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   Room,
@@ -65,6 +71,38 @@ const ANDROID_PREFERRED_OUTPUTS: ("bluetooth" | "headset" | "speaker" | "earpiec
 const ANDROID_AUDIO_READY_ATTEMPTS = 12;
 const ANDROID_AUDIO_READY_STEP_MS = 50;
 const ANDROID_AUDIO_STOP_SETTLE_MS = 60;
+/**
+ * Keeps LiveKit's native iOS AudioDeviceModule aligned with CallKit's playAndRecord/voiceChat
+ * session from the first remote track through mic publish. Without this, LiveKit's default
+ * playout policy switches AVAudioSession to playback/spokenAudio when the agent's audio arrives
+ * before setMicrophoneEnabled(true), forcing an AVAudioEngine category teardown/restart during
+ * synchronous peerConnectionAddTransceiver while fighting CallKit and deactivateOnStop.
+ */
+const IOS_CALL_AUDIO_CONFIG = {
+  audioCategory: "playAndRecord" as const,
+  audioCategoryOptions: ["allowBluetooth", "allowBluetoothA2DP", "allowAirPlay"] as const,
+  audioMode: "voiceChat" as const,
+};
+function iosCallAudioPolicy(callKit: boolean): IOSAudioSessionPolicy {
+  return {
+    recording: {
+      audioCategory: IOS_CALL_AUDIO_CONFIG.audioCategory,
+      audioCategoryOptions: [...IOS_CALL_AUDIO_CONFIG.audioCategoryOptions],
+      audioMode: IOS_CALL_AUDIO_CONFIG.audioMode,
+    },
+    recordingWithoutVoiceProcessing: {
+      audioCategory: IOS_CALL_AUDIO_CONFIG.audioCategory,
+      audioCategoryOptions: [...IOS_CALL_AUDIO_CONFIG.audioCategoryOptions],
+      audioMode: IOS_CALL_AUDIO_CONFIG.audioMode,
+    },
+    playout: {
+      audioCategory: IOS_CALL_AUDIO_CONFIG.audioCategory,
+      audioCategoryOptions: [...IOS_CALL_AUDIO_CONFIG.audioCategoryOptions],
+      audioMode: IOS_CALL_AUDIO_CONFIG.audioMode,
+    },
+    deactivateOnStop: !callKit,
+  };
+}
 
 async function ensureAndroidMicPermission(): Promise<boolean> {
   if (Platform.OS !== "android") return true;
@@ -277,11 +315,13 @@ export const readCallView = () => view;
 
 const readVersion = () => view.version;
 const readOnCall = () => view.current !== null;
+const readError = () => view.error;
+const readRinging = () => view.ringing !== null;
 export const useCallVersion = () => useSyncExternalStore(subscribeRoomCalls, readVersion);
 export const useOnCall = () => useSyncExternalStore(subscribeRoomCalls, readOnCall);
 
-export const useCallError = () => useSyncExternalStore(subscribe, () => view.error);
-export const useRinging = () => useSyncExternalStore(subscribe, () => view.ringing !== null);
+export const useCallError = () => useSyncExternalStore(subscribe, readError);
+export const useRinging = () => useSyncExternalStore(subscribe, readRinging);
 
 export function useCallView(): CallView {
   return useSyncExternalStore(subscribe, readCallView);
@@ -293,6 +333,8 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // ── a live call ──────────────────────────────────────────────────────────────────────────────────
 
 let room: Room | null = null;
+let dialing = false;
+let iosCallAudioPolicyActive = false;
 let androidAudioSessionActive = false;
 let androidCallServiceActive = false;
 let androidAudioReady = false;
@@ -368,7 +410,12 @@ export async function collectCallAudioDiagnostics(): Promise<CallAudioDiagnostic
   return diagnostics;
 }
 
-async function join(environmentId: EnvironmentId, joined: Joined, callKit: boolean) {
+async function join(
+  environmentId: EnvironmentId,
+  joined: Joined,
+  callKit: boolean,
+  preAcquiredAudioGate?: () => void,
+) {
   const next = new Room({
     audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
@@ -487,13 +534,17 @@ async function join(environmentId: EnvironmentId, joined: Joined, callKit: boole
     }
   });
   try {
-    const releaseGate = await enterCallAudioSession();
+    const releaseGate = preAcquiredAudioGate ?? (await enterCallAudioSession());
     if (room !== next) {
       releaseGate();
       return;
     }
     releaseCallAudio?.();
     releaseCallAudio = releaseGate;
+    if (Platform.OS === "ios") {
+      setupIOSAudioManagement?.(false, iosCallAudioPolicy(callKit));
+      iosCallAudioPolicyActive = true;
+    }
     if (Platform.OS === "android") {
       if (androidTeardown) {
         await androidTeardown;
@@ -575,8 +626,10 @@ async function leaveCall(reason: RubatoCallEndReason) {
   const ending = room;
   const stopAndroidAudio = androidAudioSessionActive;
   const stopAndroidService = androidCallServiceActive;
+  const restoreIosAudio = iosCallAudioPolicyActive;
   const releaseGate = releaseCallAudio;
   room = null;
+  iosCallAudioPolicyActive = false;
   androidAudioSessionActive = false;
   androidCallServiceActive = false;
   androidAudioReady = false;
@@ -604,6 +657,9 @@ async function leaveCall(reason: RubatoCallEndReason) {
     await androidTeardown;
   } else {
     await disconnected;
+  }
+  if (restoreIosAudio && Platform.OS === "ios") {
+    setupIOSAudioManagement?.();
   }
   releaseGate?.();
   if (!current) return;
@@ -834,7 +890,10 @@ export function startCallBridge() {
 
 export const callActions = {
   async dial(environmentId: EnvironmentId, companion: string, title: string) {
-    if (view.current || room) return;
+    if (dialing || view.current || room) return;
+    dialing = true;
+    let preAcquiredAudioGate: (() => void) | undefined;
+    try {
     if (!(await ensureAndroidMicPermission())) {
       publish({ error: copy.micPermissionDenied });
       return;
@@ -848,6 +907,11 @@ export const callActions = {
     } catch (error) {
       publish({ error: message(error) });
       return;
+    }
+    if (Platform.OS === "ios") {
+      // Claim the expo-audio gate BEFORE CallKit activates AVAudioSession so delayed
+      // expo-audio deactivation can never race with CXStartCallAction / LiveKit.
+      preAcquiredAudioGate = await enterCallAudioSession();
     }
     let callKit = false;
     if (RubatoCall && joined.call.uuid) {
@@ -864,7 +928,14 @@ export const callActions = {
         // The system refused (another call is on): the call goes on without the system call screen.
       }
     }
-    await join(environmentId, joined, callKit);
+    const handedGate = preAcquiredAudioGate;
+    preAcquiredAudioGate = undefined;
+    dialing = false;
+    await join(environmentId, joined, callKit, handedGate);
+    } finally {
+      preAcquiredAudioGate?.();
+      dialing = false;
+    }
   },
   /** Answers the app's own ring (only shown where CallKit is not built in). */
   async answer() {
