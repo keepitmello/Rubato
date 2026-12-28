@@ -271,7 +271,7 @@ it("aligns bubbles and composer, scales Segno across zoom viewports, keeps task 
 
   // 2) 1152x720 (125% zoom equivalent): records panel auto-collapses, Segno stays intact, chat & composer aligned.
   await page.viewport(1152, 720);
-  await expect.poll(() => one("[data-rubato-segno-side-panel]")).toBeNull();
+  await expect.poll(() => one("[data-rubato-segno-side-panel]")?.checkVisibility() ?? false).toBe(false);
   expectAligned();
   const art125 = one("[data-rubato-segno-state]")!.getBoundingClientRect();
   expect(art125.width).toBeGreaterThan(200);
@@ -294,7 +294,7 @@ it("aligns bubbles and composer, scales Segno across zoom viewports, keeps task 
 
   // Close overlay with Escape.
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-  await expect.poll(() => one("[data-rubato-segno-side-panel]")).toBeNull();
+  await expect.poll(() => one("[data-rubato-segno-side-panel]")?.checkVisibility() ?? false).toBe(false);
 
   // 4) 823x514 (175% zoom equivalent): Segno still visible, inline task card yields to header button so Segno is never covered.
   await page.viewport(823, 514);
@@ -310,4 +310,29 @@ it("aligns bubbles and composer, scales Segno across zoom viewports, keeps task 
   await expect.poll(() => one("[data-rubato-segno-state]")).toBeNull();
   expectAligned();
   await capture("07-520-narrow-light");
+});
+
+it("keeps an unsent records answer when the room narrows, reopens as an overlay and docks again", async () => {
+  window.localStorage.setItem("rubato:segno-panel", "open");
+  onTestFinished(() => window.localStorage.removeItem("rubato:segno-panel"));
+  await page.viewport(1440, 900);
+  await using screen = await render(<MockRoomShell><span>Chat</span></MockRoomShell>);
+  const one = (sel: string) => screen.container.querySelector<HTMLElement>(sel);
+  const panel = () => one("[data-rubato-segno-side-panel]");
+  const answer = () => screen.container.querySelector<HTMLTextAreaElement>('[data-rubato-segno-question="q1"] textarea');
+  await expect.poll(() => panel()?.dataset.mode).toBe("docked");
+  await page.elementLocator(one('[data-rubato-segno-panel-tab="questions"]')!).click();
+  await expect.poll(() => one('[data-rubato-segno-question="q1"] button')).toBeTruthy();
+  await page.elementLocator(one('[data-rubato-segno-question="q1"] button')!).click();
+  await expect.poll(answer).toBeTruthy();
+  await page.elementLocator(answer()!).fill("Friday at 2");
+
+  await page.viewport(960, 600);
+  await expect.poll(() => panel()?.checkVisibility() ?? false).toBe(false);
+  await page.elementLocator(one("[data-rubato-segno-panel-open]")!).click();
+  await expect.poll(() => panel()?.dataset.mode).toBe("overlay");
+  await expect.poll(() => answer()?.value).toBe("Friday at 2");
+  await page.viewport(1440, 900);
+  await expect.poll(() => panel()?.dataset.mode).toBe("docked");
+  await expect.poll(() => answer()?.value).toBe("Friday at 2");
 });
