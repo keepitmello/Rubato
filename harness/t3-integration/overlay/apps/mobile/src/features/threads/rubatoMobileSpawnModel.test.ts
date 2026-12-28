@@ -110,6 +110,8 @@ describe("rubatoMobileSpawnModel", () => {
     expect(normalizeRubatoMobileSpawnToolName("rubato_companion.Agent")).toBe("Agent");
     expect(normalizeRubatoMobileSpawnToolName("mcp_rubato_session_bash")).toBeNull();
     expect(isRubatoMobileSpawnItem(makeToolItem("mcp_rubato_session_Agent"))).toBe(true);
+    expect(isRubatoMobileSpawnItem(makeToolItem("mcp_rubato_session_Agent", { status: "failed" }))).toBe(false);
+    expect(isRubatoMobileSpawnItem(makeToolItem("mcp_rubato_session_Agent", { status: "inProgress" }))).toBe(false);
     expect(isRubatoMobileSpawnItem(makeToolItem("bash"))).toBe(false);
   });
 
@@ -144,9 +146,9 @@ describe("rubatoMobileSpawnModel", () => {
     });
   });
 
-  it("renders a fallback card immediately before session-state catches up", () => {
+  it("renders a fallback card after completion before session-state catches up, and skips unconfirmed calls", () => {
     const item = makeToolItem("mcp_rubato_session_Agent", {
-      status: "inProgress",
+      status: "completed",
       input: { summary: "Check mobile layout", model: "openai-codex/gpt-6.3-astra" },
     });
     const resolved = resolveRubatoMobileSpawn(null, item);
@@ -158,6 +160,8 @@ describe("rubatoMobileSpawnModel", () => {
       working: true,
       failed: false,
     });
+    expect(resolveRubatoMobileSpawn(null, makeToolItem("mcp_rubato_session_Agent", { status: "inProgress" }))).toBeNull();
+    expect(resolveRubatoMobileSpawn(null, makeToolItem("mcp_rubato_session_Agent", { status: "failed" }))).toBeNull();
   });
 
   it("matches AGY team_create by runtimeTeamRunId and summarizes member counts", () => {

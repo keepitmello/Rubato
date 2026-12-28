@@ -136,9 +136,19 @@ export function normalizeRubatoMobileSpawnToolName(toolName: string | null | und
 }
 
 export function isRubatoMobileSpawnItem(
-  item: (Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null }) | null | undefined,
+  item:
+    | (Pick<OrchestrationV2TurnItem, "type"> & {
+        readonly toolName?: string | null;
+        readonly status?: OrchestrationV2TurnItem["status"] | null;
+      })
+    | null
+    | undefined,
 ): boolean {
-  return item?.type === "dynamic_tool" && normalizeRubatoMobileSpawnToolName(item.toolName) !== null;
+  return (
+    item?.type === "dynamic_tool" &&
+    item.status === "completed" &&
+    normalizeRubatoMobileSpawnToolName(item.toolName) !== null
+  );
 }
 
 function extractTeamIdentity(item: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>) {
@@ -265,18 +275,17 @@ export function resolveRubatoMobileSpawn(
   if (item.type !== "dynamic_tool") return null;
   const normalized = normalizeRubatoMobileSpawnToolName(item.toolName);
   if (normalized === null) return null;
+  if (item.status !== "completed") return null;
   const ko = typeof locale === "string" && locale.trim().toLowerCase().startsWith("ko");
 
   const callId = item.nativeItemRef?.nativeId ?? null;
   const agents = Array.isArray(state?.agents) ? state.agents : [];
   const teams = Array.isArray(state?.teams) ? state.teams : [];
-  const failedCall =
-    item.status === "failed" || item.status === "interrupted" || item.status === "cancelled";
 
   let matchedTeam = callId ? teams.find((t) => t.spawnToolCallId === callId) : undefined;
   let matchedAgent = callId ? agents.find((a) => a.spawnToolCallId === callId) : undefined;
 
-  if (!matchedTeam && !matchedAgent && !failedCall) {
+  if (!matchedTeam && !matchedAgent) {
     if (normalized === "team_create") {
       const { teamRunId, teamName } = extractTeamIdentity(item);
       if (teamRunId) {
@@ -297,7 +306,7 @@ export function resolveRubatoMobileSpawn(
   if (matchedAgent) return agentCardFromSession(matchedAgent);
 
   const startedAt = item.startedAt ? String(item.startedAt) : null;
-  const fallbackStatus: RubatoMobileSpawnStatus = failedCall ? "failed" : "running";
+  const fallbackStatus: RubatoMobileSpawnStatus = "running";
 
   if (normalized === "team_create") {
     const { teamRunId, teamName, memberModels } = extractTeamIdentity(item);
@@ -307,15 +316,15 @@ export function resolveRubatoMobileSpawn(
       teamRunId,
       title: teamName ?? (ko ? "팀" : "Team"),
       status: fallbackStatus,
-      working: !failedCall,
-      failed: failedCall,
+      working: true,
+      failed: false,
       memberCount,
       memberModels,
-      workingMemberCount: failedCall ? 0 : memberCount,
+      workingMemberCount: memberCount,
       completedMemberCount: 0,
-      failedMemberCount: failedCall ? memberCount : 0,
+      failedMemberCount: 0,
       startedAt,
-      completedAt: failedCall ? (item.completedAt ? String(item.completedAt) : startedAt) : null,
+      completedAt: null,
     };
   }
 
@@ -326,10 +335,10 @@ export function resolveRubatoMobileSpawn(
     title: summary ?? (ko ? "서브에이전트 작업" : "Subagent task"),
     model,
     status: fallbackStatus,
-    working: !failedCall,
-    failed: failedCall,
+    working: true,
+    failed: false,
     doing: null,
     startedAt,
-    completedAt: failedCall ? (item.completedAt ? String(item.completedAt) : startedAt) : null,
+    completedAt: null,
   };
 }

@@ -31,11 +31,15 @@ const shell = (fields: Record<string, unknown> = {}) =>
 const run = (status: string) => ({ runId: "r", status, requestedAt: AT, startedAt: AT, completedAt: null, assistantMessageId: null });
 
 describe("work cards for launched conversations", () => {
-  it("knows session_create and session_fork by name and nothing else", () => {
-    expect(isRubatoLaunchItem({ type: "dynamic_tool", toolName: "session_create" })).toBe(true);
-    expect(isRubatoLaunchItem({ type: "dynamic_tool", toolName: "session_fork" })).toBe(true);
-    expect(isRubatoLaunchItem({ type: "dynamic_tool", toolName: "Agent" })).toBe(false);
-    expect(isRubatoLaunchItem({ type: "dynamic_tool", toolName: "session_send" })).toBe(false);
+  it("promotes only completed session_create and session_fork items whose creation succeeded", () => {
+    expect(isRubatoLaunchItem({ type: "dynamic_tool", toolName: "session_create", status: "completed" })).toBe(true);
+    expect(isRubatoLaunchItem({ type: "dynamic_tool", toolName: "session_fork", status: "completed" })).toBe(true);
+    expect(isRubatoLaunchItem({ type: "dynamic_tool", toolName: "session_create", status: "completed", output: created })).toBe(true);
+    expect(isRubatoLaunchItem({ type: "dynamic_tool", toolName: "session_create", status: "running" })).toBe(false);
+    expect(isRubatoLaunchItem({ type: "dynamic_tool", toolName: "session_create", status: "failed" })).toBe(false);
+    expect(isRubatoLaunchItem({ type: "dynamic_tool", toolName: "session_create", status: "completed", output: "Before spawning, read dispatching" })).toBe(false);
+    expect(isRubatoLaunchItem({ type: "dynamic_tool", toolName: "Agent", status: "completed" })).toBe(false);
+    expect(isRubatoLaunchItem({ type: "dynamic_tool", toolName: "session_send", status: "completed" })).toBe(false);
     expect(rubatoLaunchOfItem(item("task", "completed", {}))).toBeNull();
   });
 

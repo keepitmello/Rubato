@@ -1285,7 +1285,7 @@ function SegnoSpanOutcome({
   environmentId: EnvironmentId | undefined;
   locale: string | undefined;
 }) {
-  const launches = summary?.launches ?? [];
+  const launches = (summary?.launches ?? []).filter((launch) => launch.error === null && launch.sessionId !== null);
   const commits = summary?.commits ?? [];
   if (launches.length === 0 && commits.length === 0) return null;
   return (

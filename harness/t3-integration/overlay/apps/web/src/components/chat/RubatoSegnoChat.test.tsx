@@ -246,7 +246,11 @@ it("puts a conversation Segno launched below the reply it led to, and a committe
   spanState.summaries = [
     null,
     summary({
-      launches: [{ id: "k1", tool: "create", sessionId: "S2", title: "원화 출금 설계", model: null, startsWork: true, at: 1, done: 2, error: null }],
+      launches: [
+        { id: "k1", tool: "create", sessionId: "S2", title: "원화 출금 설계", model: null, startsWork: true, at: 1, done: 2, error: null },
+        { id: "k-failed", tool: "create", sessionId: null, title: "실패한 호출", model: null, startsWork: true, at: 1, done: 2, error: "read dispatching first" },
+        { id: "k-pending", tool: "create", sessionId: null, title: "아직 생성 전", model: null, startsWork: true, at: 1, done: null, error: null },
+      ],
       commits: [{ id: "k2", message: "공방 셀러 컨택은 도윤 전화 먼저", files: ["memory/status.md"], sha: "5f8e228", at: new Date(2026, 10, 2, 9, 1).getTime() }],
     }),
     null,

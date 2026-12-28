@@ -115,4 +115,10 @@ describe("the card in an ordinary thread's timeline", () => {
     expect(html).toContain("Looking for the conversation");
     expect(html).not.toContain("names no conversation");
   });
+
+  it("renders nothing when the fetched output names no launched conversation", () => {
+    detail.item = { ...wire, outputOmitted: false, output: "Before spawning, read Skill(dispatching)" };
+    const html = renderToStaticMarkup(<RubatoTimelineWorkCard projectedItem={projected} environmentId={"env" as never} />);
+    expect(html).toBe("");
+  });
 });

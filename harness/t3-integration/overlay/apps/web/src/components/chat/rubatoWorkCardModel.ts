@@ -96,8 +96,18 @@ const stringField = (value: unknown, key: string): string | null => {
 };
 
 /** Whether a turn item is a launch call; the timeline shows it as a card (session-logic.ts). */
-export function isRubatoLaunchItem(item: Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null }): boolean {
-  return item.type === "dynamic_tool" && normalizedLaunchToolName(item.toolName) !== null;
+export function isRubatoLaunchItem(
+  item: Pick<OrchestrationV2TurnItem, "type"> & {
+    readonly toolName?: string | null;
+    readonly status?: OrchestrationV2TurnItem["status"] | null;
+    readonly output?: unknown;
+  },
+): boolean {
+  if (item.type !== "dynamic_tool" || item.status !== "completed" || normalizedLaunchToolName(item.toolName) === null)
+    return false;
+  const text = toolOutputText(item.output);
+  if (text.trim() !== "" && launchResultOf(text) === null) return false;
+  return true;
 }
 
 /**

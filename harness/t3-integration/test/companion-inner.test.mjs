@@ -117,8 +117,8 @@ test('a span names the conversations the companion started or forked and the rec
   assert.deepEqual(summary.launches, [
     { id: 'k1', tool: 'create', title: '원화 출금 설계', model: 'anthropic/claude-opus-5-5-sub', sessionId: 'S2', startsWork: true, at: 2000, done: 2100, error: null },
     { id: 'k2', tool: 'fork', title: 'Fork of it', model: null, sessionId: 'S3', startsWork: false, at: 2200, done: 2300, error: null },
-    { id: 'k3', tool: 'create', title: null, model: null, sessionId: null, startsWork: true, at: 2400, done: 2500, error: 'Could not create a conversation in /nope' },
   ]);
+  assert.equal(items.some((item) => item.id === 'k3' && item.isError === true), true, 'a failed launch stays in the opened tool log');
   assert.deepEqual(summary.commits, [{ id: 'k4', message: '공방 셀러 컨택은 도윤 전화 먼저', files: ['memory/status.md'], sha: '5f8e228', at: 2700 },
     { id: 'k6', message: '밤안부: 일기', files: ['memory/diary/x.md'], sha: '9a1b2c3', at: 3100 }],
     'a commit that changed nothing leaves no line');
@@ -241,25 +241,27 @@ test('versioned room views skip unchanged history, keep work attribution outside
   const args = { after: 250, view: 'launches' };
   const [first, concurrent] = await Promise.all([ask(args), ask(args)]);
   assert.deepEqual(concurrent, first);
-  assert.deepEqual(first.launches.map(({ id, sessionId }) => [id, sessionId]), [['new', null]]);
+  assert.deepEqual(first.launches, [], 'an unconfirmed launch call does not appear as a card yet');
   assert.deepEqual(first.workSessionIds, ['Earlier']);
   assert.deepEqual(await ask({ ...args, revision: first.revision }), { revision: first.revision, unchanged: true });
-  assert.deepEqual((await ask({ ...args, after: 0, revision: first.revision })).launches.map(({ id }) => id), ['old', 'new']);
+  assert.deepEqual((await ask({ ...args, after: 0, revision: first.revision })).launches.map(({ id }) => id), ['old']);
   const summary = await ask({ boundaries: [150, 300] });
-  assert.deepEqual(summary.spans.map((span) => span.launches.length), [1, 1, 0]);
+  assert.deepEqual(summary.spans.map((span) => span.launches.length), [1, 0, 0]);
   assert.deepEqual(await ask({ boundaries: [150, 300], revision: summary.revision }), { revision: summary.revision, unchanged: true });
   const d = result(c.id, 400, 'new', 'Created "Current" (Current)');
   appendFileSync(file, line(d));
   const updated = await ask({ ...args, revision: first.revision });
   assert.deepEqual(updated.workSessionIds, ['Earlier', 'Current']);
   assert.equal(updated.launches[0].done, 400);
+  assert.equal(updated.launches[0].sessionId, 'Current');
   const rewind = entry(c.id, { type: 'custom', customType: 'rewind' });
   appendFileSync(file, line(rewind));
   const rewound = await ask({ ...args, revision: updated.revision });
   assert.deepEqual(rewound.workSessionIds, ['Earlier']);
-  assert.equal(rewound.launches[0].done, null, 'an abandoned result must not stick to a surviving call');
+  assert.deepEqual(rewound.launches, [], 'an abandoned result must not stick to a surviving call');
   const replaced = said(null, 310, [{ type: 'toolCall', id: 'one', name: 'session_create', arguments: {} }]);
-  writeFileSync(file, line(replaced));
+  const replacedResult = result(replaced.id, 320, 'one', 'Created "One" (One)');
+  writeFileSync(file, line(replaced) + line(replacedResult));
   assert.deepEqual((await ask({ ...args, revision: rewound.revision })).launches.map(({ id }) => id), ['one']);
 });
 

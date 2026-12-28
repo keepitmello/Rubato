@@ -48,9 +48,12 @@ export function normalizeSpawnToolName(toolName: string | null | undefined): str
 
 /** Whether a turn item is an Agent, task, or team_create call (native or AGY MCP). */
 export function isRubatoSpawnItem(
-  item: Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null },
+  item: Pick<OrchestrationV2TurnItem, "type"> & {
+    readonly toolName?: string | null;
+    readonly status?: OrchestrationV2TurnItem["status"] | null;
+  },
 ): boolean {
-  return item.type === "dynamic_tool" && normalizeSpawnToolName(item.toolName) !== null;
+  return item.type === "dynamic_tool" && item.status === "completed" && normalizeSpawnToolName(item.toolName) !== null;
 }
 
 const STATUS_WORD: Record<RubatoSubagent["status"], string> = {
@@ -268,27 +271,25 @@ export function rubatoSpawnFor(
   callId: string,
   item?: OrchestrationV2TurnItem,
 ): RubatoSpawn | null {
+  if (item?.type === "dynamic_tool" && item.status !== "completed") return null;
   let team = state.teams.find((entry) => entry.spawnToolCallId === callId);
   let agent = state.agents.find((entry) => entry.spawnToolCallId === callId);
 
   if (!team && !agent && item && item.type === "dynamic_tool") {
-    const failed = item.status === "failed" || item.status === "interrupted" || item.status === "cancelled";
-    if (!failed) {
-      const normalized = normalizeSpawnToolName(item.toolName);
-      if (normalized === "team_create") {
-        const { teamRunId, teamName } = extractTeamIdentity(item);
-        team = teamRunId
-          ? state.teams.find((entry) => entry.teamRunId === teamRunId || entry.runtimeTeamRunId === teamRunId)
-          : undefined;
-        // Only match by unique team name when the call has not returned a run id yet.
-        if (!team && !teamRunId && teamName) {
-          const byName = state.teams.filter((entry) => entry.name === teamName);
-          if (byName.length === 1) team = byName[0];
-        }
-      } else if (normalized === "Agent" || normalized === "task") {
-        const { taskId } = extractAgentIdentity(item);
-        agent = taskId ? state.agents.find((entry) => entry.taskId === taskId) : undefined;
+    const normalized = normalizeSpawnToolName(item.toolName);
+    if (normalized === "team_create") {
+      const { teamRunId, teamName } = extractTeamIdentity(item);
+      team = teamRunId
+        ? state.teams.find((entry) => entry.teamRunId === teamRunId || entry.runtimeTeamRunId === teamRunId)
+        : undefined;
+      // Only match by unique team name when the call has not returned a run id yet.
+      if (!team && !teamRunId && teamName) {
+        const byName = state.teams.filter((entry) => entry.name === teamName);
+        if (byName.length === 1) team = byName[0];
       }
+    } else if (normalized === "Agent" || normalized === "task") {
+      const { taskId } = extractAgentIdentity(item);
+      agent = taskId ? state.agents.find((entry) => entry.taskId === taskId) : undefined;
     }
   }
 

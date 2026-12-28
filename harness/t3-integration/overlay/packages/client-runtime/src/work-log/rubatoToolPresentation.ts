@@ -16,9 +16,12 @@ export function normalizeRubatoSpawnToolName(toolName: string | null | undefined
 }
 
 export function isRubatoSpawnTurnItem(
-  item: Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null },
+  item: Pick<OrchestrationV2TurnItem, "type"> & {
+    readonly toolName?: string | null;
+    readonly status?: OrchestrationV2TurnItem["status"] | null;
+  },
 ): boolean {
-  return item.type === "dynamic_tool" && normalizeRubatoSpawnToolName(item.toolName) !== null;
+  return item.type === "dynamic_tool" && item.status === "completed" && normalizeRubatoSpawnToolName(item.toolName) !== null;
 }
 
 const KNOWN_RUBATO_TOOLS = new Set([

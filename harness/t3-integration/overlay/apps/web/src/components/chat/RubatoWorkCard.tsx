@@ -206,5 +206,5 @@ export function RubatoTimelineWorkCard({
   const fetched = detail.data?.item;
   const item = fetched?.type === wire.type ? fetched : wire;
   const launch = rubatoLaunchOfItem(item, { outputPending: fetches && item === wire });
-  return launch ? <RubatoWorkCard launch={launch} environmentId={environmentId} /> : null;
+  return launch && launch.error === null ? <RubatoWorkCard launch={launch} environmentId={environmentId} /> : null;
 }

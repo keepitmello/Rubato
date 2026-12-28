@@ -206,7 +206,9 @@ export function roomItems(
           || (entry.message.pending?.attachments.length ?? 0) > 0 || entry.message.streaming)),
     ...calls.map((call) => ({ kind: "call" as const, at: call.createdAt, call })),
     ...presents.map((present) => ({ kind: "present" as const, at: present.createdAt, present })),
-    ...launches.map((launch) => ({ kind: "launch" as const, at: launch.at, launch })),
+    ...launches
+      .filter((launch) => !launch.error && launch.sessionId !== null)
+      .map((launch) => ({ kind: "launch" as const, at: launch.at, launch })),
     ...proposals
       .filter((proposal) => proposal.status !== "superseded")
       .map((proposal) => ({ kind: "proposal" as const, at: proposal.createdAt, proposal })),

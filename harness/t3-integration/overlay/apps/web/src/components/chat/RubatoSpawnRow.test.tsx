@@ -39,8 +39,8 @@ const state: RubatoSessionState = {
   teams: [{ teamRunId: "team-1", spawnToolCallId: "call-team", name: "t3-v2-port", members: ["st_m"], board: null }],
 };
 
-const tool = (toolName: string, nativeId: string) =>
-  ({ type: "dynamic_tool", toolName, nativeItemRef: { driver: "rubato-pi", nativeId, strength: "strong" } }) as never;
+const tool = (toolName: string, nativeId: string, status = "completed") =>
+  ({ type: "dynamic_tool", toolName, status, nativeItemRef: { driver: "rubato-pi", nativeId, strength: "strong" } }) as never;
 
 describe("Rubato spawn rows in the conversation", () => {
   it.each(["showAll", "hideAll", "zen"] as const)("keeps the native team after the lead settles (%s)", (toolCallVisibility) => {
@@ -130,7 +130,7 @@ describe("Rubato spawn rows in the conversation", () => {
     const fallbackItem = {
       type: "dynamic_tool",
       toolName: "mcp_rubato-tools_team_create",
-      status: "running",
+      status: "completed",
       nativeItemRef: { driver: "antigravity", nativeId: "acp-call-100", strength: "strong" },
       input: {
         inline_spec: {
@@ -152,7 +152,7 @@ describe("Rubato spawn rows in the conversation", () => {
     expect(html).toContain("Reviewer");
   });
 
-  it("matches AGY teams by runtimeTeamRunId UUID and never binds a failed team_create to an unrelated existing team", () => {
+  it("matches AGY teams by runtimeTeamRunId UUID and skips cards for failed or in-progress spawn calls", () => {
     const stateWithUuid: RubatoSessionState = {
       ...state,
       teams: [
@@ -186,19 +186,24 @@ describe("Rubato spawn rows in the conversation", () => {
       nativeItemRef: { driver: "antigravity", nativeId: "acp-call-failed", strength: "strong" },
       input: { inline_spec: { name: "new-team", members: [{ name: "m1", kind: "owner", model: "agy/gemini-4-neon" }] } },
     } as never;
-    const failedSpawn = rubatoSpawnFor(stateWithUuid, "acp-call-failed", failedNewTeam);
-    expect(failedSpawn?.kind).toBe("team");
-    if (failedSpawn?.kind === "team") {
-      expect(failedSpawn.team.id).not.toBe("agy-call-old");
-      expect(failedSpawn.team.label).toBe("new-team");
-      expect(failedSpawn.team.status).toBe("failed");
-    }
+    expect(isRubatoSpawnItem(failedNewTeam)).toBe(false);
+    expect(rubatoSpawnFor(stateWithUuid, "acp-call-failed", failedNewTeam)).toBeNull();
+    const inFlightTeam = {
+      type: "dynamic_tool",
+      toolName: "mcp_rubato-tools_team_create",
+      status: "running",
+      nativeItemRef: { driver: "antigravity", nativeId: "acp-call-inflight", strength: "strong" },
+    } as never;
+    expect(isRubatoSpawnItem(inFlightTeam)).toBe(false);
+    expect(rubatoSpawnFor(stateWithUuid, "acp-call-inflight", inFlightTeam)).toBeNull();
   });
 
   it("recognizes rubato_session and rubato_companion MCP spawn tool names", () => {
     expect(isRubatoSpawnItem(tool("mcp_rubato_session_Agent", "c1"))).toBe(true);
     expect(isRubatoSpawnItem(tool("Run mcp_rubato_session_team_create", "c2"))).toBe(true);
     expect(isRubatoSpawnItem(tool("rubato_companion.Agent", "c3"))).toBe(true);
+    expect(isRubatoSpawnItem(tool("mcp_rubato_session_Agent", "c5", "failed"))).toBe(false);
+    expect(isRubatoSpawnItem(tool("mcp_rubato_session_Agent", "c6", "running"))).toBe(false);
     expect(isRubatoSpawnItem(tool("mcp_rubato_session_bash", "c4"))).toBe(false);
   });
 });

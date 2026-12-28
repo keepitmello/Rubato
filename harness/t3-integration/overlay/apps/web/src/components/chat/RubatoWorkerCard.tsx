@@ -36,9 +36,12 @@ interface WorkerProgressResponse {
 }
 
 export function isRubatoWorkerItem(
-  item: Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null },
+  item: Pick<OrchestrationV2TurnItem, "type"> & {
+    readonly toolName?: string | null;
+    readonly status?: OrchestrationV2TurnItem["status"] | null;
+  },
 ): boolean {
-  return item.type === "dynamic_tool" && normalizeWorkerToolName(item.toolName) !== null;
+  return item.type === "dynamic_tool" && item.status === "completed" && normalizeWorkerToolName(item.toolName) !== null;
 }
 
 function parseProgressPath(outputText: string): string | null {

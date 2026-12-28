@@ -81,6 +81,9 @@ const launchCard = (item) => ({
   error: item.isError ? oneLine(item.output ?? '', 300) : null,
 });
 
+/** Only a launch that returned a real conversation id becomes a room work card. */
+const isConfirmedLaunch = (item) => Boolean(item.launch && !item.isError && item.launch.sessionId);
+
 const atOf = (value) => {
   const at = typeof value === 'number' ? value : Date.parse(value ?? '');
   return Number.isFinite(at) ? at : undefined;
@@ -148,12 +151,13 @@ function entryItems(entry) {
         const tool = { kind: 'tool', id: String(part.id ?? ''), name: String(part.name ?? 'tool'),
           summary: toolSummary(part.name, part.arguments), input: bounded(inputOf(part.arguments), LIMITS.input), at: partAt };
         const args = part.arguments && typeof part.arguments === 'object' ? part.arguments : {};
-        if (LAUNCH_TOOLS[tool.name]) Object.defineProperty(tool, 'launch', { enumerable: false, writable: true,
-          value: { tool: LAUNCH_TOOLS[tool.name], title: typeof args.title === 'string' ? args.title : null,
+        const canonicalTool = canonicalCompanionToolName(tool.name);
+        if (LAUNCH_TOOLS[canonicalTool]) Object.defineProperty(tool, 'launch', { enumerable: false, writable: true,
+          value: { tool: LAUNCH_TOOLS[canonicalTool], title: typeof args.title === 'string' ? args.title : null,
             model: typeof args.model === 'string' ? args.model : null, sessionId: null,
             ...(typeof args.effort === 'string' && args.effort ? { effort: args.effort } : {}),
             // A fork without a first message waits for the person; anything else starts working.
-            startsWork: tool.name === 'session_create' || typeof args.text === 'string' } });
+            startsWork: canonicalTool === 'session_create' || typeof args.text === 'string' } });
         const step = workStep(tool.name, args);
         if (step) Object.defineProperty(tool, 'step', { enumerable: false, value: step });
         if (COMMIT_TOOLS.has(tool.name)) Object.defineProperty(tool, 'commit', { enumerable: false, writable: true,
@@ -386,7 +390,7 @@ export function spanSummary(items) {
       if (ANSWER_TOOLS.has(canonicalCompanionToolName(item.name).toLowerCase())) continue;
       summary.tools += 1;
       // The conversations it started (a card each) and the records it committed (one grey line each).
-      if (item.launch) summary.launches.push(launchCard(item));
+      if (isConfirmedLaunch(item)) summary.launches.push(launchCard(item));
       if (item.commit?.sha) summary.commits.push({ id: item.id, message: item.commit.message, files: item.commit.files,
         sha: item.commit.sha, at: item.done ?? item.at });
     }
@@ -454,9 +458,8 @@ export function createInnerReader({ env = process.env } = {}) {
         const launches = [];
         const workSessionIds = new Set();
         for (const item of snap.items) {
-          const launch = item.launch;
-          if (!launch) continue;
-          if (!item.isError && launch.sessionId) workSessionIds.add(launch.sessionId);
+          if (!isConfirmedLaunch(item)) continue;
+          workSessionIds.add(item.launch.sessionId);
           if (view === 'launches' && item.at > after) launches.push(launchCard(item));
         }
         return { revision: token, workSessionIds: [...workSessionIds], ...(view === 'launches' ? { launches } : {}) };
