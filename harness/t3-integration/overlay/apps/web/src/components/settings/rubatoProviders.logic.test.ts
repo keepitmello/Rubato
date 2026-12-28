@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { AgyAccount } from "@t3tools/shared/rubatoAgyAccounts";
@@ -7,6 +8,7 @@ import {
   accountRemoveConfirmMessage,
   agyBinaryPlaceholder,
   baseModelCandidates,
+  buildProviderEnvironmentOptions,
   canAddCustomModel,
   classifyAgyInstallPhase,
   formatCommandFailure,
@@ -16,8 +18,11 @@ import {
   partitionProviderItems,
   pendingCustomModelEntries,
   resolveAgyWizardStep,
+  resolveProviderStatusErrorMessage,
   resolveSelectedProviderId,
+  resolveSelectedProviderEnvironmentId,
   shouldShowAccountTag,
+  shouldShowProviderDeviceTabs,
   type ProviderNavItem,
 } from "./rubatoProviders.logic";
 
@@ -195,5 +200,62 @@ describe("rubatoProviders.logic", () => {
       { id: "deepseek/deepseek-v4.1-flash-santa", name: "v4.1 Flash Santa" },
     ]);
     expect(pendingCustomModelEntries("opengateway", promotedLive, promotedCustom)).toEqual([]);
+  });
+
+  it("shows device switcher tabs only when remote or multiple environments are configured", () => {
+    expect(shouldShowProviderDeviceTabs([])).toBe(false);
+    expect(shouldShowProviderDeviceTabs([{ environmentId: "mac", isPrimaryTarget: true }])).toBe(false);
+    expect(shouldShowProviderDeviceTabs([{ environmentId: "oci", isPrimaryTarget: false }])).toBe(true);
+    expect(
+      shouldShowProviderDeviceTabs([
+        { environmentId: "mac", isPrimaryTarget: true },
+        { environmentId: "oci", isPrimaryTarget: false },
+      ]),
+    ).toBe(true);
+  });
+
+  it("orders primary environment first and falls back cleanly when selected environment disappears", () => {
+    const mac = EnvironmentId.make("env-mac");
+    const oci = EnvironmentId.make("env-oci");
+    const win = EnvironmentId.make("env-win");
+    const sorted = buildProviderEnvironmentOptions(
+      [
+        { environmentId: win, label: "WY-DESKTOP" },
+        { environmentId: oci, label: "oci-rubato" },
+        { environmentId: mac, label: "WY@Mac" },
+      ],
+      mac,
+    );
+    expect(sorted.map((item) => item.environmentId)).toEqual([mac, oci, win]);
+    expect(resolveSelectedProviderEnvironmentId(sorted, oci, mac)).toBe(oci);
+    expect(resolveSelectedProviderEnvironmentId(sorted, EnvironmentId.make("missing"), mac)).toBe(mac);
+    expect(resolveSelectedProviderEnvironmentId([], oci, mac)).toBeNull();
+  });
+
+  it("surfaces unavailable and unauthorized RubatoRequestError messages while hiding transport details", () => {
+    expect(
+      resolveProviderStatusErrorMessage({
+        _tag: "RubatoRequestError",
+        code: "unavailable",
+        message: "Provider accounts are not available on this connection.",
+      }),
+    ).toBe("Provider accounts are not available on this connection.");
+    expect(
+      resolveProviderStatusErrorMessage({
+        _tag: "RubatoRequestError",
+        code: "unauthorized",
+        message: "This connection is not allowed to change provider accounts.",
+      }),
+    ).toBe("This connection is not allowed to change provider accounts.");
+    expect(
+      resolveProviderStatusErrorMessage({
+        _tag: "RubatoRequestError",
+        code: "network",
+        message: "Could not reach this device: ECONNREFUSED",
+      }),
+    ).toBe("Could not load provider status. Try again in a moment.");
+    expect(resolveProviderStatusErrorMessage(new Error("boom"))).toBe(
+      "Could not load provider status. Try again in a moment.",
+    );
   });
 });

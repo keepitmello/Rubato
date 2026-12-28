@@ -1,8 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation } from "@tanstack/react-router";
+import { connectionErrorText, connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import {
+  EnvironmentId as EnvironmentIdSchema,
   ProviderDriverKind,
   ProviderInstanceId,
+  resolveEnvironmentMachineKind,
   type ProviderInstanceConfig,
   type ServerProvider,
   type ServerProviderModel,
@@ -41,14 +44,18 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { requestConfirmDialog } from "../../confirmDialog";
 import { uiText } from "../../rubatoI18n";
 import {
+  useEnvironmentSettings,
   usePersistEnvironmentProviderInstanceMutation,
-  usePrimarySettings,
   useUpdateEnvironmentModelPreferences,
 } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { rubatoAccountLabel, rubatoAccountOrder } from "../../rubatoAccountLabel";
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import {
+  useEnvironments,
+  usePrimaryEnvironmentId,
+  type EnvironmentPresentation,
+} from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import {
   rubatoAuth,
@@ -60,9 +67,14 @@ import {
   type ProviderAccount,
   type ProviderStatus,
 } from "../../state/rubatoAuth";
-import { primaryServerProvidersAtom, serverEnvironment } from "../../state/server";
-import { usePreparedConnection } from "../../state/session";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useEnvironmentSessionState, usePreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  ConnectionStatusDot,
+  connectionPhaseDotClassName,
+} from "../ConnectionStatusDot";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { iconForProviderModel } from "../chat/rubatoModelIcons";
 import { RubatoOnboardingEntry } from "../onboarding/RubatoOnboardingEntry";
 import { Button } from "../ui/button";
@@ -70,9 +82,11 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Dialog, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
@@ -84,6 +98,7 @@ import {
   accountRemoveConfirmMessage,
   agyBinaryPlaceholder,
   baseModelCandidates,
+  buildProviderEnvironmentOptions,
   canAddCustomModel,
   classifyAgyInstallPhase,
   formatCommandFailure,
@@ -93,8 +108,12 @@ import {
   partitionProviderItems,
   pendingCustomModelEntries,
   resolveAgyWizardStep,
+  resolveProviderStatusErrorMessage,
+  resolveRemoteOperateAccess,
   resolveSelectedProviderId,
+  resolveSelectedProviderEnvironmentId,
   shouldShowAccountTag,
+  shouldShowProviderDeviceTabs,
   type AgyWizardStep,
   type ProviderNavItem,
 } from "./rubatoProviders.logic";
@@ -198,12 +217,6 @@ function openLink(url: string) {
   else window.open(url, "_blank", "noopener");
 }
 
-function useReadyEnvironmentId(): EnvironmentId {
-  const environmentId = usePrimaryEnvironmentId();
-  const prepared = usePreparedConnection(environmentId);
-  return Option.isSome(prepared) ? environmentId : null;
-}
-
 function isAgyConfig(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -223,11 +236,18 @@ type ConnectModalState =
   | { readonly kind: "antigravity"; readonly existingInstanceId?: string | undefined };
 
 export function RubatoProvidersSettingsPanel() {
-  const environmentId = useReadyEnvironmentId();
+  const { environments } = useEnvironments();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const location = useLocation();
-  const [status, setStatus] = useState<AuthStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const options = useMemo(
+    () => buildProviderEnvironmentOptions(environments, primaryEnvironmentId),
+    [environments, primaryEnvironmentId],
+  );
+  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId>(() => {
+    const searchRecord = location.search as Record<string, unknown> | undefined;
+    const fromSearch = typeof searchRecord?.environment === "string" ? searchRecord.environment.trim() : "";
+    return fromSearch ? EnvironmentIdSchema.make(fromSearch) : primaryEnvironmentId;
+  });
   const [selectedId, setSelectedId] = useState<string | null>(() => {
     const fromHash = location.hash.replace(/^#/, "").trim();
     if (fromHash === ANTIGRAVITY_ACP_NAV_ID) return fromHash;
@@ -235,6 +255,111 @@ export function RubatoProvidersSettingsPanel() {
     const fromSearch = typeof searchRecord?.provider === "string" ? searchRecord.provider.trim() : "";
     return fromSearch || null;
   });
+
+  const effectiveEnvironmentId = resolveSelectedProviderEnvironmentId(
+    options,
+    selectedEnvironmentId,
+    primaryEnvironmentId,
+  );
+  const selectedEnvironment =
+    options.find((environment) => environment.environmentId === effectiveEnvironmentId) ?? null;
+  const showDeviceTabs = shouldShowProviderDeviceTabs(
+    options.map((environment) => ({
+      environmentId: String(environment.environmentId),
+      isPrimaryTarget: environment.entry.target._tag === "PrimaryConnectionTarget",
+    })),
+  );
+
+  const deviceTabs = showDeviceTabs ? (
+    <ScrollArea radius="none" hideScrollbars scrollFade className="min-w-0">
+      <ToggleGroup
+        aria-label={uiText("Devices")}
+        variant="segmented"
+        value={effectiveEnvironmentId ? [effectiveEnvironmentId] : []}
+        onValueChange={(next) => {
+          const environment = options.find((option) => option.environmentId === next[0]);
+          if (environment) setSelectedEnvironmentId(environment.environmentId);
+        }}
+      >
+        {options.map((environment) => (
+          <Toggle key={environment.environmentId} value={environment.environmentId}>
+            <EnvironmentMachineIcon
+              kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+              className="size-3.5 shrink-0"
+              aria-hidden
+            />
+            <span className="max-w-40 truncate" translate="no">
+              {environment.label}
+            </span>
+            {environment.connection.phase !== "connected" ? (
+              <ConnectionStatusDot
+                dotClassName={connectionPhaseDotClassName(environment.connection.phase)}
+              />
+            ) : null}
+          </Toggle>
+        ))}
+      </ToggleGroup>
+    </ScrollArea>
+  ) : null;
+
+  const sectionRef = useSettingsSearchTarget<HTMLElement>("rubato-providers");
+
+  if (selectedEnvironment === null) {
+    return (
+      <SettingsPageContainer>
+        <section id="rubato-providers" ref={sectionRef} tabIndex={-1} className="space-y-4">
+          <div data-settings-scroll-target="" className="flex min-h-7 items-center justify-between gap-4">
+            <h2 className="text-[13px] font-semibold text-foreground">Providers</h2>
+          </div>
+          {deviceTabs}
+          <SettingsGroup>
+            <SettingsRow title="Reading provider accounts" control={<Spinner className="size-4" />} />
+          </SettingsGroup>
+        </section>
+      </SettingsPageContainer>
+    );
+  }
+
+  return (
+    <EnvironmentRubatoProviders
+      key={selectedEnvironment.environmentId}
+      environment={selectedEnvironment}
+      isPrimary={selectedEnvironment.environmentId === primaryEnvironmentId}
+      deviceTabs={deviceTabs}
+      selectedId={selectedId}
+      onSelectProvider={setSelectedId}
+    />
+  );
+}
+
+function EnvironmentRubatoProviders({
+  environment,
+  isPrimary,
+  deviceTabs,
+  selectedId,
+  onSelectProvider,
+}: {
+  environment: EnvironmentPresentation;
+  isPrimary: boolean;
+  deviceTabs: ReactNode;
+  selectedId: string | null;
+  onSelectProvider: (id: string | null) => void;
+}) {
+  const targetEnvironmentId = environment.environmentId;
+  const prepared = usePreparedConnection(targetEnvironmentId);
+  const isConnected = environment.connection.phase === "connected";
+  const environmentId = isConnected && Option.isSome(prepared) ? targetEnvironmentId : null;
+  const m = useMessages();
+  const sessionState = useEnvironmentSessionState(targetEnvironmentId);
+  const operateAccess = resolveRemoteOperateAccess({
+    session: sessionState.data,
+    isPending: sessionState.isPending,
+    hasError: sessionState.hasError,
+  });
+  const readOnly = operateAccess === "denied";
+  const [status, setStatus] = useState<AuthStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
   const [connectModal, setConnectModal] = useState<ConnectModalState | null>(null);
   const [firstLogin, setFirstLogin] = useState<string | null>(null);
   const firstAccount = useRef(false);
@@ -251,7 +376,7 @@ export function RubatoProvidersSettingsPanel() {
       setError(null);
     } catch (cause) {
       console.error("[RubatoProvidersSettings] load status failed", cause);
-      setError(uiText("Could not load provider status. Try again in a moment."));
+      setError(uiText(resolveProviderStatusErrorMessage(cause)));
     } finally {
       loadingRef.current = false;
       setLoading(false);
@@ -276,8 +401,9 @@ export function RubatoProvidersSettingsPanel() {
     void loadStatus();
   }, [loadStatus]);
 
-  const serverProviders = useAtomValue(primaryServerProvidersAtom);
-  const settings = usePrimarySettings();
+  const serverProviders =
+    useAtomValue(serverEnvironment.providersValueAtom(targetEnvironmentId)) ?? EMPTY_SERVER_PROVIDERS;
+  const settings = useEnvironmentSettings(targetEnvironmentId);
 
   const agyEntries = useMemo(
     () =>
@@ -335,7 +461,7 @@ export function RubatoProvidersSettingsPanel() {
   const selectedItem = allItems.find((item) => item.id === resolvedSelectedId) ?? null;
 
   const openConnect = (id: string) => {
-    setSelectedId(id);
+    onSelectProvider(id);
     if (id === ANTIGRAVITY_ACP_NAV_ID) {
       connect({ kind: "antigravity" });
     } else {
@@ -350,7 +476,7 @@ export function RubatoProvidersSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      {environmentId && firstLogin ? (
+      {isPrimary && environmentId && firstLogin ? (
         <RubatoOnboardingEntry environmentId={environmentId} connected={[firstLogin]} autoStart />
       ) : null}
       <section id="rubato-providers" ref={sectionRef} tabIndex={-1} className="space-y-4">
@@ -388,8 +514,23 @@ export function RubatoProvidersSettingsPanel() {
             </Menu>
           </div>
         </div>
+        {deviceTabs}
 
-        {error || status === null ? (
+        {!isConnected ? (
+          <SettingsGroup>
+            <SettingsRow
+              title={
+                environment.connection.phase === "error"
+                  ? "Could not connect to this device"
+                  : "Device unavailable"
+              }
+              description={
+                connectionErrorText(environment.connection, m) ??
+                connectionStatusTitle(environment.connection, m)
+              }
+            />
+          </SettingsGroup>
+        ) : error || status === null ? (
           <SettingsGroup>
             {error ? (
               <SettingsRow title="Could not read provider accounts" description={error} />
@@ -415,7 +556,7 @@ export function RubatoProvidersSettingsPanel() {
                       item={item}
                       agyList={agyList}
                       selected={item.id === resolvedSelectedId}
-                      onSelect={() => setSelectedId(item.id)}
+                      onSelect={() => onSelectProvider(item.id)}
                     />
                   ))}
                 </div>
@@ -437,7 +578,7 @@ export function RubatoProvidersSettingsPanel() {
                       item={item}
                       agyList={agyList}
                       selected={item.id === resolvedSelectedId}
-                      onSelect={() => setSelectedId(item.id)}
+                      onSelect={() => onSelectProvider(item.id)}
                     />
                   ))}
                 </div>
@@ -484,6 +625,8 @@ export function RubatoProvidersSettingsPanel() {
         {environmentId !== null && connectModal?.kind === "antigravity" ? (
           <AntigravityConnectDialog
             environmentId={environmentId}
+            environmentLabel={environment.label}
+            readOnly={readOnly}
             entries={agyEntries}
             liveById={liveById}
             existingInstanceId={connectModal.existingInstanceId}
@@ -1374,8 +1517,9 @@ function ProviderModelsSection({
   effort: EffortState;
   customModels?: CustomModelsState;
 }) {
-  const serverProviders = useAtomValue(primaryServerProvidersAtom);
-  const settings = usePrimarySettings();
+  const serverProviders =
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+  const settings = useEnvironmentSettings(environmentId);
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
   const [savingSlug, setSavingSlug] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -1986,6 +2130,8 @@ function AgyStepBar({ step }: { step: AgyWizardStep }) {
 
 export function AntigravityConnectDialog({
   environmentId,
+  environmentLabel = "this machine",
+  readOnly = false,
   entries,
   liveById,
   existingInstanceId,
@@ -1993,13 +2139,15 @@ export function AntigravityConnectDialog({
   onConnected,
 }: {
   environmentId: ReadyEnvironmentId;
+  environmentLabel?: string | undefined;
+  readOnly?: boolean | undefined;
   entries: AgyEntries;
   liveById: ReadonlyMap<string, ServerProvider>;
   existingInstanceId?: string | undefined;
   onClose: () => void;
   onConnected: () => void;
 }) {
-  const settings = usePrimarySettings();
+  const settings = useEnvironmentSettings(environmentId);
   const persistInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const { saveName } = useRubatoAccountNames(environmentId);
   const nextSlot = useMemo(() => nextAgyAccountSlot(entries), [entries]);
@@ -2271,10 +2419,10 @@ export function AntigravityConnectDialog({
                   <div className="overflow-hidden rounded-lg border-[0.5px] border-(--rb-hairline-strong) bg-card">
                     <ProviderAuthenticationSection
                       environmentId={environmentId}
-                      environmentLabel="this machine"
+                      environmentLabel={environmentLabel}
                       instanceId={activeInstanceId}
                       provider={agySignInView({ state: "signin" }, live)}
-                      readOnly={false}
+                      readOnly={readOnly}
                     />
                   </div>
                   {!live.installed ? (

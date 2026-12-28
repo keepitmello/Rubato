@@ -1,4 +1,10 @@
-import type { ProviderInstallState } from "@t3tools/contracts";
+import {
+  AuthProvidersManageScope,
+  sessionGrantsScope,
+  type EnvironmentId,
+  type ProviderInstallState,
+  type SessionGrantInput,
+} from "@t3tools/contracts";
 import type { AgyAccount } from "@t3tools/shared/rubatoAgyAccounts";
 import type { CustomModelEntry, ProviderAccount, ProviderStatus } from "../../state/rubatoAuth";
 import { ANTIGRAVITY_ACP_NAV_ID, displayRank } from "./rubatoProviderNames";
@@ -171,4 +177,80 @@ export function pendingCustomModelEntries(
 ): ReadonlyArray<CustomModelEntry> {
   const liveIds = new Set(models.map((model) => modelIdFromSlug(providerId, model.slug)));
   return customEntries.filter((entry) => !liveIds.has(entry.id));
+}
+
+export function shouldShowProviderDeviceTabs(
+  options: ReadonlyArray<{ readonly environmentId: string; readonly isPrimaryTarget: boolean }>,
+): boolean {
+  if (options.length === 0) return false;
+  if (options.length > 1) return true;
+  return options[0]?.isPrimaryTarget !== true;
+}
+
+export interface ProviderEnvironmentOptionLike {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}
+
+export function buildProviderEnvironmentOptions<T extends ProviderEnvironmentOptionLike>(
+  environments: ReadonlyArray<T>,
+  primaryEnvironmentId: EnvironmentId | null,
+): ReadonlyArray<T> {
+  return environments.toSorted((left, right) => {
+    const leftIsPrimary = left.environmentId === primaryEnvironmentId;
+    const rightIsPrimary = right.environmentId === primaryEnvironmentId;
+    if (leftIsPrimary !== rightIsPrimary) return leftIsPrimary ? -1 : 1;
+    return (
+      left.label.localeCompare(right.label) ||
+      String(left.environmentId).localeCompare(String(right.environmentId))
+    );
+  });
+}
+
+export function resolveSelectedProviderEnvironmentId(
+  environments: ReadonlyArray<ProviderEnvironmentOptionLike>,
+  selectedEnvironmentId: EnvironmentId | null,
+  primaryEnvironmentId: EnvironmentId | null,
+): EnvironmentId | null {
+  if (
+    selectedEnvironmentId !== null &&
+    environments.some((environment) => environment.environmentId === selectedEnvironmentId)
+  ) {
+    return selectedEnvironmentId;
+  }
+  if (
+    primaryEnvironmentId !== null &&
+    environments.some((environment) => environment.environmentId === primaryEnvironmentId)
+  ) {
+    return primaryEnvironmentId;
+  }
+  return environments[0]?.environmentId ?? null;
+}
+
+export type ProviderOperateAccess = "granted" | "denied" | "pending";
+
+export function resolveRemoteOperateAccess(input: {
+  readonly session: SessionGrantInput | null;
+  readonly isPending: boolean;
+  readonly hasError: boolean;
+}): ProviderOperateAccess {
+  if (input.hasError) return "denied";
+  if (input.session === null) return input.isPending ? "pending" : "denied";
+  return sessionGrantsScope(input.session, AuthProvidersManageScope) ? "granted" : "denied";
+}
+
+export function resolveProviderStatusErrorMessage(error: unknown): string {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    (error as { readonly _tag?: unknown })._tag === "RubatoRequestError"
+  ) {
+    const code = (error as { readonly code?: unknown }).code;
+    const message = (error as { readonly message?: unknown }).message;
+    if ((code === "unavailable" || code === "unauthorized") && typeof message === "string" && message.trim()) {
+      return message.trim();
+    }
+  }
+  return "Could not load provider status. Try again in a moment.";
 }

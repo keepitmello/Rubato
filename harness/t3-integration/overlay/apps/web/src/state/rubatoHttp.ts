@@ -73,7 +73,7 @@ export async function postRubato<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const prepared = environmentId === null ? null : readPreparedConnection(environmentId);
-  if (!prepared) throw requestError("unavailable", "This Mac is not connected.");
+  if (!prepared) throw requestError("unavailable", "This device is not connected.");
   const access = await rubatoHttpAccess(prepared);
   if (!access)
     throw requestError("unavailable", `${what[0]!.toUpperCase()}${what.slice(1)} are not available on this connection.`);
@@ -86,7 +86,7 @@ export async function postRubato<T>(
   }).catch((cause: unknown) => {
     throw requestError(
       "network",
-      cause instanceof Error ? `Could not reach this Mac: ${cause.message}` : "Could not reach this Mac.",
+      cause instanceof Error ? `Could not reach this device: ${cause.message}` : "Could not reach this device.",
     );
   });
   const payload = (await response.json().catch(() => null)) as
