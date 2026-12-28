@@ -168,18 +168,18 @@
 /* ---- Rows and groups ---- */
 /* Each row keeps room for a tail on both sides, so a bubble's tail stays inside the room and a
    narrow window never scrolls sideways. */
-[data-rubato-segno-row] {
+[data-rubato-segno-room] [data-rubato-segno-row] {
   display: flex;
   margin-top: 2px;
   padding-inline: 8px;
 }
-[data-rubato-segno-row][data-group-start] {
+[data-rubato-segno-room] [data-rubato-segno-row][data-group-start] {
   margin-top: 0.7rem;
 }
-[data-rubato-segno-row][data-side="me"] {
+[data-rubato-segno-room] [data-rubato-segno-row][data-side="me"] {
   justify-content: flex-end;
 }
-[data-rubato-segno-row][data-side="segno"] {
+[data-rubato-segno-room] [data-rubato-segno-row][data-side="segno"] {
   justify-content: flex-start;
 }
 /* The time beside a bubble, on hover: outside the bubble, at its foot. */
@@ -358,7 +358,7 @@
 }
 [data-rubato-segno-day-name] {
   position: sticky;
-  top: 3.25rem;
+  top: 0.5rem;
   z-index: 5;
   display: flex;
   justify-content: center;
@@ -708,7 +708,7 @@
 }
 
 /* ---- A bubble's menu: copy, and on the person's bubble rewind from here ---- */
-[data-rubato-segno-row] {
+[data-rubato-segno-room] [data-rubato-segno-row] {
   position: relative;
 }
 [data-rubato-segno-row][data-side="segno"] > [data-rubato-segno-menu] {

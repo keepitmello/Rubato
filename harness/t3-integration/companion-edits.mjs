@@ -54,9 +54,12 @@ export const companionOverlays = [
   'apps/web/src/components/sidebar/companionSvgIcon.ts',
   'apps/web/src/components/sidebar/companionSvgIcon.test.ts',
   'apps/web/src/routes/_chat.settings.companion.tsx',
+  'apps/web/src/components/chat/rubatoCompanionRoomLayout.ts',
+  'apps/web/src/components/chat/rubatoCompanionRoomLayout.test.ts',
   'apps/web/src/components/chat/RubatoSegnoSpace.tsx',
   'apps/web/src/components/chat/RubatoSegnoSpace.css',
   'apps/web/src/components/chat/RubatoSegnoSpace.test.ts',
+  'apps/web/src/components/chat/RubatoSegnoSpace.browser.test.tsx',
   'apps/web/src/components/chat/RubatoRoomIllustration.test.ts',
   'apps/web/src/components/chat/RubatoCompanionRooms.test.tsx',
   'apps/web/src/components/chat/RubatoSegnoSidebar.test.tsx',
@@ -512,6 +515,11 @@ export const companionEdits = {
         + '          </WorkspaceBreadcrumbItem>\n'
         + '        ) : null}\n'],
     ['import { cn } from "~/lib/utils";\n', 'import { RubatoCompanionHeaderFace } from "./RubatoCompanionFace";\n'],
+    ['import { cn } from "~/lib/utils";\n', 'import { RubatoCompanionHeaderActionsSlot } from "./RubatoSegnoSpace";\n'],
+    ['      {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}\n',
+      '      {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}\n'
+      + '      {isCompanionThread(activeThreadId) ? <RubatoCompanionHeaderActionsSlot /> : null}\n',
+      'replace'],
   ],
   // When a finished run's completedAt is later than thread.updatedAt (e.g. provider-sourced
   // companion turns), visiting the thread must still advance the watermark to completedAt so

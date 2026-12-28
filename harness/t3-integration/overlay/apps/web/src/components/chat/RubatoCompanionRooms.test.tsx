@@ -134,7 +134,7 @@ it("distinct sidebar icons open their own room; Roo stays art-free after visitin
   });
   await vi.waitFor(() => expect(fake.artCalls).toContain("roo"));
   expect(host.querySelectorAll("[data-rubato-segno-art], aside img")).toHaveLength(0);
-  expect(host.querySelector("aside[aria-label=Roo]")).not.toBeNull();
+  expect(host.querySelector('[data-rubato-companion-id="roo"]')).not.toBeNull();
   await act(async () => { segno.click(); render(); });
   expect(fake.navigate).toHaveBeenLastCalledWith({
     to: "/$environmentId/$threadId", params: { environmentId: "local", threadId: "segno-thread" },

@@ -5,23 +5,11 @@
 [data-rubato-segno-room] {
   container: companion-room / size;
 }
-[data-rubato-segno-room] .chat-content-lane,
-[data-rubato-segno-chat] [data-chat-composer-stack="true"] {
-  --rubato-segno-chat-inset: 64px;
-}
-[data-rubato-segno-room] .chat-content-lane {
-  width: calc(100% - var(--rubato-segno-chat-inset));
-  margin-inline: var(--rubato-segno-chat-inset) auto;
-}
-@container companion-room (min-width: 760px) {
-  [data-rubato-segno-room] .chat-content-lane {
-    --rubato-segno-chat-inset: clamp(280px, 24cqw, 380px);
-  }
-}
-@container companion-chat (min-width: 760px) {
-  [data-rubato-segno-chat] [data-chat-composer-stack="true"] {
-    --rubato-segno-chat-inset: clamp(280px, 24cqw, 380px);
-  }
+/* Fallback when RubatoSegnoChat renders standalone outside RubatoSegnoSpace (e.g. unit/browser tests).
+   Zero-specificity :where() yields to RubatoSegnoSpace.css's unified room track variables. */
+:where([data-rubato-segno-room] .chat-content-lane) {
+  width: min(var(--chat-content-max-width), calc(100% - 80px));
+  margin-inline: max(64px, calc((100% - min(var(--chat-content-max-width), calc(100% - 80px))) / 2)) auto;
 }
 [data-rubato-room-find] {
   flex: 0 0 60px;
@@ -162,6 +150,7 @@
 [data-room-tick][data-point] i::after { display: none; }
 .rb-room-peek.dropdown-glass {
   position: absolute;
+  z-index: 30;
   pointer-events: none;
   left: 44px;
   transform: translateY(-50%);
@@ -169,7 +158,7 @@
   align-items: center;
   gap: 9px;
   width: max-content;
-  max-width: calc(clamp(280px, 24cqw, 380px) - 76px);
+  max-width: min(280px, calc(100cqw - 84px));
   height: 35px;
   padding-inline: 12px;
   border-radius: var(--rb-radius-menu);
@@ -192,10 +181,12 @@
   background: color-mix(in oklab, var(--foreground) 26%, transparent);
 }
 .rb-room-peek strong { overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 600; }
-@container companion-room (width < 760px) {
-  [data-rubato-room-rail] { left: 8px; }
+@container companion-room (width < 580px) {
   .rb-room-peek.dropdown-glass, .rb-room-badge span { display: none; }
   .rb-room-flip > .rb-room-badge { left: 29px; padding: 0 3px; max-width: 26px; overflow: hidden; }
+}
+@container companion-room (width < 540px) {
+  [data-rubato-room-rail] { left: 8px; }
 }
 @container companion-room (height < 250px) {
   [data-rubato-room-rail] { display: none; }

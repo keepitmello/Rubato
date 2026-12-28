@@ -252,7 +252,10 @@ it("opens the companion search, loads a detached match, then highlights the sele
     applyThemePalette(theme, "dark");
     await userEvent.hover(one('[data-room-tick="11"]')!);
     const card = one(".rb-room-peek")!;
-    expect(card.getBoundingClientRect().right).toBeLessThan(one(".chat-content-lane")!.getBoundingClientRect().left);
+    expect(card.getBoundingClientRect().width).toBeGreaterThan(0);
+    expect(one("[data-rubato-room-rail]")!.getBoundingClientRect().right).toBeLessThan(
+      one(".chat-content-lane")!.getBoundingClientRect().left,
+    );
     await capture(`${theme}-dark-search`);
   }
   await commands.pointerDown();

@@ -7,7 +7,8 @@
 // the app has one (RubatoSegnoSpace.css), and the chat, the composer and the panel stay opaque.
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRightIcon, ChevronRightIcon, CircleAlertIcon, ImageIcon, ImageOffIcon, ListChecksIcon, NotebookTextIcon, SearchIcon, XIcon } from "lucide-react";
-import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 
 import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
 import { cn } from "../../lib/utils";
@@ -36,6 +37,11 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useSidebar } from "../ui/sidebar";
 import { RubatoSegnoPanel, useSegnoPanelOpen } from "./RubatoSegnoPanel";
 import { RoomPanelContext } from "./RubatoRoomProgress";
+import {
+  ROOM_PANEL_DOCK_MIN_PX,
+  resolveCompanionRoomLayout,
+  type CompanionRoomLayout,
+} from "./rubatoCompanionRoomLayout";
 import { HiddenThreadContext } from "./backgroundThread";
 import "./RubatoSegnoSpace.css";
 
@@ -69,6 +75,7 @@ const EMPTY: SegnoPanel = { leads: [], finished: [], dismissed: [], held: [] };
 const lastPanels = new Map<string, SegnoPanel>();
 const CompanionSpace = createContext({ id: "segno", title: "Segno" });
 const CompanionOverlayHostContext = createContext<HTMLDivElement | null>(null);
+const CompanionHeaderActionsSlotContext = createContext<((node: HTMLDivElement | null) => void) | null>(null);
 
 /**
  * The root element of a companion's space (covering chat, stage and records panel).
@@ -77,6 +84,23 @@ const CompanionOverlayHostContext = createContext<HTMLDivElement | null>(null);
  */
 export function useCompanionOverlayHost(): HTMLDivElement | null {
   return useContext(CompanionOverlayHostContext);
+}
+
+/**
+ * Renders a right-aligned action slot inside ChatHeader when mounted inside RubatoSegnoSpace.
+ * Keeps room controls (tasks, illustration toggle, records panel) on the header row so they
+ * never float over messages or the character illustration when zoomed or narrowed.
+ */
+export function RubatoCompanionHeaderActionsSlot() {
+  const setHost = useContext(CompanionHeaderActionsSlotContext);
+  if (!setHost) return null;
+  return (
+    <div
+      ref={setHost}
+      data-rubato-companion-header-actions=""
+      className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
+    />
+  );
 }
 
 /** `known` is false until the server has answered once; Segno's face waits for it. */
@@ -190,7 +214,7 @@ function SegnoArt({
             const { naturalWidth, naturalHeight } = event.currentTarget;
             if (naturalWidth > 0 && naturalHeight > 0) onAspect(naturalWidth / naturalHeight);
           }}
-          className="rubato-segno-art pointer-events-none absolute inset-0 h-full w-full select-none object-contain object-right-bottom"
+          className="rubato-segno-art pointer-events-none absolute inset-0 h-full w-full select-none object-contain object-bottom"
         />
       ))}
     </>
@@ -310,124 +334,66 @@ function useNow(stepMs = 30_000) {
   return now;
 }
 
-/** The stage holds the full task panel from this width; narrower, it holds a compact one. */
-const STAGE_FULL_PX = 200;
-/** Narrower than this, the stage steps aside entirely and the chat keeps the whole space. */
-const STAGE_PEEK_PX = 64;
-/** Room kept between the chat's column and the stage, and off the window's right edge. */
-const STAGE_GAP_PX = 16;
-const STAGE_EDGE_PX = 8;
-
-/** Segno stands 55% of the space's height (user c89f28d1), within these bounds. */
-export const ART_SHARE = 0.55;
-export const ART_MIN_PX = 280;
-export const ART_MAX_PX = 800;
-/** The chat never narrows below this for Segno; past it Segno peeks from the edge. */
-export const CHAT_MIN_PX = 576;
-/** Segno shows while at least this share of the picture fits; less, and the chat gets the room. */
-export const ART_VISIBLE_MIN = 0.6;
 /** The proportions of the bundled pictures, until one has loaded. */
 const DEFAULT_ASPECT = 804 / 1100;
 
-export interface SegnoStageLayout {
-  readonly artHeight: number;
-  readonly artWidth: number;
-  /** Whether the picture shows at all. */
-  readonly showArt: boolean;
-  /** The widest the chat's column may be so Segno fits beside it; null leaves the chat alone. */
-  readonly chatRoom: number | null;
+function readChatWidthPercent(): number {
+  if (typeof document === "undefined") return 50;
+  const raw =
+    document.documentElement.style.getPropertyValue("--chat-width-percent") ||
+    window.getComputedStyle(document.documentElement).getPropertyValue("--chat-width-percent");
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 50;
 }
 
-/**
- * Segno's size comes first and from the height alone, so it is the same share of the window at any
- * width and whatever the task panel holds. The chat's column then makes room: it keeps its ordinary
- * width where that fits and narrows down to CHAT_MIN_PX where not. Narrower still, Segno keeps its
- * size and peeks from the right edge while most of the picture fits, and steps aside past that.
- */
-export function segnoStageLayout(input: {
-  /** The space's right edge and height, in px. */
-  readonly right: number;
-  readonly height: number;
-  /** Where the chat's column starts (the further right of the timeline and the composer). */
-  readonly columnLeft: number;
-  /** The picture's width over its height; 0 for a companion without pictures. */
-  readonly aspect: number;
-}): SegnoStageLayout {
-  const artHeight = Math.round(Math.min(ART_MAX_PX, Math.max(ART_MIN_PX, input.height * ART_SHARE)));
-  const artWidth = Math.round(artHeight * input.aspect);
-  if (artWidth <= 0) return { artHeight, artWidth: 0, showArt: false, chatRoom: null };
-  const stageRight = input.right - STAGE_EDGE_PX;
-  const room = stageRight - artWidth - STAGE_GAP_PX - input.columnLeft;
-  if (room >= CHAT_MIN_PX) return { artHeight, artWidth, showArt: true, chatRoom: Math.floor(room) };
-  const visible = stageRight - STAGE_GAP_PX - (input.columnLeft + CHAT_MIN_PX);
-  if (visible >= artWidth * ART_VISIBLE_MIN) return { artHeight, artWidth, showArt: true, chatRoom: CHAT_MIN_PX };
-  return { artHeight, artWidth, showArt: false, chatRoom: null };
-}
-
-/**
- * The stage's layout and width. The chat sits at the left of the space (RubatoSegnoSpace.css) and
- * takes `--rubato-segno-chat-room` as its widest; the stage is the room right of the chat's column,
- * measured after the column has made room.
- */
-function useStage(space: RefObject<HTMLDivElement | null>, aspect: number) {
-  const [stage, setStage] = useState<{ width: number; layout: SegnoStageLayout | null }>({ width: 0, layout: null });
+function useChatWidthPercent(): number {
+  const [percent, setPercent] = useState(readChatWidthPercent);
   useEffect(() => {
-    const root = space.current;
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+    const sync = () => setPercent(readChatWidthPercent());
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+    sync();
+    return () => observer.disconnect();
+  }, []);
+  return percent;
+}
+
+/**
+ * Measures `[data-rubato-segno-root]` once via ResizeObserver so every room track derives
+ * from one root size without DOM feedback loops.
+ */
+function useRoomSize(
+  rootRef: RefObject<HTMLDivElement | null>,
+  spaceRef: RefObject<HTMLDivElement | null>,
+): { readonly width: number; readonly height: number } {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const root = rootRef.current;
     if (!root) return;
-    let lane: Element | null = null;
-    let composer: Element | null = null;
-    const sizes = new ResizeObserver(() => measure());
     const measure = () => {
-      if (!lane || !lane.isConnected) {
-        lane = root.querySelector(".chat-content-lane");
-        if (lane) sizes.observe(lane);
-      }
-      if (!composer || !composer.isConnected) {
-        composer = root.querySelector('[data-chat-composer-stack="true"]');
-        if (composer) sizes.observe(composer);
-      }
-      const present = [lane, composer].filter((item): item is Element => item !== null);
-      if (present.length === 0) {
-        setStage({ width: 0, layout: null });
-        return;
-      }
-      const outer = root.getBoundingClientRect();
-      const layout = segnoStageLayout({
-        right: outer.right,
-        height: outer.height,
-        columnLeft: Math.max(...present.map((item) => item.getBoundingClientRect().left)),
-        aspect,
-      });
-      // The column's start does not depend on its width, so setting the room and reading the
-      // column again settles in one pass.
-      if (layout.chatRoom === null) root.style.removeProperty("--rubato-segno-chat-room");
-      else root.style.setProperty("--rubato-segno-chat-room", `${layout.chatRoom}px`);
-      const columnRight = Math.max(...present.map((item) => item.getBoundingClientRect().right));
-      const free = outer.right - STAGE_EDGE_PX - (columnRight + STAGE_GAP_PX);
-      const width = layout.showArt || free >= STAGE_PEEK_PX ? Math.max(0, Math.floor(free)) : 0;
-      setStage((current) =>
-        current.width === width &&
-        current.layout?.artHeight === layout.artHeight &&
-        current.layout?.artWidth === layout.artWidth &&
-        current.layout?.showArt === layout.showArt
-          ? current
-          : { width, layout },
+      const rootRect = root.getBoundingClientRect();
+      const spaceRect = spaceRef.current?.getBoundingClientRect();
+      // Prefer root's box; fall back to space's box when unit tests mock only `[data-rubato-segno-space]`.
+      const width = Math.round(
+        rootRect.width > 0 ? Math.max(rootRect.width, spaceRect?.width ?? 0) : (spaceRect?.width ?? 0),
+      );
+      const height = Math.round(
+        rootRect.height > 0 ? Math.max(rootRect.height, spaceRect?.height ?? 0) : (spaceRect?.height ?? 0),
+      );
+      setSize((current) =>
+        current.width === width && current.height === height ? current : { width, height },
       );
     };
-    sizes.observe(root);
-    // The column appears once the thread loads; look again when the chat's children change.
-    const mutations = new MutationObserver(() => {
-      if (!lane || !lane.isConnected || !composer || !composer.isConnected) measure();
-    });
-    mutations.observe(root, { childList: true, subtree: true });
     measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
     return () => {
-      sizes.disconnect();
-      mutations.disconnect();
-      root.style.removeProperty("--rubato-segno-chat-room");
+      observer.disconnect();
     };
-  }, [space, aspect]);
-  return stage;
+  }, [rootRef, spaceRef]);
+  return size;
 }
 
 /**
@@ -495,118 +461,163 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
   const hideIllustrationLabel = useUiText("Hide room illustration");
   const showIllustrationLabel = useUiText("Show room illustration");
   const manageTasksLabel = useUiText("Manage tasks");
+  const rootRef = useRef<HTMLDivElement>(null);
   const space = useRef<HTMLDivElement>(null);
   const [aspect, setAspect] = useState(DEFAULT_ASPECT);
-  // With the art hidden or absent, the task panel still fits wherever there is room.
   const showIllustration = illustrationVisible && art.size > 0;
-  const stage = useStage(space, showIllustration ? aspect : 0);
-  const stageWidth = stage.width;
-  const layout = showIllustration ? stage.layout : null;
-  const compact = stageWidth > 0 && stageWidth < STAGE_FULL_PX;
-  const [panelOpen, setPanelOpen] = useSegnoPanelOpen();
+  const chatWidthPercent = useChatWidthPercent();
+  const [panelPreferredOpen, setPanelPreferredOpen] = useSegnoPanelOpen();
+  const [panelOverlayOpen, setPanelOverlayOpen] = useState(false);
   const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
+  const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
+  const attachRoot = useCallback((node: HTMLDivElement | null) => {
+    rootRef.current = node;
+    setOverlayHost(node);
+  }, []);
+  const roomSize = useRoomSize(rootRef, space);
+  const canDockPanel = roomSize.width >= ROOM_PANEL_DOCK_MIN_PX;
+  useEffect(() => {
+    if (canDockPanel && panelOverlayOpen) setPanelOverlayOpen(false);
+  }, [canDockPanel, panelOverlayOpen]);
+  const hasMeasured = roomSize.width > 0 && roomSize.height > 0;
+  const layout: CompanionRoomLayout = useMemo(
+    () =>
+      resolveCompanionRoomLayout({
+        rootWidth: roomSize.width,
+        rootHeight: roomSize.height,
+        chatWidthPercent,
+        artAspect: showIllustration ? aspect : 0,
+        panelPreferredOpen,
+        panelOverlayOpen,
+      }),
+    [roomSize.width, roomSize.height, chatWidthPercent, showIllustration, aspect, panelPreferredOpen, panelOverlayOpen],
+  );
+  const openRecordsPanel = useCallback(() => {
+    if (roomSize.width >= ROOM_PANEL_DOCK_MIN_PX) setPanelPreferredOpen(true);
+    else setPanelOverlayOpen(true);
+  }, [roomSize.width, setPanelPreferredOpen]);
+  const closeRecordsPanel = useCallback(() => {
+    if (layout.panelMode === "overlay") setPanelOverlayOpen(false);
+    else setPanelPreferredOpen(false);
+  }, [layout.panelMode, setPanelPreferredOpen]);
+  const hasTasks = Boolean(panel.leads.length || panel.finished.length || panel.held.length || panel.dismissed?.length);
+  const showTasksPopoverButton = (!layout.showInlineTasks || panel.held.length === 0) && hasTasks;
+  const inHeader = headerActionsHost !== null;
+  const actionButtonVariant = inHeader ? "ghost" : "outline";
+  const actionButtonClass = inHeader
+    ? "size-8 text-muted-foreground hover:text-foreground"
+    : "size-8 bg-card text-muted-foreground shadow-xs";
+  const roomControls = (
+    <>
+      {showTasksPopoverButton ? (
+        <Popover>
+          <PopoverTrigger
+            aria-label={manageTasksLabel}
+            title={manageTasksLabel}
+            render={<Button type="button" size="icon" variant={actionButtonVariant} className={actionButtonClass} />}
+          >
+            {panel.held.length ? <CircleAlertIcon className="text-warning-foreground" /> : <ListChecksIcon />}
+          </PopoverTrigger>
+          <PopoverPopup padding="none" align="end" aria-label={manageTasksLabel}>
+            <div data-rubato-segno-panel-popover="" className="w-88 max-w-[calc(100vw-2rem)]">
+              <SegnoTaskPanel environmentId={environmentId} panel={panel} onChanged={() => void refresh()} />
+            </div>
+          </PopoverPopup>
+        </Popover>
+      ) : null}
+      <Button
+        type="button"
+        size="icon"
+        variant={actionButtonVariant}
+        className={actionButtonClass}
+        aria-label={illustrationLabel}
+        aria-pressed={illustrationVisible}
+        title={illustrationVisible ? hideIllustrationLabel : showIllustrationLabel}
+        onClick={toggleIllustration}
+      >
+        {illustrationVisible ? <ImageIcon aria-hidden="true" /> : <ImageOffIcon aria-hidden="true" />}
+      </Button>
+      {layout.panelMode === "closed" ? (
+        <Button
+          type="button"
+          size="icon"
+          variant={actionButtonVariant}
+          className={actionButtonClass}
+          aria-label={`${identity.title}'s records`}
+          title={`${identity.title}'s records`}
+          data-rubato-segno-panel-open=""
+          onClick={openRecordsPanel}
+        >
+          <NotebookTextIcon aria-hidden="true" />
+        </Button>
+      ) : null}
+    </>
+  );
+  const spaceStyle = hasMeasured
+    ? ({
+        "--rubato-room-chat-left": `${layout.chatLeft}px`,
+        "--rubato-room-chat-width": `${layout.chatWidth}px`,
+      } as CSSProperties)
+    : undefined;
   return (
     <CompanionSpace.Provider value={identity}>
     <CompanionOverlayHostContext.Provider value={overlayHost}>
-    <div ref={setOverlayHost} data-rubato-segno-root="" className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-    <div ref={space} data-rubato-segno-space="" className="relative flex min-h-0 min-w-0 flex-1">
+    <CompanionHeaderActionsSlotContext.Provider value={setHeaderActionsHost}>
+    <div ref={attachRoot} data-rubato-segno-root="" data-rubato-companion-id={identity.id} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div ref={space} data-rubato-segno-space="" style={spaceStyle} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* The chat is the ordinary chat at its ordinary width. */}
       <div data-rubato-segno-chat="" className="flex min-h-0 min-w-0 flex-1 flex-col">
         <RoomPanelContext.Provider value={panel}>{children}</RoomPanelContext.Provider>
       </div>
       {/* Progress belongs at the composer. Only messages held for approval need to stay
           visible on the stage; task management and history are still available on demand. */}
-      {stageWidth > 0 ? (
+      {layout.stageWidth > 0 ? (
         <aside
-          data-rubato-segno-stage={compact ? "compact" : "full"}
+          data-rubato-segno-stage={layout.showInlineTasks ? "full" : "compact"}
           aria-label={identity.title}
-          style={{ width: stageWidth, right: STAGE_EDGE_PX }}
-          className="pointer-events-none absolute top-[3.25rem] bottom-0 flex min-h-0 flex-col"
+          style={{ left: layout.stageLeft, width: layout.stageWidth }}
+          className="pointer-events-none absolute top-[var(--workspace-topbar-height,3.25rem)] bottom-0 flex min-h-0 flex-col"
         >
-          {layout?.showArt ? (
-            // Clipped at the window's edge, so a narrow window shows Segno peeking from it.
-            <div className="absolute inset-y-0 left-0 overflow-hidden" style={{ right: -STAGE_EDGE_PX }}>
-              <div
-                className="absolute bottom-0"
-                style={{
-                  width: layout.artWidth,
-                  height: layout.artHeight,
-                  right: STAGE_EDGE_PX + Math.min(0, stageWidth - layout.artWidth),
-                }}
-                data-rubato-segno-state={state ?? undefined}
-              >
-                <SegnoArt art={art} state={state} onAspect={setAspect} />
-              </div>
+          {layout.showArt ? (
+            <div
+              className="absolute bottom-0 left-0"
+              style={{ width: layout.artWidth, height: layout.artHeight }}
+              data-rubato-segno-state={state ?? undefined}
+            >
+              <SegnoArt art={art} state={state} onAspect={setAspect} />
             </div>
           ) : null}
-          {!compact && panel.held.length > 0 ? (
-            <div className="pointer-events-auto relative z-10 ms-auto mt-10 min-h-0 w-full max-w-[30rem] shrink-0">
+          {layout.showInlineTasks && panel.held.length > 0 ? (
+            <div className="pointer-events-auto relative z-10 mt-3 min-h-0 w-full max-w-[30rem] shrink-0">
               <SegnoTaskPanel
                 environmentId={environmentId}
                 panel={panel}
+                maxHeight={layout.inlineTaskMaxHeight}
                 onChanged={() => void refresh()}
               />
             </div>
           ) : null}
         </aside>
       ) : null}
-      <div className="absolute top-[3.4rem] right-3 z-20 flex gap-1.5">
-        {(stageWidth === 0 || compact || !panel.held.length) &&
-          (panel.leads.length || panel.finished.length || panel.held.length || panel.dismissed?.length) ? (
-          <Popover>
-            <PopoverTrigger
-              aria-label={manageTasksLabel}
-              title={manageTasksLabel}
-              render={<Button type="button" size="icon" variant="outline" className="size-8 bg-card text-muted-foreground shadow-xs" />}
-            >
-              {panel.held.length ? <CircleAlertIcon className="text-warning-foreground" /> : <ListChecksIcon />}
-            </PopoverTrigger>
-            <PopoverPopup padding="none" align="end" aria-label={manageTasksLabel}>
-              <div data-rubato-segno-panel-popover="" className="w-88 max-w-[calc(100vw-2rem)]">
-                <SegnoTaskPanel environmentId={environmentId} panel={panel} onChanged={() => void refresh()} />
-              </div>
-            </PopoverPopup>
-          </Popover>
-        ) : null}
-        <Button
-          type="button"
-          size="icon"
-          variant="outline"
-          className="size-8 bg-card text-muted-foreground shadow-xs"
-          aria-label={illustrationLabel}
-          aria-pressed={illustrationVisible}
-          title={illustrationVisible ? hideIllustrationLabel : showIllustrationLabel}
-          onClick={toggleIllustration}
-        >
-          {illustrationVisible ? <ImageIcon aria-hidden="true" /> : <ImageOffIcon aria-hidden="true" />}
-        </Button>
-        {panelOpen ? null : (
-          <button
-            type="button"
-            aria-label={`${identity.title}'s records`}
-            title={`${identity.title}'s records`}
-            data-rubato-segno-panel-open=""
-            onClick={() => setPanelOpen(true)}
-            className={cn(
-              "flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border bg-card text-muted-foreground shadow-xs [&_svg]:size-4",
-              "hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            )}
-          >
-            <NotebookTextIcon />
-          </button>
-        )}
-      </div>
+      {headerActionsHost ? (
+        createPortal(roomControls, headerActionsHost)
+      ) : (
+        <div className="absolute top-[3.4rem] right-3 z-20 flex gap-1.5">{roomControls}</div>
+      )}
     </div>
-    {panelOpen ? (
+    {layout.panelMode !== "closed" ? (
       <RubatoSegnoPanel
         environmentId={environmentId}
         companionId={companionId}
         companionTitle={identity.title}
         threadId={choice?.threadId ?? null}
-        onClose={() => setPanelOpen(false)}
+        mode={layout.panelMode}
+        width={layout.panelMode === "docked" ? layout.panelWidth : undefined}
+        onClose={closeRecordsPanel}
       />
     ) : null}
     </div>
+    </CompanionHeaderActionsSlotContext.Provider>
     </CompanionOverlayHostContext.Provider>
     </CompanionSpace.Provider>
   );
@@ -623,10 +634,12 @@ const UNDO_TIMEOUT_MS = 6_000;
 function SegnoTaskPanel({
   environmentId,
   panel,
+  maxHeight,
   onChanged,
 }: {
   environmentId: ReturnType<typeof useReadyEnvironmentId>;
   panel: SegnoPanel;
+  maxHeight?: number | undefined;
   onChanged: () => void;
 }) {
   const identity = useContext(CompanionSpace);
@@ -781,6 +794,7 @@ function SegnoTaskPanel({
   return (
     <section
       data-rubato-segno-panel=""
+      style={maxHeight ? { maxHeight: `${maxHeight}px` } : undefined}
       className="mb-3 flex max-h-[min(58vh,36rem)] shrink-0 flex-col overflow-hidden bg-card text-card-foreground"
     >
       <header className="px-4 pt-3 pb-2.5 font-semibold text-[14px] tracking-[-0.01em]">

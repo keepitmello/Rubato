@@ -116,12 +116,16 @@ export function RubatoSegnoPanel({
   companionId,
   companionTitle,
   threadId,
+  mode = "docked",
+  width,
   onClose,
 }: {
   environmentId: EnvironmentId | null;
   companionId: string;
   companionTitle: string;
   threadId: string | null;
+  mode?: "docked" | "overlay" | undefined;
+  width?: number | undefined;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<SegnoPanelTab>("status");
@@ -141,14 +145,35 @@ export function RubatoSegnoPanel({
     },
     [environmentId, threadId],
   );
+  useEffect(() => {
+    if (mode !== "overlay") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mode, onClose]);
   const questions = openQuestionCount(view);
-  return (
+  const isOverlay = mode === "overlay";
+  const panel = (
     <aside
       data-rubato-segno-side-panel=""
+      data-mode={mode}
       aria-label={`${companionTitle}'s records`}
-      className="flex h-full min-h-0 w-[23rem] shrink-0 flex-col border-border border-s bg-background"
+      style={!isOverlay && width ? { width: `${width}px` } : undefined}
+      className={cn(
+        "flex min-h-0 flex-col bg-background",
+        isOverlay
+          ? "absolute top-[calc(var(--workspace-topbar-height,3.25rem)+0.5rem)] right-2 bottom-2 z-30 w-[min(23rem,calc(100%-1rem))] overflow-hidden rounded-xl border border-border shadow-2xl [-webkit-app-region:no-drag]"
+          : "h-full w-[23rem] shrink-0 border-border border-s",
+      )}
     >
-      <div className="flex shrink-0 items-center gap-1 border-border border-b px-2.5 pt-[3.1rem] pb-2" role="tablist">
+      <div
+        className={cn("flex shrink-0 items-center gap-1 border-border border-b px-2.5 pb-2", isOverlay ? "pt-2.5" : "pt-[3.1rem]")}
+        role="tablist"
+      >
         {SEGNO_PANEL_TABS.map((item) => (
           <button
             key={item.id}
@@ -196,6 +221,18 @@ export function RubatoSegnoPanel({
         )}
       </div>
     </aside>
+  );
+  if (!isOverlay) return panel;
+  return (
+    <>
+      <div
+        aria-hidden="true"
+        data-rubato-segno-panel-backdrop=""
+        onClick={onClose}
+        className="absolute inset-0 z-25 bg-foreground/15 backdrop-blur-[1px] [-webkit-app-region:no-drag]"
+      />
+      {panel}
+    </>
   );
 }
 

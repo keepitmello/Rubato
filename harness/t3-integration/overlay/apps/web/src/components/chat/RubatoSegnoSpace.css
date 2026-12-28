@@ -63,21 +63,35 @@
   }
 }
 
-/* The chat sits toward the left of the space, off the edge by a margin that grows with the window
-   (user c89f28d1), so most of the room an ordinary thread leaves around its column is the stage's.
-   It keeps its ordinary width where Segno fits beside it and narrows to the room the stage leaves
-   (`--rubato-segno-chat-room`, set by RubatoSegnoSpace.tsx) where not. The lane is `width: 100%`
-   up to its max width, so the inset comes off the width too and a narrow window does not scroll
-   sideways. */
-[data-rubato-segno-chat] {
-  --rubato-segno-chat-inset: clamp(2.5rem, 7vw, 8rem);
+/* Single shared horizontal axis for the companion room (rubatoCompanionRoomLayout.ts).
+   RubatoSegnoSpace sets `--rubato-room-chat-left` and `--rubato-room-chat-width` on the room
+   space from one measured root size. Stripping `.chat-composer-lane`'s default horizontal padding
+   inside the companion room guarantees that bubbles, composer, progress bar, onboarding chips,
+   and the scroll-to-end button share the exact same left edge and width at every zoom level. */
+[data-rubato-segno-chat] .chat-composer-lane {
+  padding-inline: 0;
 }
 [data-rubato-segno-chat] .chat-content-lane,
 [data-rubato-segno-chat] [data-chat-composer-stack="true"] {
-  width: calc(100% - var(--rubato-segno-chat-inset));
-  max-width: min(var(--chat-content-max-width), var(--rubato-segno-chat-room, 100%));
-  margin-inline-start: var(--rubato-segno-chat-inset);
+  width: var(--rubato-room-chat-width, min(var(--chat-content-max-width), calc(100% - 80px)));
+  max-width: var(--rubato-room-chat-width, var(--chat-content-max-width));
+  margin-inline-start: var(--rubato-room-chat-left, 64px);
   margin-inline-end: auto;
+}
+[data-rubato-segno-chat] .chat-scroll-to-bottom {
+  inset-inline: auto;
+  inset-inline-start: var(--rubato-room-chat-left, 64px);
+  width: var(--rubato-room-chat-width, min(var(--chat-content-max-width), calc(100% - 80px)));
+}
+[data-rubato-segno-chat] [data-rubato-companion-onboarding] {
+  padding-inline: 0;
+  justify-content: flex-start;
+}
+[data-rubato-segno-chat] [data-rubato-room-find] [data-thread-find-bar] {
+  left: calc(
+    var(--rubato-room-chat-left, 64px) +
+    var(--rubato-room-chat-width, min(var(--chat-content-max-width), calc(100% - 80px))) / 2
+  );
 }
 
 /* ---- One surface ----
