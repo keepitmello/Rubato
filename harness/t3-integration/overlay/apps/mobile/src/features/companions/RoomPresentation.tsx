@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { presentationDocument, presentationUrl, type Presentation, type PresentationCard } from "@t3tools/shared/rubatoRoomDelivery";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
@@ -61,6 +61,11 @@ export function RoomPresentation(props: {
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const choosing = useRef(false);
+  const open = useRef(false);
+  useLayoutEffect(() => {
+    open.current = true;
+    return () => { open.current = false; };
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     setFailed(false);
@@ -80,7 +85,8 @@ export function RoomPresentation(props: {
       const { presentation } = await postRubato<{ presentation: PresentationCard }>(environmentId, "/rubato/companion", "choose",
         { companionId, key: document.key, actionId, updatedAt: document.updatedAt });
       onChosen(presentation);
-      onClose();
+      // The room may already be showing another card (or a new visit to this one).
+      if (open.current) onClose();
     } catch {
       Alert.alert(label("Could not send your choice. Reopen the card and try again."));
     } finally {

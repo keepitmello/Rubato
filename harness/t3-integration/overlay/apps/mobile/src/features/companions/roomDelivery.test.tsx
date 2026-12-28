@@ -2,7 +2,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import dictionary from "@t3tools/shared/rubatoI18n.ko.json";
 import { roomTaskHeadline, roomTaskStatus, type PresentationCard } from "@t3tools/shared/rubatoRoomDelivery";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -195,7 +195,8 @@ it("isolates HTML and requires a native confirmation before one versioned choice
   state.post.mockResolvedValue({ presentation: page });
   state.link.mockResolvedValue(undefined);
   const chosen = vi.fn();
-  await act(async () => root.render(<RoomPresentation card={card} environmentId={env} companionId="segno" onChosen={chosen} onClose={vi.fn()} />));
+  const close = vi.fn();
+  await act(async () => root.render(<RoomPresentation card={card} environmentId={env} companionId="segno" onChosen={chosen} onClose={close} />));
   const web = state.web.mock.calls[0]![0];
   expect(web.source.html).toContain('sandbox="allow-scripts"');
   expect(web.source.html).toContain("color-scheme:dark");
@@ -216,6 +217,40 @@ it("isolates HTML and requires a native confirmation before one versioned choice
     companionId: "segno", key: card.key, actionId: "yes", updatedAt: card.updatedAt,
   });
   expect(chosen).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+it.each(["report", "next"])("keeps the newly opened %s card on screen when an earlier choice returns", async (nextKey) => {
+  const cards = [card, { ...card, key: "next", title: "Next report" }];
+  const nextCard = cards.find((entry) => entry.key === nextKey)!;
+  const chosen = vi.fn();
+  let settle!: () => void;
+  state.post.mockImplementation((_env, _route, action, input) => {
+    const selected = cards.find((item) => item.key === input.key)!;
+    if (action === "choose") return new Promise((resolve) => {
+      settle = () => resolve({ presentation: selected });
+    });
+    return Promise.resolve({ presentation: { ...selected, html: "<p>Hi</p>", actions: [
+      { kind: "choose", id: "yes", label: "Approve", replyText: "Yes" },
+    ] } });
+  });
+  function Room() {
+    const [selected, setSelected] = useState<PresentationCard | null>(card);
+    return selected
+      ? <RoomPresentation key={selected.key} card={selected} environmentId={env} companionId="segno"
+          onChosen={chosen} onClose={() => setSelected(null)} />
+      : <button onClick={() => setSelected(nextCard)}>Open next</button>;
+  }
+  const click = (label: string) => act(async () => [...host.querySelectorAll("button")].find((node) => node.textContent === label)!.click());
+  await act(async () => root.render(<Room />));
+  await click("Approve");
+  await act(async () => { state.alert.mock.calls[0]![2][1].onPress(); });
+  await click("Close");
+  await click("Open next");
+  expect(host.textContent).toContain(nextCard.title);
+  await act(async () => { settle(); });
+  expect(host.textContent).toContain(nextCard.title);
+  expect(chosen).toHaveBeenCalledExactlyOnceWith(card);
 });
 
 it("omits iOS-only dataDetectorTypes on Android and disables multi-window WebViews", async () => {
