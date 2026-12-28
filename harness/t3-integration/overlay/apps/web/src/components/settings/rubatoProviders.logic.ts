@@ -1,7 +1,7 @@
 import {
   AuthProvidersManageScope,
   sessionGrantsScope,
-  type EnvironmentId,
+  EnvironmentId,
   type ProviderInstallState,
   type SessionGrantInput,
 } from "@t3tools/contracts";
@@ -205,6 +205,17 @@ export function buildProviderEnvironmentOptions<T extends ProviderEnvironmentOpt
       String(left.environmentId).localeCompare(String(right.environmentId))
     );
   });
+}
+
+/** Open the device requested by the Models settings link, or the legacy environment link. */
+export function initialProviderEnvironmentId(
+  search: { readonly environmentId?: unknown; readonly environment?: unknown },
+  primaryEnvironmentId: EnvironmentId | null,
+): EnvironmentId | null {
+  const requested = typeof search.environmentId === "string" ? search.environmentId.trim() : "";
+  const legacy = typeof search.environment === "string" ? search.environment.trim() : "";
+  const environmentId = requested || legacy;
+  return environmentId ? EnvironmentId.make(environmentId) : primaryEnvironmentId;
 }
 
 export function resolveSelectedProviderEnvironmentId(

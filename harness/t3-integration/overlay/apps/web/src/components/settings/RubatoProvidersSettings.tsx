@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { useLocation } from "@tanstack/react-router";
 import { connectionErrorText, connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import {
-  EnvironmentId as EnvironmentIdSchema,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveEnvironmentMachineKind,
@@ -99,6 +98,7 @@ import {
   agyBinaryPlaceholder,
   baseModelCandidates,
   buildProviderEnvironmentOptions,
+  initialProviderEnvironmentId,
   canAddCustomModel,
   classifyAgyInstallPhase,
   formatCommandFailure,
@@ -243,11 +243,9 @@ export function RubatoProvidersSettingsPanel() {
     () => buildProviderEnvironmentOptions(environments, primaryEnvironmentId),
     [environments, primaryEnvironmentId],
   );
-  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId>(() => {
-    const searchRecord = location.search as Record<string, unknown> | undefined;
-    const fromSearch = typeof searchRecord?.environment === "string" ? searchRecord.environment.trim() : "";
-    return fromSearch ? EnvironmentIdSchema.make(fromSearch) : primaryEnvironmentId;
-  });
+  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId>(() =>
+    initialProviderEnvironmentId(location.search as Record<string, unknown>, primaryEnvironmentId),
+  );
   const [selectedId, setSelectedId] = useState<string | null>(() => {
     const fromHash = location.hash.replace(/^#/, "").trim();
     if (fromHash === ANTIGRAVITY_ACP_NAV_ID) return fromHash;
