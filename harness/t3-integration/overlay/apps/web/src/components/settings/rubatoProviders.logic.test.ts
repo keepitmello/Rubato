@@ -9,6 +9,7 @@ import {
   agyBinaryPlaceholder,
   baseModelCandidates,
   buildProviderEnvironmentOptions,
+  initialProviderEnvironmentId,
   canAddCustomModel,
   classifyAgyInstallPhase,
   formatCommandFailure,
@@ -212,6 +213,24 @@ describe("rubatoProviders.logic", () => {
         { environmentId: "oci", isPrimaryTarget: false },
       ]),
     ).toBe(true);
+  });
+
+  it("opens Providers on the device chosen in Models rather than the primary device", () => {
+    const primary = EnvironmentId.make("env-mac");
+    const remote = EnvironmentId.make("env-remote");
+    const devices = [
+      { environmentId: primary, label: "Mac" },
+      { environmentId: remote, label: "Remote" },
+    ];
+    const active = (search: Parameters<typeof initialProviderEnvironmentId>[0]) =>
+      resolveSelectedProviderEnvironmentId(devices, initialProviderEnvironmentId(search, primary), primary);
+
+    expect(active({ environmentId: remote })).toBe(remote);
+    expect(active({ environment: remote })).toBe(remote);
+    expect(active({ environmentId: remote, environment: primary })).toBe(remote);
+    expect(active({})).toBe(primary);
+    expect(initialProviderEnvironmentId({}, null)).toBeNull();
+    expect(active({ environmentId: "disconnected-device" })).toBe(primary);
   });
 
   it("orders primary environment first and falls back cleanly when selected environment disappears", () => {
