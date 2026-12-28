@@ -33,6 +33,22 @@ beforeEach(() => {
 });
 
 describe("callAudioGate with audioSession", () => {
+  it("cancels the first pending attachment before its URL resolves, even if no audio was activated yet", async () => {
+    vi.resetModules();
+    const audio = await import("../../lib/audioSession");
+    const gate = await import("./callAudioGate");
+    // The inline voice message acquires ownership before awaiting the Mac's asset URL.
+    const cancel = vi.fn();
+    const pending = audio.acquireAudioSession("playback", cancel);
+    const release = await gate.enterCallAudioSession();
+    try {
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(audio.isAudioSessionOwner(pending)).toBe(false);
+    } finally {
+      release();
+    }
+  });
+
   it("cancels active playback and suppresses setAudioModeAsync while a call is active", async () => {
     const player = { play: vi.fn(), pause: vi.fn() };
     const playback = createAudioPlaybackSession(player);

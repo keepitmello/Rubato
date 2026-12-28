@@ -231,7 +231,8 @@ export const mobileCompanionEdits = {
   'apps/mobile/src/lib/audioSession.ts': [
     ['import { AudioModule, setAudioModeAsync, setIsAudioActiveAsync } from "expo-audio";\n',
       'import { isCallAudioActive, registerCallAudioSuspender } from "../features/companions/callAudioGate";\n'],
-    ['  return result;\n}\n',
+    // Register at module load: the first attachment can still be waiting for its URL when a call starts.
+    ['\nexport function pauseAudioPlayer(',
       '\nregisterCallAudioSuspender(\n  () => {\n    const previous = owner;\n    owner = null;\n    // Claim iOS shared-session ownership before cancelling any player so expo-audio never\n    // schedules AVAudioSession.setActive(false) underneath CallKit / LiveKit.\n    AudioModule.setAudioSessionOwner?.(true);\n    if (previous && !previous.released) {\n      previous.released = true;\n      previous.onCancel?.();\n    }\n    return enqueue(async () => {\n      previous?.onRelease?.();\n      if (isCallAudioActive()) AudioModule.setAudioSessionOwner?.(true);\n    });\n  },\n  () => {\n    void enqueue(async () => {\n      if (!owner && !isCallAudioActive()) AudioModule.setAudioSessionOwner?.(false);\n    }).catch(() => {});\n  },\n);\n'],
     ['  if (owner && !owner.released) player.pause(false);',
       '  if ((owner && !owner.released) || isCallAudioActive()) player.pause(false);', 'replace'],
