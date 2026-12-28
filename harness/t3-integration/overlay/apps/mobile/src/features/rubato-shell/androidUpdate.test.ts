@@ -218,6 +218,22 @@ describe("Android APK download, cache reuse, and integrity verification", () => 
     expect(downloadCalls).toHaveLength(1);
   });
 
+  it("keeps the APK until Android reports that build installed, then frees only that download", async () => {
+    const offer = { source: "github" as const, downloadUrl: RUBATO_ANDROID_RELEASE_APK_URL, build: build(29966010) };
+    const options = { environments: [], fetchRelease: async () => offer };
+    const { fileUri } = await downloadAndroidOffer(offer);
+    const installedApk = fileUri.split("/").pop()!;
+    expect(await findAndroidOffer("29966000", options)).toEqual(offer);
+    expect(mockCache.has(installedApk)).toBe(true); // Cancelled installer: retry without downloading.
+
+    const newer = "rubato-update-29966011.apk";
+    mockCache.set(newer, { name: newer, size: 10, sha256: SHA_B });
+    mockCache.set("unrelated.tmp", { name: "unrelated.tmp", size: 7, sha256: SHA_B });
+    expect(await findAndroidOffer("29966010", { ...options, fetchRelease: async () => null })).toBeNull();
+    expect([...mockCache.keys()].sort()).toEqual([newer, "unrelated.tmp"]);
+    expect(downloadCalls).toHaveLength(1);
+  });
+
   it("fails closed and cleans up the partial file when size or SHA-256 does not match", async () => {
     const offer = {
       source: "github" as const,

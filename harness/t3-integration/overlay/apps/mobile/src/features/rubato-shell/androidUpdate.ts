@@ -133,6 +133,16 @@ export async function findAndroidOffer(
   installed: string | null,
   options: FindAndroidOfferOptions = {},
 ): Promise<AndroidOffer | null> {
+  // The system installer reads the cached APK; it does not own or remove our copy.
+  // Once that build is actually running, the APK is no longer needed for installation retries.
+  if (installed && /^[1-9]\d*$/.test(installed)) {
+    try {
+      const { File, Paths } = await import("expo-file-system");
+      safeDelete(new File(Paths.cache, `${APK_CACHE_PREFIX}${installed}.apk`));
+    } catch {
+      // A cache cleanup failure must not interfere with finding the next update.
+    }
+  }
   const ask = options.askDesktop ?? askDesktop;
   const fetchRelease = options.fetchRelease ?? fetchGithubAndroidOffer;
   const environments = options.environments ?? pairedEnvironmentIds();
