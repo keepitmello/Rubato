@@ -336,31 +336,27 @@ export function refreshCompanions(environmentIds: readonly EnvironmentId[]): Pro
   pairedIds = environmentIds;
   const key = JSON.stringify(environmentIds);
   if (loading?.key === key) return loading.promise;
-  const promise: Promise<void> = Promise.allSettled(environmentIds.map(loadEnvironment)).then((results) => {
-    // A pairing change can start a newer request while the old Mac is still connecting.
+  const answered = new Set([...view.answered].filter(id => environmentIds.includes(id)));
+  const promise: Promise<void> = Promise.allSettled(environmentIds.map(async id => {
+    const rooms = await loadEnvironment(id);
+    // Publish this Mac's rooms without waiting on an unrelated (possibly offline) Mac.
     if (loading?.promise !== promise) return;
-    const answered = new Set<EnvironmentId>();
-    const fresh: CompanionEntry[] = [];
-    results.forEach((result, index) => {
-      if (result.status !== "fulfilled") return;
-      answered.add(environmentIds[index]!);
-      fresh.push(...result.value);
-    });
-    const kept = view.companions.filter((item) => !answered.has(item.environmentId) && environmentIds.includes(item.environmentId));
+    answered.add(id);
+    const next = environmentIds.flatMap(env => env === id ? rooms : view.companions.filter(c => c.environmentId === env));
+    writeIdentities(rooms);
+    if (!sameCompanionsSnapshot(view.companions, next)) publish({ companions: next, error: null });
+  })).then((results) => {
+    if (loading?.promise !== promise) return;
+    // If every request failed (or the phone was unpaired), prune the old pairing here too.
+    const nextCompanions = view.companions.filter(item => environmentIds.includes(item.environmentId));
     const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
-    const nextCompanions = [...fresh, ...kept];
-    for (const id of view.answered) if (environmentIds.includes(id)) answered.add(id);
     const nextError =
       answered.size === 0 && failure ? (failure.reason instanceof Error ? failure.reason.message : String(failure.reason)) : null;
     lastRefreshedAt = Date.now();
-    writeIdentities(fresh);
     if (
-      answered.size === view.answered.size && [...answered].every((id) => view.answered.has(id)) &&
-      nextError === view.error &&
-      sameCompanionsSnapshot(view.companions, nextCompanions)
-    ) {
-      return;
-    }
+      answered.size === view.answered.size && [...answered].every(id => view.answered.has(id)) &&
+      nextError === view.error && nextCompanions.length === view.companions.length
+    ) return;
     publish({ companions: nextCompanions, answered, error: nextError });
   }).finally(() => {
     if (loading?.promise === promise) loading = null;

@@ -180,3 +180,38 @@ it("does not treat the previous Mac's answer as an empty roster from the new Mac
     vi.useRealTimers();
   }
 });
+
+it("shows a responsive Mac's room before a second paired Mac finishes", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.resetModules();
+  hosts.ids = ["slow", "fast"];
+  catalog.mockClear();
+  const { useCompanions: useRoster } = await import("./companionsStore");
+  const root = createRoot(document.createElement("div"));
+  const fallback = catalog.getMockImplementation();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  let roster!: ReturnType<typeof useRoster>;
+  catalog.mockImplementation(async (env, _route, action) => {
+    if (action === "companions") {
+      if (env === "slow") await pending;
+      return { companions: [{ id: "friend", title: env, sessionId: env }] };
+    }
+    return action === "thread" ? { threadId: env + "-room" } : { avatar: null };
+  });
+  function List() { roster = useRoster(); return null; }
+  const rooms = () => roster.companions.map(room => [room.environmentId, room.threadId]);
+  try {
+    await act(async () => { root.render(createElement(List)); });
+    expect(rooms()).toEqual([["fast", "fast-room"]]);
+    await act(async () => { release(); });
+    expect(rooms()).toEqual([["slow", "slow-room"], ["fast", "fast-room"]]);
+    expect(catalog.mock.calls.filter(([, , action]) => action === "companions")).toHaveLength(2);
+  } finally {
+    await act(async () => { release(); root.unmount(); });
+    hosts.ids = ["mac"];
+    if (fallback) catalog.mockImplementation(fallback);
+    catalog.mockClear();
+    vi.unstubAllGlobals();
+  }
+});
