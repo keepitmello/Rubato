@@ -98,6 +98,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
 }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import { postRubato } from "../companions/rubatoHttp";
 import { beginSentMessageEdit, cancelSentMessageEdit, editableText, getSentMessageEdit, rewindBeforeSend } from "./sentMessageEdit";
 
 type ThreadAtom = Atom.Writable<{ projection: Projection } | null>;
@@ -257,6 +258,38 @@ describe("editing a sent message", () => {
     expect(calls.reverts).toMatchObject([{ checkpointId: "cp-2", scopeId: "scope", turnCount: 2, restoreFiles: false }]);
     expect(liveMessages()).toEqual(["m1"]);
     expect(getSentMessageEdit(KEY)).toBe(null);
+  });
+
+  it("cancelling while the Mac locates a checkpoint preserves the conversation and restored draft", async () => {
+    const pending = Promise.withResolvers<{ turnCount: number; checkpointId: string; scopeId: string }>();
+    vi.mocked(postRubato).mockImplementationOnce(() => pending.promise as never);
+    drafts.set(KEY, { text: "unsent notes", attachments: [] });
+    beginSentMessageEdit(KEY, { id: "m2" as never, text: "replacement" }, false);
+    const sending = rewindBeforeSend({ ...target, busy: false });
+    cancelSentMessageEdit(KEY);
+    pending.resolve({ turnCount: 2, checkpointId: "cp-2", scopeId: "scope" });
+    const error = await sending.then(() => null, (cause: unknown) => cause);
+    expect(calls.reverts).toHaveLength(0);
+    expect(liveMessages()).toEqual(["m1", "m2", "m3"]);
+    expect(draftOf(KEY).text).toBe("unsent notes");
+    expect(error).toBeInstanceOf(Error);
+  });
+
+  it("a companion rewind already accepted by the Mac does not consume a newer edit", async () => {
+    const reply = Promise.withResolvers<void>();
+    vi.mocked(postRubato).mockImplementationOnce(() => {
+      rollBackFrom("m3");
+      return reply.promise as never;
+    });
+    beginSentMessageEdit(KEY, { id: "m3" as never, text: "old edit" }, true);
+    const sending = rewindBeforeSend({ ...target, busy: false });
+    beginSentMessageEdit(KEY, { id: "m1" as never, text: "new edit" }, true);
+    reply.resolve();
+    const error = await sending.then(() => null, (cause: unknown) => cause);
+    expect(liveMessages()).toEqual(["m1", "m2"]);
+    expect(getSentMessageEdit(KEY)?.messageId).toBe("m1");
+    expect(draftOf(KEY).text).toBe("new edit");
+    expect(error).toBeInstanceOf(Error);
   });
 
   it("rewinds a companion's room by the message itself", async () => {

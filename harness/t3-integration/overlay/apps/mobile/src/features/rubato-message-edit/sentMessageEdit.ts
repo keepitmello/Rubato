@@ -238,6 +238,15 @@ export async function rewindBeforeSend(input: RewindBeforeSendInput): Promise<vo
         ? "작업이 진행 중입니다. 끝난 뒤 다시 보내거나 먼저 중지하세요."
         : "It is still working. Send the edit again once it has finished, or stop it first.",
     });
+  // Cancel restores the previous draft; another long-press starts a different edit. Neither
+  // may be consumed by the send that was waiting on the Mac.
+  const requireCurrentEdit = () => {
+    if (getSentMessageEdit(input.threadKey) !== edit) throw new SentMessageEditError({
+      message: isActiveKorean()
+        ? "수정이 취소되거나 바뀌어 이전 수정 내용을 보내지 않았습니다."
+        : "The edit changed; the previous replacement was not sent.",
+    });
+  };
   if (messageStillThere(input.environmentId, input.threadId, edit.messageId)) {
     if (edit.companion) {
       await postRubato(input.environmentId, "/rubato/companion-room", "rewind", { threadId: input.threadId, messageId: edit.messageId }, { timeoutMs: 30_000 });
@@ -248,6 +257,7 @@ export async function rewindBeforeSend(input: RewindBeforeSendInput): Promise<vo
         "target",
         { threadId: input.threadId, messageId: edit.messageId },
       );
+      requireCurrentEdit();
       const result = await runAtomCommand(
         appAtomRegistry,
         threadEnvironment.revertCheckpoint,
@@ -271,6 +281,7 @@ export async function rewindBeforeSend(input: RewindBeforeSendInput): Promise<vo
         });
     }
     await untilGone(input.environmentId, input.threadId, edit.messageId);
+    requireCurrentEdit();
   }
   abortAttachmentRestore(input.threadKey);
   setEdit(input.threadKey, null);
