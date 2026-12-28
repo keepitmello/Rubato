@@ -454,9 +454,21 @@
     inset 0 0.5px 0 var(--rb-rim);
 }
 
+/* Let T3's hero spacer shrink before the composer or projects, in either
+ * height mode. Keep room for the absolutely positioned headline; when even
+ * that cannot fit, scroll the whole draft instead of overlapping controls. */
+[data-rubato-home-layout] {
+  pointer-events: auto;
+  overflow-y: auto;
+}
+[data-rubato-home-layout]::before {
+  flex-shrink: 1;
+  min-height: 6rem;
+}
+
 /* ---- Timeline minimap: present, not loud; clear on hover ---- */
 
-[data-testid="timeline-minimap"] {
+[data-testid="timeline-minimap"][data-persistent-gutter="true"] {
   opacity: 0.5;
   transition: opacity 180ms ease-out;
 }

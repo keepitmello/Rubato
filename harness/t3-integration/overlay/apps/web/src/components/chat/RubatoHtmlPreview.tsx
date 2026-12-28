@@ -1,5 +1,5 @@
 import { Maximize2Icon, XIcon } from "lucide-react";
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { subscribeUiLanguage, uiLanguage, uiText } from "~/rubatoI18n";
 
@@ -73,6 +73,7 @@ export function RubatoHtmlPreview(props: {
   const { code, title, isStreaming } = props;
   useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   const channelId = useId();
+  const inlineFrame = useRef<HTMLIFrameElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [height, setHeight] = useState(320);
 
@@ -81,6 +82,7 @@ export function RubatoHtmlPreview(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to iframe postMessage height updates
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
+      if (!event.source || event.source !== inlineFrame.current?.contentWindow) return;
       const data = event.data as { type?: unknown; id?: unknown; height?: unknown } | null;
       if (!data || data.type !== "rubato-html-height" || data.id !== channelId) return;
       if (typeof data.height === "number" && Number.isFinite(data.height) && data.height > 0) {
@@ -129,6 +131,7 @@ export function RubatoHtmlPreview(props: {
             <div className="h-44 w-full animate-pulse bg-muted/40" aria-hidden />
           ) : (
             <iframe
+              ref={inlineFrame}
               srcDoc={srcDoc}
               title={label}
               // Never allow-same-origin: opaque origin isolates inline HTML from app session/storage.

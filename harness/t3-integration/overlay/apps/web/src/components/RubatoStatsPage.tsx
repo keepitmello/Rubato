@@ -205,6 +205,53 @@ interface TipState {
 }
 type ShowTip = (event: React.MouseEvent, content: ReactNode) => void;
 
+export function statsTipPosition(
+  pointer: Pick<TipState, "x" | "y">,
+  tip: { width: number; height: number },
+  viewport: { width: number; height: number },
+) {
+  const inset = 8;
+  const maxLeft = Math.max(inset, viewport.width - tip.width - inset);
+  const maxTop = Math.max(inset, viewport.height - tip.height - inset);
+  const right = pointer.x + 12;
+  const above = pointer.y - tip.height - 8;
+  const left = right <= maxLeft ? right : pointer.x - tip.width - 12;
+  const top = above >= inset ? above : pointer.y + 8;
+  return {
+    left: Math.max(inset, Math.min(left, maxLeft)),
+    top: Math.max(inset, Math.min(top, maxTop)),
+  };
+}
+
+function StatsTip({ tip }: { tip: TipState }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const place = () => {
+      const position = statsTipPosition(tip, node.getBoundingClientRect(), {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      node.style.left = `${position.left}px`;
+      node.style.top = `${position.top}px`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [tip]);
+
+  return (
+    <div
+      ref={ref}
+      role="tooltip"
+      className="pointer-events-none fixed top-0 left-0 z-50 w-max max-w-[calc(100dvw-1rem)] rounded-md border border-border bg-popover px-2.5 py-1.5 text-[11.5px] text-popover-foreground shadow-md [overflow-wrap:anywhere]"
+    >
+      {tip.content}
+    </div>
+  );
+}
+
 /* ----------------------------------------------------------------- pieces */
 
 function Section(props: { title: string; caption?: ReactNode; aside?: ReactNode; children: ReactNode; delay: number }) {
@@ -1161,7 +1208,7 @@ function Projects(props: { period: StatsPeriod; known: KnownModel[]; tip: ShowTi
       {projects.map((project, index) => (
         <div
           key={project.path ?? project.name}
-          className="grid grid-cols-[140px_1fr_64px_176px] items-center gap-3 border-b-[0.5px] border-(--rb-hairline) py-2 text-[12.5px] last:border-0"
+          className="grid grid-cols-[minmax(0,140px)_minmax(3rem,1fr)_max-content_minmax(0,176px)] items-center gap-3 border-b-[0.5px] border-(--rb-hairline) py-2 text-[12.5px] last:border-0"
           onMouseMove={(event) => props.tip(event, <>{project.path ?? project.name} · {project.sessions} sessions · {compactNumber(project.tokens)} tokens</>)}
         >
           <div className="truncate font-semibold">{project.name}</div>
@@ -1203,7 +1250,7 @@ function Delegation(props: { period: StatsPeriod; known: KnownModel[] }) {
         <>
           <div className="mb-1 mt-5 text-xs text-muted-foreground">Handed to most</div>
           {rows.map(([name, row], index) => (
-            <div key={name} className="grid grid-cols-[176px_1fr_36px] items-center gap-3 py-[6px] text-[12.5px]">
+            <div key={name} className="grid grid-cols-[minmax(0,176px)_minmax(3rem,1fr)_max-content] items-center gap-3 py-[6px] text-[12.5px]">
               <div className="flex min-w-0 items-center gap-2"><Dot color={FAMILY_COLORS[modelFamily(row.id)]} /><span className="truncate">{name}</span></div>
               <Bar share={row.count / max} color={FAMILY_COLORS[modelFamily(row.id)]} delay={0.08 + index * 0.08} />
               <div className="text-right font-semibold">{row.count}</div>
@@ -1246,8 +1293,8 @@ function Columns(props: { children: ReactNode; wide?: boolean }) {
   return (
     <div
       className={cn(
-        "grid pt-[18px] max-lg:grid-cols-1 max-lg:gap-8 [&>*+*]:border-s-[0.5px] [&>*+*]:border-(--rb-hairline) [&>*+*]:ps-8 [&>*:first-child]:pe-8 max-lg:[&>*+*]:border-s-0 max-lg:[&>*+*]:ps-0",
-        props.wide ? "grid-cols-[1.5fr_1fr]" : "grid-cols-2",
+        "grid grid-cols-1 gap-8 pt-[18px] @min-[900px]/stats:gap-0 @min-[900px]/stats:[&>*+*]:border-s-[0.5px] @min-[900px]/stats:[&>*+*]:border-(--rb-hairline) @min-[900px]/stats:[&>*+*]:ps-8 @min-[900px]/stats:[&>*:first-child]:pe-8",
+        props.wide ? "@min-[900px]/stats:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]" : "@min-[900px]/stats:grid-cols-2",
       )}
     >
       {props.children}
@@ -1297,7 +1344,7 @@ export function RubatoStatsPanel() {
   return (
     <div className="rubato-stats min-h-0 flex-1 overflow-y-auto" data-rubato-stats="" onMouseLeave={() => setTip(null)}>
       <style>{KEYFRAMES}</style>
-      <div className="mx-auto w-full max-w-[1120px] px-8 pb-16 max-sm:px-4" onMouseMove={(event) => { if (!(event.target as Element).closest("rect,i,[class*='grid-cols']")) setTip(null); }}>
+      <div className="@container/stats mx-auto w-full max-w-[1120px] px-8 pb-16 max-sm:px-4" onMouseMove={(event) => { if (!(event.target as Element).closest("rect,i,[class*='grid-cols']")) setTip(null); }}>
         <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 bg-background/85 pb-3 pt-5 backdrop-blur-md">
           <div className="text-[12.5px] text-muted-foreground">
             {stats && periodName === "all" && stats.firstDay
@@ -1438,14 +1485,7 @@ export function RubatoStatsPanel() {
           </>
         ) : null}
       </div>
-      {tip ? (
-        <div
-          className="pointer-events-none fixed z-50 whitespace-nowrap rounded-md border border-border bg-popover px-2.5 py-1.5 text-[11.5px] text-popover-foreground shadow-md"
-          style={{ left: tip.x + 12, top: tip.y - 34 }}
-        >
-          {tip.content}
-        </div>
-      ) : null}
+      {tip ? <StatsTip tip={tip} /> : null}
     </div>
   );
 }

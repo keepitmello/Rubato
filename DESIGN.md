@@ -16,6 +16,7 @@ Read this before creating or revising any screen in `harness/t3-integration/over
 - **Meaningful visuals, zero filler.** Use illustrations, device/object depictions, avatars, or brand logos when they make state or identity immediately scannable. Never add generic outline icons in grey boxes, decorative status dots, or unactionable KPI strips just to decorate a page.
 - **Direct copy, hidden mechanics, one language.** Follow the active UI language without mixing Korean and English (tag proper nouns with `translate="no"`). Hide storage boundaries, retrieval modes, and internal pipelines. Put live controls beside the thing they change—if both Settings and a workspace own a preference, share the live editor rather than dropping in a redirect link—and skip explanatory banners when the interface already speaks for itself.
 - **Shared primitives over raw HTML.** Build desktop views from T3's `ui/` and `settings/` primitives (`Select`, `Collapsible`, `FoldedSettingsSection`, `SettingsPageContainer`, `SettingsSection`, `SettingsGroup`, `SettingsRow`) and `RubatoSettingsPatterns.tsx` (`RubatoPageTabs`, `RubatoFilterBar`, `RubatoStatusTag`, `RubatoInactiveSection`/`RubatoInactiveRow`). Never use raw `<select>`, raw `<details>`, or ad-hoc pill status tags.
+- **Responsive geometry, one source of truth.** Desktop panes sharing width with a sidebar or right panel switch columns on their own container width (`@container`), never viewport width; hover previews and tooltips clamp inside the viewport; scaled rails keep navigation reachable in short windows; and inline frames ignore measurements from separate expanded modals. Phone layouts share one source of truth for weighted usage columns and keyboard-resized anchors (floating controls ride above the keyboard, global pills clear top headers and bottom docks), use growth-friendly `minHeight`/wrapping instead of rigid heights or widths that clip at large `fontScale` or `320–375 pt` widths, and keep every interactive target at least `44 × 44 pt`.
 
 ## 2. Match the Surface to What the Person Does
 
@@ -49,5 +50,5 @@ Choose the surface by the user's task, not by which route the screen lives under
    node --test harness/t3-integration/test/polish.test.mjs harness/t3-integration/test/themes.test.mjs harness/t3-integration/test/gui-style.test.mjs harness/t3-integration/test/mobile-style.test.mjs
    ```
 3. **Inspect real renders across themes and widths:**
-   - Desktop: verify Light, Dark, and a third theme (e.g. Ocean Light, Ocean Dark, Dusk Dark) plus narrow widths.
-   - Phone: run mobile unit tests and `pnpm run typecheck` in `apps/mobile` via `bash harness/t3-integration/with-test-tree.sh -- <command>`.
+   - Desktop: verify Light, Dark, and a third theme (e.g. Ocean Light, Ocean Dark, Dusk Dark) across narrow/short/zoomed viewports (`960×540`, `768–1024px`, split right panel).
+   - Phone: verify `320–375 pt` widths, landscape heights, and large `fontScale` (`>= 1.5x`), and run mobile unit tests plus `effect-tsgo tsrs --noEmit` in `apps/mobile` via `bash harness/t3-integration/with-test-tree.sh -- <command>`.

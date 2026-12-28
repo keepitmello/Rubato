@@ -59,8 +59,7 @@ export const timelineRailEdits = {
     ['ComponentRef<typeof TimelineMinimap>', 'ComponentRef<typeof RubatoTimelineRail>', 'replace'],
     ['            <TimelineMinimap\n', '            <RubatoTimelineRail\n', 'replace'],
     ['              hitStrip={minimapHitStrip}\n',
-      '              times={rubatoTimelineItemTimes(rows, minimapItems)}\n'
-      + '              hitStripWidth={minimapHitStrip.width}\n', 'replace'],
+      '              times={rubatoTimelineItemTimes(rows, minimapItems)}\n'],
     ['            data-assistant-citation-viewport="true"\n',
       '            data-rubato-section="messages"\n'],
 

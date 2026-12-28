@@ -44,8 +44,6 @@ import {
   railRows,
 } from "./rubatoTimelineRail.logic";
 
-/** Width the strip takes while its preview is open, so the pointer can reach the preview. */
-const EXPANDED_WIDTH = "22rem";
 /** Room the preview keeps from the rail's ends before it stops centering on its mark. */
 const PREVIEW_EDGE_PX = 48;
 
@@ -62,7 +60,7 @@ export interface RubatoTimelineRailProps {
   /** Items whose turn the conversation has not drawn yet. */
   readonly pendingIds?: ReadonlySet<string> | undefined;
   readonly hasPersistentGutter: boolean;
-  readonly hitStripWidth: number;
+  readonly hitStrip: { left: number; width: number };
   readonly currentIndex?: number | null | undefined;
   readonly stripMap: Map<string, HTMLSpanElement>;
   readonly onWheel?: ((event: WheelEvent) => void) | undefined;
@@ -106,7 +104,7 @@ export function RubatoTimelineRail({
   times,
   pendingIds,
   hasPersistentGutter,
-  hitStripWidth,
+  hitStrip: { left: hitStripLeft, width: hitStripWidth },
   currentIndex: currentIndexProp,
   stripMap,
   onWheel,
@@ -296,7 +294,7 @@ export function RubatoTimelineRail({
   return (
     <div
       className={cn(
-        "group/minimap pointer-events-none absolute inset-y-0 left-0 z-40 hidden w-18 [@media(pointer:fine)]:block",
+        "group/minimap pointer-events-none absolute inset-0 z-40 hidden @container [@media(pointer:fine)]:block",
         hasPersistentGutter
           ? "opacity-100"
           : "opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100",
@@ -310,7 +308,7 @@ export function RubatoTimelineRail({
         <div
           ref={strip}
           className={cn(
-            "absolute top-1/2 left-3 -translate-y-1/2",
+            "absolute top-1/2 -translate-y-1/2",
             hitStripWidth > 0 && !passThrough ? "pointer-events-auto" : "pointer-events-none",
           )}
           onMouseDown={() => {
@@ -330,7 +328,7 @@ export function RubatoTimelineRail({
             setPointerInside(false);
             setActiveIndex(null);
           }}
-          style={{ width: activeItem !== null ? EXPANDED_WIDTH : hitStripWidth }}
+          style={{ left: hitStripLeft, width: hitStripWidth }}
         >
           <RailNavigationButton
             direction="previous"
@@ -343,11 +341,10 @@ export function RubatoTimelineRail({
           <div
             ref={list}
             data-rubato-timeline-rail-list=""
-            className="overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             onScroll={() => placePreview(resolvedActiveIndex)}
             style={{
               maxHeight: RAIL_MAX_HEIGHT_CSS,
-              width: Math.max(hitStripWidth, 24),
               paddingBlock: overflowing ? RAIL_EDGE_FADE_PX : 0,
               maskImage: overflowing ? fade : undefined,
               WebkitMaskImage: overflowing ? fade : undefined,
@@ -421,7 +418,7 @@ export function RubatoTimelineRail({
                     <span
                       aria-hidden="true"
                       className={cn(
-                        "group/strip pointer-events-none absolute top-1/2 left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150",
+                        "group/strip pointer-events-none absolute top-1/2 left-0 h-0.5 w-6 max-w-full origin-left -translate-y-1/2 rounded-full transition-transform duration-150",
                         distance === 0
                           ? "bg-muted-foreground/75"
                           : pending
@@ -452,10 +449,18 @@ export function RubatoTimelineRail({
           </div>
           {activeItem ? (
             <span
-              className="pointer-events-auto absolute left-8 w-80 cursor-text select-text"
+              className={cn(
+                "absolute left-[min(100%,2rem)] w-80",
+                hasPersistentGutter && !passThrough ? "pointer-events-auto cursor-text select-text" : "pointer-events-none",
+              )}
               data-minimap-preview
               onMouseMove={(event) => event.stopPropagation()}
-              style={{ top: previewTop, transform: `translateY(${previewTranslate})` }}
+              style={{
+                top: previewTop,
+                transform: `translateY(${previewTranslate})`,
+                // The rail container spans the chat pane, not the viewport or the hit strip.
+                maxWidth: `calc(100cqi - ${hitStripLeft}px - 2.5rem)`,
+              }}
             >
               <span className="dropdown-glass block rounded-xl p-3 text-left text-popover-foreground shadow-xl shadow-black/25">
                 {activeAt !== null ? (

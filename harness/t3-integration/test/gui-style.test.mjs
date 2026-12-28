@@ -142,3 +142,27 @@ test('memory hides implementation details without losing note and dream controls
     assert.match(page, /<DreamLink/);
   }
 });
+
+test('desktop responsive invariants use container queries, clamped hover tips, and source-checked iframe heights', async () => {
+  const webComponentsDir = path.join(here, '../overlay/apps/web/src/components');
+
+  const providers = await readFile(path.join(settingsDir, 'RubatoProvidersSettings.tsx'), 'utf8');
+  assert.match(providers, /@container\/providers/, 'Providers must declare a named container query root');
+  assert.match(providers, /@min-\[700px\]\/providers:grid/, 'Providers must split by its own container width, not viewport md:');
+  assert.doesNotMatch(providers, /\bmd:grid\s+md:grid-cols-\[15rem/, 'Providers must not revert to viewport md: split');
+
+  const stats = await readFile(path.join(webComponentsDir, 'RubatoStatsPage.tsx'), 'utf8');
+  assert.match(stats, /@container\/stats/, 'Stats must declare a named container query root');
+  assert.match(stats, /@min-\[900px\]\/stats:/, 'Stats columns must switch on container width, not viewport max-lg:');
+  assert.doesNotMatch(stats, /\bmax-lg:grid-cols-1\b/, 'Stats columns must not revert to viewport max-lg:');
+  assert.match(stats, /\bstatsTipPosition\s*\(/, 'Stats hover tooltip must clamp inside the viewport');
+  assert.doesNotMatch(stats, /style=\{\{\s*left:\s*tip\.x\s*\+\s*12/, 'Stats hover tooltip must not place unclamped clientX+12');
+
+  const htmlPreview = await readFile(path.join(webComponentsDir, 'chat/RubatoHtmlPreview.tsx'), 'utf8');
+  assert.match(htmlPreview, /event\.source\s*!==\s*inlineFrame\.current\?\.contentWindow/,
+    'RubatoHtmlPreview must ignore postMessage height reports from the expanded modal iframe');
+
+  const design = await readFile(path.join(repoRoot, 'DESIGN.md'), 'utf8');
+  assert.match(design, /@container/);
+  assert.match(design, /44 × 44 pt/);
+});

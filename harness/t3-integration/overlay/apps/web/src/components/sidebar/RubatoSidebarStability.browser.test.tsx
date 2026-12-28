@@ -7,6 +7,10 @@ import "~/rubatoSectionScale.css";
 
 import { render } from "../../../test/render";
 
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  usePullRequestsSupported: () => true,
+}));
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
@@ -33,7 +37,7 @@ vi.mock(import("../ProjectFavicon"), () => ({
 import { AppSidebarLayout } from "../AppSidebarLayout";
 import { THREAD_MAIN_CONTENT_MIN_WIDTH } from "../threadSidebarWidth";
 import { RubatoProjectPicker } from "./RubatoProjectPicker";
-import { SECTION_SCALE_STORAGE_KEY } from "./rubatoSectionScale.logic";
+import { SECTION_SCALE_MAX, SECTION_SCALE_STORAGE_KEY } from "./rubatoSectionScale.logic";
 import { useRubatoSidebarBlocks } from "./RubatoSidebarBlockDrag";
 
 function dispatchPointer(target: Element, type: string, init: PointerEventInit) {
@@ -65,6 +69,38 @@ function makePrng(seed: number) {
 }
 
 describe("Rubato sidebar UI stability", () => {
+  it("fits all six pinned actions and a scrollable project at maximum rail scale", async () => {
+    await page.viewport(854, 439);
+    localStorage.setItem(SECTION_SCALE_STORAGE_KEY, JSON.stringify({ rail: SECTION_SCALE_MAX }));
+    try {
+      await using screen = await render(<AppSidebarLayout><main /></AppSidebarLayout>);
+      const rail = screen.container.querySelector<HTMLElement>("[data-rubato-rail]")!;
+      const projects = rail.firstElementChild as HTMLElement;
+      const actions = rail.querySelectorAll<HTMLElement>("[data-rubato-rail-actions] [data-rubato-rail-item]");
+      expect(actions).toHaveLength(6);
+      expect(rail.getBoundingClientRect().width).toBeCloseTo(52 * SECTION_SCALE_MAX / 100);
+      for (const height of [360, 410, 439, 480, 800]) {
+        await page.viewport(854, height);
+        await nextFrames();
+        for (const item of projects.querySelectorAll<HTMLElement>("[data-rubato-rail-item]")) {
+          item.scrollIntoView({ block: "nearest" });
+          const box = item.getBoundingClientRect();
+          expect(box.top).toBeGreaterThanOrEqual(projects.getBoundingClientRect().top - 1);
+          expect(box.bottom).toBeLessThanOrEqual(projects.getBoundingClientRect().bottom + 1);
+        }
+        for (const item of actions) {
+          const box = item.getBoundingClientRect();
+          expect(box.height).toBeGreaterThanOrEqual(24);
+          expect(box.bottom).toBeLessThanOrEqual(height);
+          expect(item.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))).toBe(true);
+        }
+      }
+    } finally {
+      localStorage.removeItem(SECTION_SCALE_STORAGE_KEY);
+      document.documentElement.style.removeProperty("--rubato-scale-rail");
+    }
+  });
+
   it("keeps sidebar aligned to RubatoProjectRail during resize drag, collapse, and restore drag", async () => {
     await page.viewport(1280, 800);
     localStorage.clear();

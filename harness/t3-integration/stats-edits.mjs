@@ -6,6 +6,8 @@
 export const statsOverlays = [
   'apps/web/src/state/rubatoStats.ts',
   'apps/web/src/components/RubatoStatsPage.tsx',
+  'apps/web/src/components/RubatoStatsPage.test.ts',
+  'apps/web/src/components/RubatoStatsPage.browser.test.tsx',
   'apps/web/src/components/rubatoStatsFormat.ts',
   'apps/web/src/components/rubatoStatsFormat.test.ts',
   'apps/web/src/routes/stats.tsx',

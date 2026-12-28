@@ -477,7 +477,7 @@ function EnvironmentRubatoProviders({
       {isPrimary && environmentId && firstLogin ? (
         <RubatoOnboardingEntry environmentId={environmentId} connected={[firstLogin]} autoStart />
       ) : null}
-      <section id="rubato-providers" ref={sectionRef} tabIndex={-1} className="space-y-4">
+      <section id="rubato-providers" ref={sectionRef} tabIndex={-1} className="@container/providers space-y-4">
         <div data-settings-scroll-target="" className="flex min-h-7 items-center justify-between gap-4">
           <h2 className="text-[13px] font-semibold text-foreground">Providers</h2>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -537,10 +537,10 @@ function EnvironmentRubatoProviders({
             )}
           </SettingsGroup>
         ) : (
-          <SettingsGroup divided={false} className="overflow-hidden md:grid md:grid-cols-[15rem_minmax(0,1fr)]">
+          <SettingsGroup divided={false} className="overflow-hidden @min-[700px]/providers:grid @min-[700px]/providers:grid-cols-[15rem_minmax(0,1fr)]">
             <nav
               aria-label="Providers"
-              className="border-b-[0.5px] border-(--rb-hairline-strong) bg-muted/20 p-2 md:border-r-[0.5px] md:border-b-0"
+              className="border-b-[0.5px] border-(--rb-hairline-strong) bg-muted/20 p-2 @min-[700px]/providers:border-e-[0.5px] @min-[700px]/providers:border-b-0"
             >
               {connected.length > 0 ? (
                 <div className="space-y-0.5">
@@ -942,7 +942,7 @@ function EditableAccountName({
   if (!editing) return <span className="truncate">{name}</span>;
 
   return (
-    <span className="inline-flex items-center gap-1">
+    <span className="inline-flex max-w-full flex-wrap items-center gap-1">
       <Input
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
@@ -959,14 +959,16 @@ function EditableAccountName({
             onEditingChange(false);
           }
         }}
-        className="h-6 w-40 px-2 text-xs"
+        className="h-6 w-40 min-w-0 max-w-full px-2 text-xs"
       />
-      <Button size="icon-xs" variant="ghost" disabled={saving} onClick={() => void commit()} aria-label="Save name">
-        <CheckIcon className="size-3.5" />
-      </Button>
-      <Button size="icon-xs" variant="ghost" disabled={saving} onClick={() => onEditingChange(false)} aria-label="Cancel rename">
-        <XIcon className="size-3.5" />
-      </Button>
+      <span className="inline-flex shrink-0 items-center gap-1">
+        <Button size="icon-xs" variant="ghost" disabled={saving} onClick={() => void commit()} aria-label="Save name">
+          <CheckIcon className="size-3.5" />
+        </Button>
+        <Button size="icon-xs" variant="ghost" disabled={saving} onClick={() => onEditingChange(false)} aria-label="Cancel rename">
+          <XIcon className="size-3.5" />
+        </Button>
+      </span>
     </span>
   );
 }
@@ -1060,8 +1062,9 @@ function AccountRow({
 
   return (
     <SettingsRow
+      className={renaming ? "[&_h3]:min-w-0" : undefined}
       title={
-        <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+        <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <EditableAccountName
             name={displayTitle}
             fallback={defaultTitle}
@@ -2001,8 +2004,9 @@ function AntigravityDetailPane({
                 return (
                   <SettingsRow
                     key={account.key}
+                    className={renamingKey === account.key ? "[&_h3]:min-w-0" : undefined}
                     title={
-                      <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+                      <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2">
                         <EditableAccountName
                           name={name}
                           fallback={defaultName}

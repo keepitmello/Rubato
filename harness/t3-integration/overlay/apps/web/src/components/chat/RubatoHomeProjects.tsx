@@ -70,9 +70,6 @@ import { useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { normalizeWebLegacyAgySelection } from "./rubatoAgyPicker";
 
-// Space kept between the composer stack and the row when the window is short.
-const LIFT_GAP_PX = 24;
-
 /** The headline picker's project change, for a tab click. */
 function useSelectDraftProject(draftId: DraftId | null) {
   const { environments } = useEnvironments();
@@ -276,6 +273,8 @@ function RubatoHomeProjectsRow(props: {
     [activeGroup, delegatedUnderParent, threads],
   );
 
+  const visible = !isMobile && groups.length > 0;
+
   // Paging: the row scrolls sideways, the arrows move it by most of a view.
   const viewportRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false, hiddenRightNeedsUser: false });
@@ -300,44 +299,19 @@ function RubatoHomeProjectsRow(props: {
     const observer = new ResizeObserver(readEdges);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [readEdges, list.listed]);
+  }, [readEdges, list.listed, visible]);
   // Keep the selected tab in view when the selection or the order changes.
   useEffect(() => {
     if (!activeGroup) return;
     viewportRef.current
       ?.querySelector<HTMLElement>(`[data-rubato-home-tab="${globalThis.CSS.escape(activeGroup.projectKey)}"]`)
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeGroup, list.listed]);
+  }, [activeGroup, list.listed, visible]);
   const page = (direction: 1 | -1) => {
     const viewport = viewportRef.current;
     if (!viewport) return;
     viewport.scrollBy({ left: direction * viewport.clientWidth * 0.8, behavior: "smooth" });
   };
-
-  // A short window: lift the centered composer only as far as the row needs.
-  const rootRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    const overlay = root?.parentElement;
-    const stack = overlay?.querySelector<HTMLElement>('[data-chat-composer-stack="true"]');
-    if (!root || !overlay || !stack) return;
-    const update = () => {
-      overlay.style.paddingBottom = "";
-      const below = overlay.clientHeight / 2 - stack.offsetHeight / 2;
-      const needed = root.offsetHeight + LIFT_GAP_PX;
-      const lift = Math.max(0, needed - below);
-      overlay.style.paddingBottom = lift > 0 ? `${Math.round(lift * 2)}px` : "";
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(overlay);
-    observer.observe(stack);
-    observer.observe(root);
-    return () => {
-      observer.disconnect();
-      overlay.style.paddingBottom = "";
-    };
-  }, []);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const onDragEnd = (event: DragEndEvent) => {
@@ -358,14 +332,10 @@ function RubatoHomeProjectsRow(props: {
     if (clicked) add(clicked);
   };
 
-  if (isMobile || groups.length === 0) return null;
+  if (!visible) return null;
 
   return (
-    <div
-      ref={rootRef}
-      data-rubato-home-projects=""
-      className="pointer-events-none absolute inset-x-0 bottom-0 pb-8"
-    >
+    <HomeProjectsLayout>
       <div className="chat-composer-lane w-full">
         <div className="pointer-events-auto mx-auto w-full max-w-(--chat-content-max-width) @container">
           <div data-rubato-section="home-tabs" className="flex h-8 items-center gap-1">
@@ -467,6 +437,27 @@ function RubatoHomeProjectsRow(props: {
           )}
         </div>
       </div>
+    </HomeProjectsLayout>
+  );
+}
+
+// A callback ref tracks the actual row lifetime, including a late first project
+// or a change from phone to desktop without unmounting the draft.
+function markHomeLayout(row: HTMLDivElement | null) {
+  const overlay = row?.parentElement;
+  if (!overlay) return;
+  overlay.setAttribute("data-rubato-home-layout", "");
+  return () => overlay.removeAttribute("data-rubato-home-layout");
+}
+
+export function HomeProjectsLayout({ children }: { children: ReactNode }) {
+  return (
+    <div
+      ref={markHomeLayout}
+      data-rubato-home-projects=""
+      className="pointer-events-none order-last mt-auto shrink-0 pt-6 pb-8"
+    >
+      {children}
     </div>
   );
 }

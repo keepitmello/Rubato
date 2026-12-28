@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import "../../index.css";
 import { isRubatoHtmlPreviewFence, RubatoHtmlPreview } from "./RubatoHtmlPreview";
 
@@ -43,6 +43,27 @@ describe("RubatoHtmlPreview", () => {
     expect(modal!.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
     await page.elementLocator(modal!.querySelector('[data-html-preview-action="close"]')!).click();
     await expect.poll(() => document.querySelector("[data-rubato-html-preview-modal]")).toBeNull();
+  });
+
+  it("accepts only the inline frame's height even when the modal reports the same channel", async () => {
+    await page.viewport(960, 900);
+    await using screen = await render(<RubatoHtmlPreview code="<p>Short</p>" title={null} isStreaming={false} />);
+    const inline = screen.container.querySelector("iframe")!;
+    await expect.poll(() => inline.clientHeight).toBeGreaterThan(320);
+    await page.elementLocator(screen.container.querySelector("button")!).click();
+    const modal = document.querySelector<HTMLIFrameElement>("[data-rubato-html-preview-modal] iframe")!;
+    const id = JSON.parse(inline.srcdoc.match(/var id = (.*);/)![1]!);
+    const report = (frame: HTMLIFrameElement, height: number) => act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: frame.contentWindow,
+        data: { type: "rubato-html-height", id, height },
+      }));
+    });
+    await report(inline, 400);
+    expect(inline.clientHeight).toBe(404);
+    await report(modal, 700);
+    await page.elementLocator(document.querySelector('[data-html-preview-action="close"]')!).click();
+    expect(inline.clientHeight).toBe(404);
   });
 
   it("shows a loading placeholder while streaming", async () => {

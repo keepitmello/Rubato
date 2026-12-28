@@ -16,6 +16,7 @@ export const settingsLayoutOverlays = [
   'apps/web/src/components/settings/rubatoSettingsRegistry.browser.test.tsx',
   'apps/web/src/components/settings/rubatoSettingsScope.browser.test.tsx',
   'apps/web/src/components/settings/rubatoSettingsAppearance.browser.test.tsx',
+  'apps/web/src/components/settings/RubatoProvidersSettings.browser.test.tsx',
   'apps/web/src/components/settings/rubatoStandalone.browser.test.tsx',
   'apps/web/src/components/settings/rubatoSettingsSurface.ts',
   'apps/web/src/components/settings/rubatoSettingsSurface.test.ts',

@@ -50,7 +50,7 @@ function draw(props: Partial<Parameters<typeof RubatoTimelineRail>[0]> = {}) {
         items={items}
         times={times}
         hasPersistentGutter
-        hitStripWidth={40}
+        hitStrip={{ left: 32, width: 40 }}
         currentIndex={5}
         stripMap={new Map()}
         onWheel={onWheel}

@@ -4,7 +4,7 @@ import {
   MAX_CHAT_WIDTH_PERCENT,
 } from "@t3tools/contracts";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import "~/rubatoSectionScale.css";
 import { act, render } from "../../../test/render";
@@ -14,6 +14,7 @@ import {
   SECTION_SCALE_STEP,
 } from "../sidebar/rubatoSectionScale.logic";
 import { entries, Thread } from "./rubatoTimelineTestHarness";
+import { resolveTimelineMinimapHitStrip } from "./MessagesTimeline.logic";
 import { RubatoTimelineRail } from "./RubatoTimelineRail";
 import { RAIL_MARK_SPACING_PX } from "./rubatoTimelineRail.logic";
 import { RubatoWorkCard } from "./RubatoWorkCard";
@@ -68,6 +69,47 @@ it("switches work cards without opening another session's thread", async () => {
   }
 });
 
+it("keeps clicks inside the measured gutter and previews inside the chat pane", async () => {
+  const items = [0, 1, 2].map((rowIndex) => ({
+    id: String(rowIndex), rowIndex, userText: "long question ".repeat(20), assistantText: "answer",
+  }));
+  const pane = (width: number, gutter: number) => (
+    <div className="relative overflow-hidden" style={{ width, height: 320 }}>
+      <a href="#message" className="absolute inset-0">Message</a>
+      <RubatoTimelineRail
+        items={items}
+        hasPersistentGutter={gutter >= 48}
+        hitStrip={resolveTimelineMinimapHitStrip(gutter)}
+        stripMap={new Map()}
+        onSelect={vi.fn()}
+      />
+    </div>
+  );
+  await page.viewport(600, 540);
+  await using screen = await render(pane(600, 12));
+  const link = screen.container.querySelector("a")!;
+  const mark = screen.container.querySelector<HTMLElement>("[data-rail-index]")!;
+  expect(getComputedStyle(screen.container.querySelector("[data-rubato-timeline-rail]")!).opacity).toBe("0");
+  for (const gutter of [12, 6, 0]) {
+    await screen.rerender(pane(600, gutter));
+    const box = mark.getBoundingClientRect();
+    const x = link.getBoundingClientRect().left;
+    expect(box.right).toBeLessThanOrEqual(x + gutter);
+    if (gutter) await userEvent.hover(mark);
+    for (const offset of [gutter, 24, 80]) {
+      expect(document.elementFromPoint(x + offset, box.top + 2)).toBe(link);
+    }
+  }
+  for (const width of [280, 313, 356, 720]) {
+    await screen.rerender(pane(width, 48));
+    await userEvent.hover(mark);
+    const preview = screen.container.querySelector("[data-minimap-preview]")!.getBoundingClientRect();
+    expect(mark.getBoundingClientRect().left - link.getBoundingClientRect().left).toBe(resolveTimelineMinimapHitStrip(48).left);
+    expect(preview.width).toBeGreaterThan(180);
+    expect(preview.right).toBeLessThanOrEqual(link.getBoundingClientRect().right);
+  }
+});
+
 it("previews and selects the same spaced mark through keyboard jumps and follows after hover", async () => {
   const pick = random(324);
   const items = Array.from({ length: 180 }, (_, i) => ({
@@ -87,7 +129,7 @@ it("previews and selects the same spaced mark through keyboard jumps and follows
         items={items}
         times={times}
         hasPersistentGutter
-        hitStripWidth={40}
+        hitStrip={{ left: 32, width: 40 }}
         currentIndex={currentIndex}
         stripMap={new Map()}
         onWheel={() => {}}

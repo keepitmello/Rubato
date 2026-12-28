@@ -54,6 +54,7 @@ export const projectRailOverlays = [
   'apps/web/src/components/sidebar/RubatoHomeProjectFilter.tsx',
   'apps/web/src/components/sidebar/RubatoSidebarStability.browser.test.tsx',
   'apps/web/src/components/chat/RubatoHomeProjects.tsx',
+  'apps/web/src/components/chat/RubatoHomeProjects.browser.test.tsx',
   'apps/web/src/components/settings/RubatoHomeProjectsSetting.tsx',
   'apps/web/src/components/settings/RubatoHomeProjectsSetting.test.ts',
   'apps/web/src/components/RubatoStandalonePage.tsx',
@@ -137,8 +138,7 @@ export const projectRailEdits = {
   'apps/web/src/components/ChatView.tsx': [
     ['import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";\n',
       'import { RubatoHomeProjects } from "./chat/RubatoHomeProjects";\n'],
-    // Absolutely placed along the bottom of the centered overlay, so the
-    // composer's centering is untouched unless the window is too short.
+    // The optional row shares the hero flex column (rubatoPolish.css).
     ['              <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">\n',
       [
         '              {isDraftHeroState ? (',

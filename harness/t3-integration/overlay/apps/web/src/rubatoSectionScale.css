@@ -18,6 +18,12 @@
 [data-rubato-rail] > div {
   zoom: var(--rubato-scale-rail, 1);
 }
+/* The project scroller reserves one full button. When the remaining height
+ * is tight, share it equally among the pinned actions without shrinking icons. */
+[data-rubato-rail-actions] > [data-rubato-rail-item] {
+  flex-shrink: 1;
+  min-height: 0;
+}
 @media (width >= 48rem) {
   [data-slot="sidebar-wrapper"]:has(> [data-rubato-rail]) {
     --sidebar-offset-left: calc(52px * var(--rubato-scale-rail, 1));
