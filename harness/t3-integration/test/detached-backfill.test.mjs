@@ -386,6 +386,22 @@ test("after its first pass a companion's backfill reads its conversation only fr
     'the new reply once; the person\'s words whose copy came a minute later are not written again');
 });
 
+test("a temporary first history read failure does not skip a companion reply older than the room window", async (t) => {
+  const { bridge, session, reply, appended } = companionRoom(t);
+  session.splice(3, 0, ...reply('unseen', '예전 답장 복원', 5)); // room already shows through minute 30
+  const transcript = bridge.transcript.bind(bridge);
+  let attempts = 0;
+  bridge.transcript = (...args) => {
+    if (++attempts === 1) throw new Error('Session changed while reading history');
+    return transcript(...args);
+  };
+
+  await bridge.backfillDetached(); // the failed pass must not advance the saved comparison
+  await bridge.backfillDetached();
+  await bridge.backfillDetached();
+  assert.deepEqual(appended.map(([, item]) => item.text), ['예전 답장 복원']);
+});
+
 test('a companion conversation too large to come whole is read from its room\'s newest bubble on', async (t) => {
   const { COMPANION_WINDOW_MS } = await import('../src/backfill.mjs');
   const { session, appended, asked, reply, wholeLimits } = companionRoom(t, { wholeFails: true });
