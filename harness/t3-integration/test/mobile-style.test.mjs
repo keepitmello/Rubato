@@ -163,3 +163,36 @@ test('every theme colour Rubato names exists on the phone', {skip: !process.env.
   }
   assert.deepEqual(missing, []);
 });
+
+test('mobile responsive invariants hold across weighted usage, keyboard anchors, call pill, and scaled text controls', () => {
+  const byName = Object.fromEntries(sources);
+  const usageText = mobileEdits['apps/mobile/src/features/usage/UsageLimitsPooled.tsx']
+    .map(([, addition]) => addition)
+    .join('\n');
+  assert.match(usageText, /\bmobilePoolLayout\s*\(/, 'UsageLimitsPooled must derive weighted bar/forecast widths from mobilePoolLayout');
+  assert.doesNotMatch(usageText, /barWidth\s*\/\s*Math\.max\(/, 'UsageLimitsPooled must not divide barWidth evenly when weights apply');
+
+  const room = byName['features/companions/CompanionRoomScreen.tsx'];
+  assert.match(room, /<RoomRail\b[\s\S]*?<\/RoomHits>[\s\S]*?awayFromEnd\s*\?[\s\S]*?<\/GestureDetector>/,
+    'awayFromEnd button must sit inside the keyboard-resized list container, not outside GestureDetector');
+  assert.match(room, /max-w-\[45%\][^"\n]*shrink|shrink[^"\n]*max-w-\[45%\]/,
+    'RoomProgress collapsed status text must shrink/cap width so the active task title stays legible');
+
+  const call = byName['features/companions/CallScreen.tsx'];
+  assert.doesNotMatch(call, /top:\s*insets\.top\s*\+\s*52/,
+    'CallPill must not anchor at insets.top + 52 where it collides with RoomHeader and top filters');
+
+  const timeline = byName['features/companions/RoomTimeline.tsx'];
+  assert.doesNotMatch(timeline, /height:\s*INDEX_HEIGHT\b/,
+    'RoomRail scrub-peek pill must use minHeight instead of fixed height: INDEX_HEIGHT');
+
+  const inner = byName['features/companions/RoomInnerSheet.tsx'];
+  assert.doesNotMatch(inner, /width:\s*64\b/,
+    'RoomInnerSheet header must not fix width: 64 on Done/spacer');
+
+  const watchLaterText = mobileEdits['apps/mobile/src/features/home/ThreadListFilters.tsx']
+    .map(([, addition]) => addition)
+    .join('\n');
+  assert.match(watchLaterText, /Math\.max\(\s*0\s*,\s*20\s*-\s*props\.gutter\s*\)/,
+    'ThreadListFilters must clamp horizontal padding with Math.max(0, 20 - props.gutter)');
+});

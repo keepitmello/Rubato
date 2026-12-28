@@ -248,8 +248,8 @@ export function TaskDetailSheet(props: {
                   className="border-border-subtle gap-2 px-4 py-3"
                   style={index > 0 ? HAIRLINE_TOP : undefined}
                 >
-                  <View className="flex-row items-center justify-between gap-2">
-                    <View className="flex-row items-center gap-2">
+                  <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <View className="min-w-0 shrink flex-row flex-wrap items-center gap-2">
                       <ScheduleStatusTag label={copy.status[run.status]} tone={runStatusTone(run)} />
                       {run.trigger === "manual" ? (
                         <Text textRole="caption" className="text-foreground-muted">
@@ -257,7 +257,7 @@ export function TaskDetailSheet(props: {
                         </Text>
                       ) : null}
                     </View>
-                    <Text textRole="caption" className="text-foreground-muted tabular-nums">
+                    <Text textRole="caption" className="shrink text-foreground-muted tabular-nums">
                       {duration ? `${timestamp} · ${duration}` : timestamp}
                     </Text>
                   </View>

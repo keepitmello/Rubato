@@ -31,7 +31,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 import { Image } from "expo-image";
-import { Pressable, View } from "react-native";
+import { Pressable, useWindowDimensions, View } from "react-native";
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { SvgXml } from "react-native-svg";
 
@@ -68,7 +68,7 @@ const POLL_MS = 5_000;
 const MAX_FOLDS = 200;
 /** Logos a folded row shows before the rest becomes a count. */
 const MARKS_SHOWN = 4;
-const LEAD_MARKS_SHOWN = 3;
+const LEAD_MARKS_SHOWN = 2;
 const NO_AGENTS: readonly WorkingAgent[] = [];
 const NO_FOLDS: readonly string[] = [];
 
@@ -313,7 +313,15 @@ function AgentLines(props: {
   const surface = useMarkSurface(props.pane);
   return (
     <View>
-      {props.agents.map((agent) => (
+      {props.agents.map((agent) => {
+        const statusText = props.nested || agent.children?.length ? agent.task ?? agent.doing : agent.doing;
+        const rolePrefix = agent.children?.length && agent.role === "owner"
+          ? l("오너 · ", "Owner · ")
+          : agent.children?.length && agent.role === "verifier"
+            ? l("검증자 · ", "Verifier · ")
+            : null;
+        const hasStatus = Boolean(statusText || rolePrefix);
+        return (
         <View key={agent.id} className="flex-row items-center">
           <Pressable
             accessibilityRole="button"
@@ -340,12 +348,20 @@ function AgentLines(props: {
               surfaceColor={surface}
               size={16}
             />
-            {agent.name ? <Text className="text-sm text-foreground">{agent.name}</Text> : null}
-            <Text numberOfLines={1} className={props.nested ? "min-w-0 flex-1 text-sm text-foreground" : "min-w-0 flex-1 text-sm text-foreground-muted"}>
-              {agent.children?.length && agent.role === "owner" ? l("오너 · ", "Owner · ") : null}
-              {agent.children?.length && agent.role === "verifier" ? l("검증자 · ", "Verifier · ") : null}
-              {props.nested || agent.children?.length ? agent.task ?? agent.doing : agent.doing}
-            </Text>
+            {agent.name ? (
+              <Text
+                numberOfLines={1}
+                className={hasStatus ? "min-w-0 max-w-[45%] shrink text-sm text-foreground" : "min-w-0 flex-1 text-sm text-foreground"}
+              >
+                {agent.name}
+              </Text>
+            ) : null}
+            {hasStatus ? (
+              <Text numberOfLines={1} className={props.nested ? "min-w-0 flex-1 text-sm text-foreground" : "min-w-0 flex-1 text-sm text-foreground-muted"}>
+                {rolePrefix}
+                {statusText}
+              </Text>
+            ) : null}
             {props.nested ? <SymbolView name="chevron.right" size={10} tintColorClassName="text-foreground-muted" /> : null}
           </Pressable>
           {agent.children?.length && props.onInspect ? (
@@ -364,7 +380,8 @@ function AgentLines(props: {
             </Pressable>
           ) : null}
         </View>
-      ))}
+        );
+      })}
     </View>
   );
 }
@@ -408,7 +425,7 @@ function AgentsSummary(props: {
       hitSlop={props.slim ? 6 : { top: 10, bottom: 10, left: 6, right: 6 }}
       className={
         props.slim
-          ? "flex-row items-center gap-1.5 rounded-[5px] bg-subtle px-1 py-0.5 active:opacity-60"
+          ? "shrink-0 flex-row items-center gap-1 rounded-[5px] bg-subtle px-1 py-0.5 active:opacity-60"
           : "min-w-0 flex-shrink flex-row items-center gap-1.5 active:opacity-60"
       }
     >
@@ -722,6 +739,8 @@ function LeadRow(props: {
   const { lead, density, project } = props;
   const { thread } = lead;
   const theme = useUniwindTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const wrapSlimMeta = props.pane === "sidebar" || fontScale >= 1.3 || width < 360;
   const surface = useMarkSurface(props.pane);
   const [open, toggle] = usePhoneFold(`agents:${thread.environmentId}:${thread.id}`, false);
   const inspection = useMemberInspection(lead.agents);
@@ -839,13 +858,28 @@ function LeadRow(props: {
             </View>
           </>
         ) : (
-          <View className="flex-row items-center gap-2">
-            {project ? <View style={{ opacity: 0.4 }}>{projectIcon}</View> : null}
-            {title}
-            {summary}
-            {leadLogo}
-            <Text className="text-sm tabular-nums text-foreground-tertiary">{elapsed}</Text>
-          </View>
+          wrapSlimMeta ? (
+            <View className="gap-1 py-1.5">
+              <View className="flex-row items-center gap-2">
+                {project ? <View style={{ opacity: 0.4 }}>{projectIcon}</View> : null}
+                {title}
+                {elapsed ? <Text numberOfLines={1} className="shrink-0 text-sm tabular-nums text-foreground-tertiary">{elapsed}</Text> : null}
+              </View>
+              <View className={`flex-row items-center gap-1.5${project ? " pl-[22px]" : ""}`}>
+                {summary}
+                <View className="flex-1" />
+                <View className="shrink-0">{leadLogo}</View>
+              </View>
+            </View>
+          ) : (
+            <View className="flex-row items-center gap-1.5">
+              {project ? <View style={{ opacity: 0.4 }}>{projectIcon}</View> : null}
+              {title}
+              {summary}
+              <View className="shrink-0">{leadLogo}</View>
+              {elapsed ? <Text numberOfLines={1} className="shrink-0 text-sm tabular-nums text-foreground-tertiary">{elapsed}</Text> : null}
+            </View>
+          )
         )}
       </Pressable>
       {open && hasAgents ? (

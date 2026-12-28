@@ -513,6 +513,7 @@ function RoomProgress({ tasks, environmentId, open, setOpen }: {
   const { opening, open: openLead } = useOpenRoomLead(environmentId);
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
+  const sheetHeight = height - insets.top - Math.max(10, insets.bottom) - 10;
   const theme = useUniwindTheme();
   const current = roomTaskHeadline(tasks);
   if (!current) return null;
@@ -523,13 +524,13 @@ function RoomProgress({ tasks, environmentId, open, setOpen }: {
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => { Keyboard.dismiss(); setOpen(true); }}
       className="min-h-11 flex-row items-center gap-2 px-1">
       <Text className="flex-1 font-medium text-foreground" numberOfLines={1}>{current.title || label("Lead thread")}</Text>
-      <Text className="text-sm font-semibold text-primary-text" numberOfLines={1}>{roomTaskStatus(current, label, tasks.length)}</Text>
+      <Text className="max-w-[45%] shrink text-sm font-semibold text-primary-text" numberOfLines={1}>{roomTaskStatus(current, label, tasks.length)}</Text>
       <SymbolView name="chevron.up" size={13} weight="semibold" tintColor={accent} />
     </Pressable>
     {open ? <Modal transparent visible animationType="fade" onRequestClose={close}>
       <View className="flex-1 justify-end" style={{ paddingHorizontal: Math.max(10, insets.left, insets.right), paddingBottom: Math.max(10, insets.bottom) }}>
         <Pressable accessibilityRole="button" accessibilityLabel={label("Close")} style={StyleSheet.absoluteFill} onPress={close} />
-        <GlassSurface chrome="none" style={{ borderRadius: 28, borderWidth: 0.5, borderColor: theme["--color-border"],
+        <GlassSurface chrome="none" style={{ maxHeight: sheetHeight, borderRadius: 28, borderWidth: 0.5, borderColor: theme["--color-border"],
           backgroundColor: theme["--color-glass-surface"], paddingHorizontal: 20, paddingVertical: 12 }}>
           <View className="flex-row items-center justify-between">
             <Text accessibilityRole="header" className="text-lg font-semibold text-foreground">{label("Task progress")}</Text>
@@ -537,7 +538,7 @@ function RoomProgress({ tasks, environmentId, open, setOpen }: {
               <SymbolView name="chevron.down" size={16} tintColor={theme["--color-foreground-muted"]} />
             </Pressable>
           </View>
-          <ScrollView style={{ maxHeight: height * 0.42 }}>
+          <ScrollView style={{ flexShrink: 1, maxHeight: Math.max(280, height * 0.42) }}>
             {tasks.map((task, index) => (
               <View key={task.sessionId} className="flex-row items-center gap-3 py-3"
                 style={{ borderTopWidth: index ? 0.5 : 0, borderTopColor: theme["--color-border-subtle"] }}>
@@ -1201,23 +1202,24 @@ function RoomBody(props: {
           </TableParentPanContext>
           <RoomRail ref={dismissIndex} timeline={timeline} top={headerHeight + 8} bottom={composerHeight + 8} reveal={reveal} />
           </RoomHits>
+          {/* Anchor to the keyboard-resized list, not the room's outer padding box. */}
+          {awayFromEnd ? (
+            <Animated.View
+              entering={ZoomIn.springify().damping(ROOM_SPRING.damping).stiffness(ROOM_SPRING.stiffness)}
+              exiting={ZoomOut.duration(160)}
+              pointerEvents="box-none"
+              style={{ position: "absolute", alignSelf: "center", bottom: composerHeight + 10 }}
+            >
+              <GlassSurface chrome="none" style={{ width: 40, height: 40, borderRadius: 20 }}>
+                <Pressable accessibilityRole="button" accessibilityLabel={copy.toLatest} onPressIn={toEnd} className="h-full w-full items-center justify-center">
+                  <SymbolView name={{ ios: "chevron.down", android: "keyboard_arrow_down" }} size={15} weight="semibold" tintColorClassName="accent-icon" />
+                </Pressable>
+              </GlassSurface>
+            </Animated.View>
+          ) : null}
         </View>
       </GestureDetector>
       {props.searchOpen ? <RoomFind timeline={timeline} top={headerBottom + props.topInset} close={props.closeSearch} /> : null}
-      {awayFromEnd ? (
-        <Animated.View
-          entering={ZoomIn.springify().damping(ROOM_SPRING.damping).stiffness(ROOM_SPRING.stiffness)}
-          exiting={ZoomOut.duration(160)}
-          pointerEvents="box-none"
-          style={{ position: "absolute", alignSelf: "center", bottom: composerHeight + 10 }}
-        >
-          <GlassSurface chrome="none" style={{ width: 40, height: 40, borderRadius: 20 }}>
-            <Pressable accessibilityRole="button" accessibilityLabel={copy.toLatest} onPressIn={toEnd} className="h-full w-full items-center justify-center">
-              <SymbolView name={{ ios: "chevron.down", android: "keyboard_arrow_down" }} size={15} weight="semibold" tintColorClassName="accent-icon" />
-            </Pressable>
-          </GlassSurface>
-        </Animated.View>
-      ) : null}
       <RoomComposer
         progress={tasks.length ? <RoomProgress tasks={tasks} environmentId={props.environmentId} open={progressOpen} setOpen={setProgressOpen} /> : null}
         environmentId={props.environmentId}

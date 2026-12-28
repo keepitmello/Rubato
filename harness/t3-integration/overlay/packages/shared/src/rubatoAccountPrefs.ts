@@ -181,6 +181,23 @@ export function poolColumnFlexWeights(
   return shares;
 }
 
+/** Yoga distributes the space left after gaps. Both mobile rows use these same flex shares. */
+export function mobilePoolLayout(shares: readonly number[], barWidth: number, wide: boolean) {
+  const gap = 4;
+  const available = Math.max(0, barWidth - gap * Math.max(0, shares.length - 1));
+  const columns = shares.map((flex) => {
+    const width = available * flex;
+    return {
+      flex,
+      width,
+      inlineLabels: wide && width >= 96,
+      inlineReset: wide && width >= 150,
+      inlineName: wide && width >= 220,
+    };
+  });
+  return { gap, columns };
+}
+
 /** Order picker items by saved id list; unseen ids keep their original relative order at the end. */
 export function orderPickerItems<T>(
   items: ReadonlyArray<T>,

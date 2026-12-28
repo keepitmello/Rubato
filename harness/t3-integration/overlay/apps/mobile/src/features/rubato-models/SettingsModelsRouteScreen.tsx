@@ -4,7 +4,7 @@
 import { AuthSettingsWriteScope, type EnvironmentId, type ServerSettingsPatch } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -591,6 +591,8 @@ function TitleModelsEditorSheet(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const { width, fontScale } = useWindowDimensions();
+  const stackActions = width < 560 || fontScale >= 1.3;
   const { models, custom, catalogue, busy } = props;
   const [adding, setAdding] = useState(false);
   const [effortIndex, setEffortIndex] = useState<number | null>(null);
@@ -677,10 +679,50 @@ function TitleModelsEditorSheet(props: {
           {models.map((entry, index) => {
             const levels = effortChoicesForModel(entry.model, catalogue);
             const effortText = entry.reasoning ? EFFORT_LABELS[entry.reasoning] : gt`Default`;
+            const actionButtons = (
+              <View className={stackActions ? "flex-row items-center justify-end px-2 pb-1.5" : "flex-row items-center pr-1.5"}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Move up`}
+                  disabled={busy || index === 0}
+                  onPress={() => props.onSave(moveTitleModel(models, index, "up"))}
+                  className="size-11 items-center justify-center active:opacity-70"
+                  style={index === 0 ? { opacity: 0.35 } : undefined}
+                >
+                  <View className="size-8 items-center justify-center rounded-full bg-subtle">
+                    <SymbolView name="chevron.up" size={14} tintColorClassName="accent-foreground-muted" />
+                  </View>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Move down`}
+                  disabled={busy || index === models.length - 1}
+                  onPress={() => props.onSave(moveTitleModel(models, index, "down"))}
+                  className="size-11 items-center justify-center active:opacity-70"
+                  style={index === models.length - 1 ? { opacity: 0.35 } : undefined}
+                >
+                  <View className="size-8 items-center justify-center rounded-full bg-subtle">
+                    <SymbolView name="chevron.down" size={14} tintColorClassName="accent-foreground-muted" />
+                  </View>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Remove`}
+                  disabled={busy || models.length <= 1}
+                  onPress={() => props.onSave(removeTitleModel(models, index))}
+                  className="size-11 items-center justify-center active:opacity-70"
+                  style={models.length <= 1 ? { opacity: 0.35 } : undefined}
+                >
+                  <View className="size-8 items-center justify-center rounded-full bg-subtle">
+                    <SymbolView name="minus" size={14} tintColorClassName="accent-foreground-muted" />
+                  </View>
+                </Pressable>
+              </View>
+            );
             return (
               <View key={`${entry.model}-${index}`}>
                 {index > 0 ? <HairlineDivider /> : null}
-                <View className="flex-row items-center gap-1 pr-3">
+                <View className={stackActions ? "" : "flex-row items-center"}>
                   <View className="min-w-0 flex-1">
                     <Pressable
                       accessibilityRole="button"
@@ -696,36 +738,7 @@ function TitleModelsEditorSheet(props: {
                       />
                     </Pressable>
                   </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt`Move up`}
-                    disabled={busy || index === 0}
-                    onPress={() => props.onSave(moveTitleModel(models, index, "up"))}
-                    className="size-8 items-center justify-center rounded-full bg-subtle active:opacity-70"
-                    style={index === 0 ? { opacity: 0.35 } : undefined}
-                  >
-                    <SymbolView name="chevron.up" size={14} tintColorClassName="accent-foreground-muted" />
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt`Move down`}
-                    disabled={busy || index === models.length - 1}
-                    onPress={() => props.onSave(moveTitleModel(models, index, "down"))}
-                    className="size-8 items-center justify-center rounded-full bg-subtle active:opacity-70"
-                    style={index === models.length - 1 ? { opacity: 0.35 } : undefined}
-                  >
-                    <SymbolView name="chevron.down" size={14} tintColorClassName="accent-foreground-muted" />
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt`Remove`}
-                    disabled={busy || models.length <= 1}
-                    onPress={() => props.onSave(removeTitleModel(models, index))}
-                    className="size-8 items-center justify-center rounded-full bg-subtle active:opacity-70"
-                    style={models.length <= 1 ? { opacity: 0.35 } : undefined}
-                  >
-                    <SymbolView name="minus" size={14} tintColorClassName="accent-foreground-muted" />
-                  </Pressable>
+                  {actionButtons}
                 </View>
               </View>
             );

@@ -150,11 +150,14 @@ describe("computeMobileTableLayout", () => {
 describe("html preview segments", () => {
   it("keeps the inline frame still when the browser reports the viewport back", () => {
     let height = 320;
-    for (let report = 0; report < 30; report++) height = mobileHtmlPreviewHeight(height);
+    for (let report = 0; report < 30; report++) height = mobileHtmlPreviewHeight(height, 1024);
     expect(height).toBe(320);
-    expect(mobileHtmlPreviewHeight(422.2)).toBe(423);
-    expect(mobileHtmlPreviewHeight(100)).toBe(180);
-    expect(mobileHtmlPreviewHeight(803)).toBe(560);
+    expect(mobileHtmlPreviewHeight(422.2, 1024)).toBe(423);
+    expect(mobileHtmlPreviewHeight(100, 1024)).toBe(180);
+    expect(mobileHtmlPreviewHeight(803, 375)).toBe(206);
+    expect(mobileHtmlPreviewHeight(320, 402)).toBe(221);
+    expect(mobileHtmlPreviewHeight(100, 300)).toBe(165);
+    expect(mobileHtmlPreviewHeight(803, 1024)).toBe(560);
   });
   it("splits ```html preview and ```html-preview fences while keeping plain ```html as markdown", () => {
     const md = [

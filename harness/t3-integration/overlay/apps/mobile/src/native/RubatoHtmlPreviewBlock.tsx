@@ -7,6 +7,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -44,7 +45,9 @@ export function RubatoHtmlPreviewBlock(props: {
   const surfaceBg = theme["--color-card"];
   const pageForeground = theme["--color-foreground"];
   const [expanded, setExpanded] = useState(false);
-  const [height, setHeight] = useState(DEFAULT_INLINE_HEIGHT);
+  const { height: viewportHeight } = useWindowDimensions();
+  const [scrollHeight, setScrollHeight] = useState(DEFAULT_INLINE_HEIGHT);
+  const height = mobileHtmlPreviewHeight(scrollHeight, viewportHeight);
 
   const label = segment.title?.trim() || (ko ? "HTML 미리보기" : "HTML preview");
   const srcDoc = useMemo(
@@ -69,7 +72,7 @@ export function RubatoHtmlPreviewBlock(props: {
       Number.isFinite(parsed.height) &&
       parsed.height > 0
     ) {
-      setHeight(mobileHtmlPreviewHeight(parsed.height));
+      setScrollHeight(parsed.height);
     }
   };
 

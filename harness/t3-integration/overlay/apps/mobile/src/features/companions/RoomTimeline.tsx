@@ -4,7 +4,7 @@ import IconChevronDown from "@tabler/icons-react-native/IconChevronDown";
 import IconChevronUp from "@tabler/icons-react-native/IconChevronUp";
 import IconX from "@tabler/icons-react-native/IconX";
 import { useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { FadeInDown, FadeInUp, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -13,7 +13,7 @@ import { DEFAULT_MOBILE_THEME_ID, getMobileThemeColors, themeColorToNativeColor 
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { copy, dateFormat, phoneLocale } from "./copy";
-import { RAIL_WIDTH } from "./roomLayout";
+import { RAIL_WIDTH, ROOM_SIDE } from "./roomLayout";
 import { DAY_HEIGHT, FLIP_HEIGHT, INDEX_HEIGHT, railLayout, tickAt } from "./roomTimelineModel";
 import type { RoomTimeline } from "./useRoomTimeline";
 
@@ -38,28 +38,57 @@ export function useRoomFindColors() {
 
 export function RoomFind({ timeline, top, close }: { timeline: RoomTimeline; top: number; close: () => void }) {
   const theme = useUniwindTheme();
+  const { width, fontScale } = useWindowDimensions();
   const ink = theme["--color-foreground"];
   const { text, changeText, active, step, failed, pending, matches } = timeline;
   const enabled = matches.length > 0;
+  const stackControls = fontScale >= 1.35 || width < 360;
+  const counter = timeline.query ? (
+    <Text
+      className="text-foreground-muted tabular-nums"
+      accessibilityLiveRegion="polite"
+      numberOfLines={1}
+      style={stackControls ? { fontSize: 13, flex: 1, minWidth: 0 } : { fontSize: 13, maxWidth: "24%" }}
+    >
+      {failed ? copy.searchFailed : pending ? "…" : `${active + 1} / ${matches.length}`}
+    </Text>
+  ) : null;
+  const stepButtons = ([-1, 1] as const).map(delta => {
+    const Icon = delta < 0 ? IconChevronUp : IconChevronDown;
+    return (
+      <Pressable
+        key={delta}
+        accessibilityRole="button"
+        accessibilityLabel={delta < 0 ? copy.previousHit : copy.nextHit}
+        disabled={!enabled}
+        onPress={() => step(delta)}
+        style={{ ...centered, width: 44, minHeight: 44, opacity: enabled ? 1 : 0.3 }}
+      >
+        <Icon color={ink} size={16} />
+      </Pressable>
+    );
+  });
   return (
-    <View style={{ position: "absolute", zIndex: 2, left: 24, right: 24, top: top + 10 }}>
-      <GlassSurface chrome="none" style={{ height: 44, borderRadius: 22, paddingLeft: 14, paddingRight: 4, flexDirection: "row", alignItems: "center" }}>
-        <IconSearch size={19} color={ink} />
-        <TextInput autoFocus accessibilityLabel={copy.searchRoom} placeholder={copy.searchRoom}
-          placeholderTextColor={theme["--color-placeholder"]} value={text} onChangeText={changeText}
-          autoCorrect={false} autoCapitalize="none" returnKeyType="search" onSubmitEditing={() => step(1)}
-          style={{ flex: 1, minWidth: 0, paddingHorizontal: 8, fontSize: 16, color: ink }} />
-        {timeline.query ? <Text className="text-foreground-muted tabular-nums" accessibilityLiveRegion="polite" numberOfLines={1}
-          style={{ fontSize: 13, maxWidth: "27%" }}>{failed ? copy.searchFailed : pending ? "…" : `${active + 1} / ${matches.length}`}</Text> : null}
-        {([-1, 1] as const).map(delta => {
-          const Icon = delta < 0 ? IconChevronUp : IconChevronDown;
-          return <Pressable key={delta} accessibilityRole="button" accessibilityLabel={delta < 0 ? copy.previousHit : copy.nextHit}
-            disabled={!enabled} onPress={() => step(delta)} style={{ ...centered, width: 36, height: 44, opacity: enabled ? 1 : 0.3 }}>
-            <Icon color={ink} size={16} />
-          </Pressable>;
-        })}
-        <Pressable accessibilityRole="button" accessibilityLabel={copy.closeSearch} onPress={() => { changeText(""); close(); }}
-          style={{ ...centered, width: 36, height: 44 }}><IconX size={17} color={ink} /></Pressable>
+    <View style={{ position: "absolute", zIndex: 2, left: ROOM_SIDE, right: ROOM_SIDE, top: top + 10 }}>
+      <GlassSurface chrome="none" style={{ minHeight: 44, borderRadius: 22 }}>
+        <View style={{ minHeight: 44, paddingLeft: 12, paddingRight: 2, flexDirection: "row", alignItems: "center" }}>
+          <IconSearch size={18} color={ink} />
+          <TextInput autoFocus accessibilityLabel={copy.searchRoom} placeholder={copy.searchRoom}
+            placeholderTextColor={theme["--color-placeholder"]} value={text} onChangeText={changeText}
+            autoCorrect={false} autoCapitalize="none" returnKeyType="search" onSubmitEditing={() => step(1)}
+            style={{ flex: 1, minWidth: 0, paddingHorizontal: 6, paddingVertical: 8, fontSize: 16, color: ink, textAlignVertical: "center" }} />
+          {stackControls ? null : counter}
+          {stackControls ? null : stepButtons}
+          <Pressable accessibilityRole="button" accessibilityLabel={copy.closeSearch} onPress={() => { changeText(""); close(); }}
+            style={{ ...centered, width: 44, minHeight: 44 }}><IconX size={17} color={ink} /></Pressable>
+        </View>
+        {stackControls ? (
+          <View style={{ minHeight: 44, paddingLeft: 14, paddingRight: 2, flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+            borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme["--color-border"] }}>
+            <View style={{ flex: 1, minWidth: 0, paddingRight: 4 }}>{counter}</View>
+            <View style={{ flexDirection: "row", alignItems: "center" }}>{stepButtons}</View>
+          </View>
+        ) : null}
       </GlassSurface>
     </View>
   );
@@ -79,6 +108,7 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
 }) {
   const [available, setAvailable] = useState(0);
   const [direction, setDirection] = useState(1);
+  const [peekHeight, setPeekHeight] = useState(INDEX_HEIGHT);
   const { index, matches, selection, query, pending, flip, jump } = timeline;
   const key = index.dayKey;
   const live = useMemo(() => companionRailTicks(index.ticks, matches, selection), [index.ticks, matches, selection]);
@@ -168,6 +198,7 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
     </View>;
   };
   const peek = held?.ticks[held.slot]?.tick;
+  const resolvedPeekHeight = Math.max(INDEX_HEIGHT, peekHeight);
   return (
     <Animated.View pointerEvents="box-none" onLayout={e => setAvailable(e.nativeEvent.layout.height)}
       style={[{ position: "absolute", left: 0, right: 0, top, bottom, justifyContent: "center" }, slide]}>
@@ -196,17 +227,22 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
           {arrow(1)}
         </View>
         {held && peek ? <Animated.View pointerEvents="none" style={[{ position: "absolute", left: 14, right: RAIL_WIDTH + 6,
-          alignItems: "flex-end", top: FLIP_HEIGHT + DAY_HEIGHT + (held.slot + 0.5) * pitch - INDEX_HEIGHT / 2 }, fade]}>
-          <View style={{ maxWidth: "100%", borderRadius: INDEX_HEIGHT / 2, shadowColor: theme["--color-primary-shadow"],
+          alignItems: "flex-end", top: FLIP_HEIGHT + DAY_HEIGHT + (held.slot + 0.5) * pitch - resolvedPeekHeight / 2 }, fade]}>
+          <View
+            onLayout={e => {
+              const next = Math.ceil(e.nativeEvent.layout.height);
+              if (next > 0 && next !== peekHeight) setPeekHeight(next);
+            }}
+            style={{ maxWidth: "100%", borderRadius: resolvedPeekHeight / 2, shadowColor: theme["--color-primary-shadow"],
             shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.14, shadowRadius: 7, elevation: 4 }}>
             <GlassSurface chrome="none" fallbackColor={theme["--color-glass-fallback"]}
-              style={{ height: INDEX_HEIGHT, borderRadius: INDEX_HEIGHT / 2, borderWidth: 0.5, borderColor: theme["--color-border"],
-                backgroundColor: theme["--color-glass-surface"], paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 12 }}>
-              <Text className="tabular-nums" numberOfLines={1} style={{ color: personal, fontSize: 14, fontWeight: "600" }}>
+              style={{ minHeight: INDEX_HEIGHT, borderRadius: resolvedPeekHeight / 2, borderWidth: StyleSheet.hairlineWidth, borderColor: theme["--color-border"],
+                backgroundColor: theme["--color-glass-surface"], paddingHorizontal: 16, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 12 }}>
+              <Text className="tabular-nums" numberOfLines={1} style={{ color: personal, fontSize: 14, fontWeight: "600", flexShrink: 0 }}>
                 {time.format(Date.parse(peek.createdAt))}
               </Text>
-              <View style={{ width: 0.5, height: 15, backgroundColor: ink, opacity: 0.26 }} />
-              <Text numberOfLines={1} style={{ color: ink, fontWeight: "600", fontSize: 15, flexShrink: 1 }}>
+              <View style={{ width: StyleSheet.hairlineWidth, minHeight: 15, alignSelf: "stretch", marginVertical: 4, backgroundColor: ink, opacity: 0.26 }} />
+              <Text numberOfLines={1} style={{ color: ink, fontWeight: "600", fontSize: 15, flexShrink: 1, minWidth: 0 }}>
                 {companionIndexLabel(peek, language)}
               </Text>
             </GlassSurface>

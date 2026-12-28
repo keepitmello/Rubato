@@ -40,7 +40,7 @@ function RoundButton(props: {
   readonly fill?: string;
   readonly onPress: () => void;
 }) {
-  const size = 76;
+  const circle = { width: "80%", minWidth: 44, maxWidth: 76, aspectRatio: 1, borderRadius: 38 } as const;
   const icon = (
     <SymbolView
       name={{ ios: props.icon as never, android: "smartphone" }}
@@ -49,14 +49,14 @@ function RoundButton(props: {
     />
   );
   return (
-    <View className="items-center gap-2">
+    <View className="min-w-0 flex-1 items-center gap-2">
       {props.fill ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={props.label}
           onPress={props.onPress}
           className="items-center justify-center rounded-full active:opacity-70"
-          style={{ width: size, height: size, backgroundColor: props.fill }}
+          style={{ ...circle, backgroundColor: props.fill }}
         >
           {icon}
         </Pressable>
@@ -66,7 +66,7 @@ function RoundButton(props: {
           chrome="none"
           tintColor={props.on ? "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.16)"}
           fallbackColor={props.on ? "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.18)"}
-          style={{ width: size, height: size, borderRadius: size / 2 }}
+          style={circle}
         >
           <Pressable
             accessibilityRole="button"
@@ -79,7 +79,7 @@ function RoundButton(props: {
           </Pressable>
         </GlassSurface>
       )}
-      <Text className="text-[13px]" style={{ color: "rgba(255,255,255,0.85)" }}>
+      <Text className="text-center text-[13px]" style={{ color: "rgba(255,255,255,0.85)" }}>
         {props.label}
       </Text>
     </View>
@@ -105,11 +105,14 @@ function CallElapsed({ connectedAt }: { readonly connectedAt: number | null }) {
 export function CallPill(props: { readonly current: CurrentCall; readonly companion: CompanionEntry | null }) {
   const { current } = props;
   const insets = useSafeAreaInsets();
+  // Anchor in the lower third of the safe frame, above the tab bar and composer dock.
+  const { height } = useWindowDimensions();
+  const dock = Math.min(240, (height - insets.top - insets.bottom) / 3);
   const art = props.companion?.art ?? null;
   const title = props.companion?.title ?? current.call.title ?? current.call.companion;
   return (
     <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 1000 }]}>
-      <View pointerEvents="box-none" style={{ position: "absolute", top: insets.top + 52, right: insets.right + 12 }}>
+      <View pointerEvents="box-none" style={{ position: "absolute", bottom: insets.bottom + dock, right: insets.right + 12 }}>
         <GlassSurface
           glassEffectStyle="regular"
           chrome="none"
@@ -187,7 +190,7 @@ export function CallScreen(props: { readonly current: CurrentCall; readonly comp
             </Text>
           ) : null}
         </View>
-        <View style={{ maxWidth: 420 }} className="w-full flex-row items-start justify-around">
+        <View style={{ maxWidth: 420 }} className="w-full flex-row items-start gap-2">
           <RoundButton
             label={copy.mute}
             icon={current.muted ? "mic.slash.fill" : "mic.slash"}
@@ -230,7 +233,7 @@ export function RingScreen(props: { readonly call: CallRecord; readonly companio
           </Text>
         ) : null}
         <View className="flex-1" />
-        <View style={{ maxWidth: 340 }} className="w-full flex-row justify-around">
+        <View style={{ maxWidth: 340 }} className="w-full flex-row gap-2">
           <RoundButton label={copy.decline} icon="phone.down.fill" fill={END_RED} onPress={() => void callActions.decline()} />
           <RoundButton label={copy.answer} icon="phone.fill" fill={ANSWER_GREEN} onPress={() => void callActions.answer()} />
         </View>

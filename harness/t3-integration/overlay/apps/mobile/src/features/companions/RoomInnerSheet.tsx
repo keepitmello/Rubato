@@ -5,7 +5,7 @@ import { ToolDetail } from "../../lib/ToolDetail";
 import { columnStyle } from "../../lib/rubatoResponsive";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, View } from "react-native";
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -233,6 +233,8 @@ export function RoomInnerSheet(props: {
 }) {
   const insets = useSafeAreaInsets();
   const theme = useUniwindTheme();
+  const { fontScale } = useWindowDimensions();
+  const keepCentered = fontScale < 1.3;
   const isKorean = phoneLocale().startsWith("ko");
   const place = props.selected?.place ?? null;
   const live = place?.placement === "live";
@@ -278,9 +280,9 @@ export function RoomInnerSheet(props: {
         />
 
         {/* A sheet's bar: the title centred with its time under it, Done on the right. */}
-        <View style={{ ...columnStyle("activity"), flexDirection: "row", alignItems: "center", paddingHorizontal: ROOM_SIDE, paddingTop: 10, paddingBottom: 8 }}>
-          <View style={{ width: 64 }} />
-          <View style={{ flex: 1, alignItems: "center", gap: 1 }}>
+        <View style={{ ...columnStyle("activity"), flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: ROOM_SIDE, paddingTop: 10, paddingBottom: 8 }}>
+          {keepCentered ? <View style={{ flex: 1, minWidth: 0 }} /> : null}
+          <View style={keepCentered ? { flexShrink: 1, minWidth: 0, alignItems: "center", gap: 1 } : { flex: 1, minWidth: 0, alignItems: "flex-start", gap: 1 }}>
             <Text className="font-semibold text-foreground" style={{ fontSize: 17, lineHeight: 22 }} numberOfLines={1}>
               {title}
             </Text>
@@ -290,16 +292,18 @@ export function RoomInnerSheet(props: {
               </Text>
             ) : null}
           </View>
-          <Pressable
-            accessibilityRole="button"
-            hitSlop={8}
-            onPress={props.onClose}
-            style={({ pressed }) => ({ width: 64, alignItems: "flex-end", opacity: pressed ? 0.5 : 1, paddingVertical: 6 })}
-          >
-            <Text className="font-semibold text-primary" style={{ fontSize: 17 }}>
-              {isKorean ? "완료" : "Done"}
-            </Text>
-          </Pressable>
+          <View style={keepCentered ? { flex: 1, minWidth: 0, alignItems: "flex-end" } : { flexShrink: 0, alignItems: "flex-end" }}>
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={props.onClose}
+              style={({ pressed }) => ({ minWidth: 44, minHeight: 44, justifyContent: "center", alignItems: "flex-end", opacity: pressed ? 0.5 : 1, paddingVertical: 6, paddingHorizontal: 4 })}
+            >
+              <Text className="font-semibold text-primary" style={{ fontSize: 17 }} numberOfLines={1}>
+                {isKorean ? "완료" : "Done"}
+              </Text>
+            </Pressable>
+          </View>
         </View>
 
         <ScrollView
@@ -362,6 +366,8 @@ function ToolRow(props: { readonly item: Extract<RoomInnerItem, { kind: "tool" }
   const { item, isKorean } = props;
   const [open, setOpen] = useState(false);
   const theme = useUniwindTheme();
+  const { fontScale } = useWindowDimensions();
+  const lineBoxHeight = Math.max(21, Math.ceil(21 * fontScale));
   const state = item.done === undefined ? "running" : item.isError ? "failed" : "done";
   const hasDetail = Boolean(item.input || item.output);
   const display = toolRowDisplay(item, isKorean);
@@ -385,7 +391,7 @@ function ToolRow(props: { readonly item: Extract<RoomInnerItem, { kind: "tool" }
         })}
       >
         {/* The mark and the time sit on the title's line, so a second line hangs under the words. */}
-        <View style={{ width: ICON_COLUMN, marginRight: 14, height: 21, alignItems: "center", justifyContent: "center" }}>
+        <View style={{ width: ICON_COLUMN, marginRight: 14, minHeight: lineBoxHeight, alignItems: "center", justifyContent: "center" }}>
           <SymbolView name={display.icon} size={17} weight="regular" tintColor={iconColor} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
@@ -399,7 +405,7 @@ function ToolRow(props: { readonly item: Extract<RoomInnerItem, { kind: "tool" }
             </Text>
           ) : null}
         </View>
-        <View style={{ height: 21, flexDirection: "row", alignItems: "center", gap: 5, marginLeft: 10 }}>
+        <View style={{ minHeight: lineBoxHeight, flexDirection: "row", alignItems: "center", gap: 5, marginLeft: 10 }}>
           {state === "running" ? (
             <ActivityIndicator size="small" color={theme["--color-primary"]} />
           ) : (
@@ -511,6 +517,8 @@ function WakeHeader(props: { readonly item: Extract<RoomInnerItem, { kind: "wake
 function InnerPiece(props: { readonly item: Exclude<RoomInnerItem, { kind: "tool" }>; readonly isKorean: boolean }) {
   const { item, isKorean } = props;
   const theme = useUniwindTheme();
+  const { fontScale } = useWindowDimensions();
+  const lineBoxHeight = Math.max(21, Math.ceil(21 * fontScale));
   switch (item.kind) {
     case "wake":
       return <WakeHeader item={item} isKorean={isKorean} />;
@@ -526,7 +534,7 @@ function InnerPiece(props: { readonly item: Exclude<RoomInnerItem, { kind: "tool
       // Another conversation spoke: its name on the list's line, its words hanging under it like a row's.
       return (
         <View style={{ flexDirection: "row", alignItems: "flex-start", paddingHorizontal: MARGIN }}>
-          <View style={{ width: ICON_COLUMN, marginRight: 14, height: 21, alignItems: "center", justifyContent: "center" }}>
+          <View style={{ width: ICON_COLUMN, marginRight: 14, minHeight: lineBoxHeight, alignItems: "center", justifyContent: "center" }}>
             <SymbolView name="person.2" size={17} weight="regular" tintColor={theme["--color-icon-muted"]} />
           </View>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>

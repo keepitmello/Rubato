@@ -8,6 +8,7 @@ import {
   normalizeAccountName,
   normalizeUsageWeight,
   orderPickerItems,
+  mobilePoolLayout,
   poolColumnFlexWeights,
   poolColumnGridTemplate,
   reorderPickerIds,
@@ -132,6 +133,23 @@ describe("rubatoAccountPrefs usage weights", () => {
     expect(weightedFlex[0]).toBeCloseTo(0.14, 5);
     expect(weightedFlex[1]).toBeCloseTo(0.14, 5);
     expect(weightedFlex[2]).toBeCloseTo(0.72, 5);
+  });
+
+  it("allocates the same post-gap width to each forecast and its own label thresholds", () => {
+    const accounts = ["small", "main"].map((key) => ({ account: makeAccount({ key }) }));
+    const shares = poolColumnFlexWeights(accounts, { main: 20 });
+    const { columns, gap } = mobilePoolLayout(shares, 496, true);
+    expect(columns[0]!.width).toBeCloseTo((496 - gap) * 0.14);
+    expect(columns[0]!.width + columns[1]!.width + gap).toBeCloseTo(496);
+    expect(columns.map((column) => column.flex)).toEqual(shares);
+    expect(columns[0]).toMatchObject({ inlineLabels: false, inlineReset: false, inlineName: false });
+    expect(columns[1]).toMatchObject({ inlineLabels: true, inlineReset: true, inlineName: true });
+    for (const [key, threshold] of [["inlineLabels", 96], ["inlineReset", 150], ["inlineName", 220]] as const) {
+      const width = threshold * 2 + gap;
+      expect(mobilePoolLayout([0.5, 0.5], width - 1, true).columns[0]![key]).toBe(false);
+      expect(mobilePoolLayout([0.5, 0.5], width, true).columns[0]![key]).toBe(true);
+      expect(mobilePoolLayout([0.5, 0.5], width, false).columns[0]![key]).toBe(false);
+    }
   });
 
   it("resolves weights by email key first and falls back to account key", () => {

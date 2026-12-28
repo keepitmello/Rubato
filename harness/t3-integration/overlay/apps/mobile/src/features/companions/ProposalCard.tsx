@@ -5,7 +5,7 @@ import {
 import { Image } from "expo-image";
 import { useLocale } from "gt-react-native";
 import { useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -22,8 +22,8 @@ function CardButton({ label, primary, disabled, onPress }: {
 }) {
   return (
     <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={{ opacity: disabled ? 0.5 : 1 }}
-      className={primary ? "min-h-11 justify-center rounded-full bg-primary px-5 active:opacity-80" : "min-h-11 justify-center px-1 active:opacity-60"}>
-      <Text className={primary ? "font-semibold text-[17px] tabular-nums text-primary-foreground" : "text-[15px] text-primary-text"}>{label}</Text>
+      className={primary ? "min-h-11 max-w-full justify-center rounded-full bg-primary px-5 py-1.5 active:opacity-80" : "min-h-11 max-w-full justify-center px-1 py-1.5 active:opacity-60"}>
+      <Text className={primary ? "text-center font-semibold text-[17px] tabular-nums text-primary-foreground" : "text-center text-[15px] text-primary-text"}>{label}</Text>
     </Pressable>
   );
 }
@@ -203,6 +203,8 @@ export function ProposalReview(props: {
   const [visible, setVisible] = useState(true);
   const pending = useRef<(() => void) | null>(null);
   const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
+  const stackChrome = fontScale >= 1.3 || width < 360;
   const dismissed = () => { props.onClose(); pending.current?.(); pending.current = null; };
   const close = (focus?: () => void) => {
     pending.current = focus ?? null;
@@ -213,15 +215,31 @@ export function ProposalReview(props: {
   return (
     <Modal visible={visible} presentationStyle="fullScreen" animationType="slide" onRequestClose={() => close()} onDismiss={dismissed}>
       <View className="flex-1 bg-sheet-solid" style={{ paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }}>
-        <View className="min-h-16 flex-row items-center px-4 py-2">
-          <View className="flex-1 items-start"><Pressable accessibilityRole="button" accessibilityLabel={copy.close}
-            className="size-11 items-center justify-center rounded-full bg-secondary" onPress={() => close()}>
-            <SymbolView name="xmark" size={17} tintColorClassName="text-foreground" />
-          </Pressable></View>
-          <Text className="font-semibold text-[17px] text-foreground">{open ? words.title : words.done}</Text>
-          <View className="flex-1 items-end">{open && <CardButton label={all ? words.clear : words.select} disabled={busy}
-            onPress={() => change(chooseAll(draft, items, !all))} />}</View>
-        </View>
+        {stackChrome && open ? (
+          <View className="gap-1.5 px-4 py-2">
+            <View className="min-h-12 flex-row items-center justify-between gap-2">
+              <Pressable accessibilityRole="button" accessibilityLabel={copy.close}
+                className="size-11 shrink-0 items-center justify-center rounded-full bg-secondary" onPress={() => close()}>
+                <SymbolView name="xmark" size={17} tintColorClassName="text-foreground" />
+              </Pressable>
+              <View className="min-w-0 shrink items-end">
+                <CardButton label={all ? words.clear : words.select} disabled={busy}
+                  onPress={() => change(chooseAll(draft, items, !all))} />
+              </View>
+            </View>
+            <Text className="px-1 font-semibold text-[17px] text-foreground">{words.title}</Text>
+          </View>
+        ) : (
+          <View className="min-h-16 flex-row items-center gap-2 px-4 py-2">
+            <View className="min-w-0 flex-1 items-start"><Pressable accessibilityRole="button" accessibilityLabel={copy.close}
+              className="size-11 items-center justify-center rounded-full bg-secondary" onPress={() => close()}>
+              <SymbolView name="xmark" size={17} tintColorClassName="text-foreground" />
+            </Pressable></View>
+            <Text className="shrink text-center font-semibold text-[17px] text-foreground" numberOfLines={2}>{open ? words.title : words.done}</Text>
+            <View className="min-w-0 flex-1 items-end">{open && <CardButton label={all ? words.clear : words.select} disabled={busy}
+              onPress={() => change(chooseAll(draft, items, !all))} />}</View>
+          </View>
+        )}
         <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 21, paddingBottom: 16, gap: 18 }}
           automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           {reviewGroups(items).map(({ piece, edits }) => <View key={piece}>
@@ -266,12 +284,17 @@ export function ProposalReview(props: {
             })}
           </View>)}
         </ScrollView>
-        {(open || proposal.status === "stale") && <View className="flex-row items-center justify-between gap-3 border-border px-5 py-3" style={{ borderTopWidth: edge }}>
-          <Text accessibilityLiveRegion="polite" className="flex-1 text-[13px] tabular-nums text-foreground-muted">
+        {(open || proposal.status === "stale") && <View
+          className={stackChrome ? "gap-2.5 border-border px-5 py-3" : "flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 border-border px-5 py-3"}
+          style={{ borderTopWidth: edge }}>
+          <Text accessibilityLiveRegion="polite" className={stackChrome ? "text-[13px] tabular-nums text-foreground-muted" : "min-w-0 flex-1 text-[13px] tabular-nums text-foreground-muted"}>
             {!open ? copy.stale : revised ? words.reopen : words.selection(decision)}
           </Text>
-          {busy ? <ActivityIndicator /> : open ? <CardButton primary disabled={revised} label={words.confirm(decision.applyIds.length)} onPress={() => props.onDecide(decision)} />
-            : <CardButton label={copy.askAgain} onPress={() => close(props.onAskAgain)} />}
+          {busy ? <ActivityIndicator /> : open ? <View className={stackChrome ? "self-stretch" : "max-w-full shrink"}>
+            <CardButton primary disabled={revised} label={words.confirm(decision.applyIds.length)} onPress={() => props.onDecide(decision)} />
+          </View> : <View className={stackChrome ? "self-stretch" : "max-w-full shrink"}>
+            <CardButton label={copy.askAgain} onPress={() => close(props.onAskAgain)} />
+          </View>}
         </View>}
       </View>
     </Modal>

@@ -4,7 +4,7 @@
 // shared with the desktop: packages/shared/src/rubatoUsagePace.ts (overlay).
 //
 //   legend rows      the forecast line under each account's name
-//   wide bars        a forecast row under the bar, since the legend is hidden there
+//   wide bars        aligned forecasts for inline labels; numbered segments keep their legend
 //   account screen   the same line under "Even pace"
 //   usage kinds      Gemini and DeepSeek in the history's provider list
 //   limits layout    each provider's heading folds it, moves it up or down, and opens its windows to
@@ -81,16 +81,30 @@ export const mobileUsageEdits = {
       "  // Rubato: show the same windows as the desktop, with manual weights and custom names.\n  const layout = useRubatoUsageLayout();\n  const accountPrefs = useRubatoUsageAccountPrefs();\n  // The provider whose windows are being switched and ordered, if any.\n  const [editingDriver, setEditingDriver] = useState<string | null>(null);\n  const pools = layout.arrange(\n    accountPrefs\n      .applyPools(\n        collectLimitPools(accountPrefs.applyAccounts(collectLimitAccounts(selected)), now),\n        now,\n      )\n      .filter((pool) => layout.keepsPool(pool)),\n  );", 'replace'],
     ["  const notices = collectLimitNotices(selected, m);",
       "  // Rubato: hide expired/refused Cursor token warnings from the limits summary.\n  const notices = collectLimitNotices(selected, m).filter((notice) => !/^(?:.+ · )?Cursor:/i.test(notice));", 'replace'],
-    ["  const [barWidth, setBarWidth] = useState(0);",
-      "  const [barWidth, setBarWidth] = useState(0);\n  const accountPrefs = useRubatoUsageAccountPrefs();\n  const flexWeights = accountPrefs.flexWeights(pool.columns);", 'replace'],
+    [`  const segmentWidth = barWidth / Math.max(pool.columns.length, 1);
+  const inlineLabels = wide && segmentWidth >= 96;
+  const inlineReset = wide && segmentWidth >= 150;
+  const inlineName = wide && segmentWidth >= 220;`,
+      `  const accountPrefs = useRubatoUsageAccountPrefs();
+  const { columns, gap } = mobilePoolLayout(accountPrefs.flexWeights(pool.columns), barWidth, wide);`, 'replace'],
+    [`      className="flex-row gap-1"
+      onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}`,
+      `      className="flex-row" style={{ gap }}
+      onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}`, 'replace'],
+    ['      {pool.columns.map((member, index) => {',
+      `      {pool.columns.map((member, index) => {
+        const { flex, inlineLabels, inlineReset, inlineName } = columns[index]!;`, 'replace'],
+    ['      {pool.columns.map(({ account, window }, index) => {',
+      `      {pool.columns.map(({ account, window }, index) => {
+        if (columns[index]!.inlineLabels) return null;`, 'replace'],
     [
       "            <View\n              key={member.account.key}\n              className={wide ? \"h-9 min-w-0 flex-1\" : \"h-7 min-w-0 flex-1\"}\n            />",
-      "            <View\n              key={member.account.key}\n              style={{ flex: flexWeights[index] ?? 1 }}\n              className={wide ? \"h-9 min-w-0\" : \"h-7 min-w-0\"}\n            />",
+      "            <View\n              key={member.account.key}\n              style={{ flex }}\n              className={wide ? \"h-9 min-w-0\" : \"h-7 min-w-0\"}\n            />",
       'replace',
     ],
     [
       "            className={wide ? \"h-9 min-w-0 flex-1 rounded-md\" : \"h-7 min-w-0 flex-1 rounded-md\"}",
-      "            style={{ flex: flexWeights[index] ?? 1 }}\n            className={wide ? \"h-9 min-w-0 rounded-md\" : \"h-7 min-w-0 rounded-md\"}",
+      "            style={{ flex }}\n            className={wide ? \"h-9 min-w-0 rounded-md\" : \"h-7 min-w-0 rounded-md\"}",
       'replace',
     ],
     [
@@ -110,7 +124,7 @@ export const mobileUsageEdits = {
     ["                heading={inlineHeading ? heading : null}\n",
       "                heading={null}\n", 'replace'],
     ['import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";',
-      'import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react-native";\nimport { paceForecast, paceForecastText, type PaceStage } from "@t3tools/shared/rubatoUsagePace";',
+      'import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react-native";\nimport { mobilePoolLayout } from "@t3tools/shared/rubatoAccountPrefs";\nimport { paceForecast, paceForecastText, type PaceStage } from "@t3tools/shared/rubatoUsagePace";',
       'replace'],
     ['  cursorUsageWindowDetails,\n} from "@t3tools/shared/usageLimitsCopy";',
       '  cursorUsageWindowDetails,\n  formatDuration,\n} from "@t3tools/shared/usageLimitsCopy";',
@@ -129,7 +143,16 @@ export const mobileUsageEdits = {
       '            <View className="min-w-0 flex-1">\n              <Text numberOfLines={1} className="text-sm font-t3-medium text-foreground">\n                {accountName(account, m)}\n              </Text>\n              <PaceForecastText window={window} now={now} />\n            </View>',
       'replace'],
     ['{inlineLabels ? null : legend}',
-      '{inlineLabels ? (\n            <View className="flex-row gap-1">\n              {pool.columns.map(({ account, window }) => (\n                <View key={account.key} className="min-w-0 flex-1 px-0.5">\n                  <PaceForecastText window={window} now={now} />\n                </View>\n              ))}\n            </View>\n          ) : (\n            legend\n          )}',
+      `{columns.some((column) => column.inlineLabels) ? (
+            <View className="flex-row" style={{ gap }}>
+              {pool.columns.map(({ account, window }, index) => (
+                <View key={account.key} className="min-w-0" style={{ flex: columns[index]!.flex }}>
+                  {columns[index]!.inlineLabels ? <PaceForecastText window={window} now={now} /> : null}
+                </View>
+              ))}
+            </View>
+          ) : null}
+          {columns.some((column) => !column.inlineLabels) ? legend : null}`,
       'replace'],
     ['              {reset && reset.restoresPercent > 0 ? (',
       '              <PaceForecastText\n                window={window}\n                now={now}\n                className="text-sm text-foreground-muted"\n              />\n'],

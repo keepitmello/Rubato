@@ -98,13 +98,14 @@ export function RoomPresentation(props: {
             <Text className="text-primary-text">{label("Close")}</Text>
           </Pressable>
         </View>
-        {page ? <PresentationCanvas html={page.html} /> : (
+        {/* Reserve canvas space first; the scrollable actions can use the rest on short screens. */}
+        {page ? <View style={{ flex: 1, minHeight: "35%" }}><PresentationCanvas html={page.html} /></View> : (
           <View className="flex-1 items-center justify-center px-5">
             {failed ? <Text className="text-foreground-muted">{label("Could not load this card.")}</Text> : <ActivityIndicator />}
           </View>
         )}
         {page && (resolved || page.actions.length > 0) ? (
-          <View className="border-border" style={{ borderTopWidth: StyleSheet.hairlineWidth, maxHeight: "35%" }}>
+          <View className="border-border" style={{ borderTopWidth: StyleSheet.hairlineWidth, flexShrink: 1, maxHeight: 280 }}>
             <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 12, gap: 8 }}>
               {resolved ? <Text className="text-foreground">✓ {resolved.replyText}</Text> : null}
               {page.actions.map((action) => {

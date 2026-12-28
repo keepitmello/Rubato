@@ -142,7 +142,7 @@ export function MobileUsageWeightPicker({
           {formatUsageWeight(weight)}
         </Text>
       </View>
-      <View className="flex-row items-center gap-2">
+      <View className="flex-row flex-wrap items-center gap-2">
         {USAGE_WEIGHT_PRESETS.map((preset) => {
           const active = weight === preset;
           return (
@@ -153,7 +153,7 @@ export function MobileUsageWeightPicker({
               disabled={!canWrite}
               onPress={() => onChange(account, preset)}
               className={cn(
-                "min-h-10 flex-1 items-center justify-center rounded-xl border-[0.5px] active:opacity-60",
+                "min-h-11 min-w-11 grow items-center justify-center rounded-xl px-2 border-[0.5px] active:opacity-60",
                 active ? "border-focus bg-focus/15" : "border-border-subtle bg-transparent",
               )}
             >
@@ -177,7 +177,7 @@ export function MobileUsageWeightPicker({
           onSubmitEditing={commitDraft}
           placeholder="x"
           accessibilityLabel={ko ? "할당량 배율" : "Custom capacity multiplier"}
-          className="min-h-10 w-16 rounded-xl border-[0.5px] border-border-subtle px-2 text-center text-sm tabular-nums text-foreground"
+          className="min-h-11 min-w-16 grow rounded-xl border-[0.5px] border-border-subtle px-2 text-center text-sm tabular-nums text-foreground"
         />
       </View>
     </View>

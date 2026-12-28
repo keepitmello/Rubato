@@ -92,8 +92,9 @@ function extractFenceTitle(meta: string | undefined): string | null {
 }
 
 /** scrollHeight already includes the viewport; feeding extra padding back grows a full-height card every layout. */
-export function mobileHtmlPreviewHeight(scrollHeight: number): number {
-  return Math.max(180, Math.min(560, Math.ceil(scrollHeight)));
+export function mobileHtmlPreviewHeight(scrollHeight: number, viewportHeight: number): number {
+  const cap = Math.min(560, Math.round(viewportHeight * 0.55));
+  return Math.min(cap, Math.max(180, Math.ceil(scrollHeight)));
 }
 
 /**

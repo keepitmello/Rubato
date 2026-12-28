@@ -157,7 +157,7 @@ import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
       ) : null}
     </ScrollView>
 `,
-      `    <View className="flex-row items-center justify-between gap-2" style={{ paddingHorizontal: 20 - props.gutter, paddingTop: 2, paddingBottom: 10 }}>
+      `    <View className="flex-row flex-wrap items-center justify-between gap-2" style={{ paddingHorizontal: Math.max(0, 20 - props.gutter), paddingTop: 2, paddingBottom: 10 }}>
       <View className="min-w-0 shrink items-start">
       <ListFilterMenu
         label={selectedProject?.label ?? gt\`All projects\`}
@@ -202,13 +202,13 @@ import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
         <Pressable accessibilityRole="button" accessibilityState={{ selected: props.workingFilter.selected }}
           hitSlop={7} onPress={props.workingFilter.toggle}
           className={props.workingFilter.selected
-            ? "min-h-[30px] flex-row items-center gap-1.5 rounded-full bg-primary px-3 active:opacity-60"
-            : "min-h-[30px] flex-row items-center gap-1.5 rounded-full bg-subtle px-3 active:opacity-60"}>
+            ? "min-h-[30px] max-w-full shrink flex-row items-center gap-1.5 rounded-full bg-primary px-3 active:opacity-60"
+            : "min-h-[30px] max-w-full shrink flex-row items-center gap-1.5 rounded-full bg-subtle px-3 active:opacity-60"}>
           <SymbolView name="line.3.horizontal.decrease" size={13}
             tintColorClassName={props.workingFilter.selected ? "accent-primary-foreground" : "accent-foreground-muted"} />
-          <Text className={props.workingFilter.selected
-            ? "text-xs font-t3-medium tabular-nums text-primary-foreground"
-            : "text-xs font-t3-medium tabular-nums text-foreground"}>
+          <Text numberOfLines={1} className={props.workingFilter.selected
+            ? "shrink text-xs font-t3-medium tabular-nums text-primary-foreground"
+            : "shrink text-xs font-t3-medium tabular-nums text-foreground"}>
             {copy("Working")} {props.workingFilter.count}
           </Text>
         </Pressable>

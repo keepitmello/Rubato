@@ -57,13 +57,13 @@ export function CompanionThreadBar(props: {
         borderBottomWidth: StyleSheet.hairlineWidth,
         borderBottomColor: theme["--color-border"],
       }}
-      className="flex-row items-center justify-between gap-2 px-4 py-2"
+      className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-1"
     >
-      <View className="flex-1 flex-row items-center gap-2">
+      <View className="min-w-[150px] flex-1 flex-row items-center gap-2 py-1.5">
         <View
           className={info.promoted ? "size-2 rounded-full bg-adaptive-emerald-600-400" : "size-2 rounded-full bg-primary"}
         />
-        <Text numberOfLines={1} className="flex-1 text-xs font-medium text-foreground-muted">
+        <Text numberOfLines={2} className="min-w-0 flex-1 text-xs font-medium text-foreground-muted">
           {info.promoted
             ? `${gt`In ordinary threads`} · ${originName}`
             : `${originName} ${gt`opened this thread`}`}
@@ -81,24 +81,30 @@ export function CompanionThreadBar(props: {
             if (nativeEvent.event) void handleMove(nativeEvent.event);
           }}
         >
-          <View
-            style={{ borderColor: theme["--color-border"], borderWidth: StyleSheet.hairlineWidth }}
-            className="rounded-full px-2.5 py-1"
-          >
-            <Text className="text-xs font-semibold text-foreground">{gt`Move to companion`}</Text>
+          <View className="min-h-11 max-w-full justify-center">
+            <View
+              style={{ borderColor: theme["--color-border"], borderWidth: StyleSheet.hairlineWidth }}
+              className="rounded-full px-2.5 py-1.5"
+            >
+              <Text className="shrink text-center text-xs font-semibold text-foreground">{gt`Move to companion`}</Text>
+            </View>
           </View>
         </MenuView>
       ) : (
         <Pressable
           disabled={busy}
           onPress={() => void handlePromote()}
-          style={{ backgroundColor: theme["--color-primary"] }}
-          className="rounded-full px-3 py-1"
+          className="min-h-11 max-w-full justify-center active:opacity-80"
           accessibilityRole="button"
         >
-          <Text className="text-xs font-semibold text-primary-foreground">
-            {gt`Promote to ordinary threads`}
-          </Text>
+          <View
+            style={{ backgroundColor: theme["--color-primary"] }}
+            className="rounded-full px-3 py-1.5"
+          >
+            <Text className="shrink text-center text-xs font-semibold text-primary-foreground">
+              {gt`Promote to ordinary threads`}
+            </Text>
+          </View>
         </Pressable>
       )}
     </View>

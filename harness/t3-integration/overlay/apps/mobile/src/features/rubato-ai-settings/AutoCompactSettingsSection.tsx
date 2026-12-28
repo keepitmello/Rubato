@@ -49,8 +49,8 @@ function StepperRow(props: {
   const decDisabled = props.disabled || !props.canDecrement;
   const incDisabled = props.disabled || !props.canIncrement;
   return (
-    <View className="flex-row items-center gap-3 px-4 py-3">
-      <View className="min-w-0 flex-1 gap-1">
+    <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
+      <View className="min-w-[180px] flex-1 gap-1">
         <Text
           textRole="body"
           className={props.disabled ? "text-foreground-muted" : "text-foreground"}
@@ -61,27 +61,29 @@ function StepperRow(props: {
           {props.description}
         </Text>
       </View>
-      <View className="flex-row items-center gap-1.5 rounded-full bg-subtle px-1.5 py-1">
+      <View className="ml-auto flex-row items-center rounded-full bg-subtle px-0.5">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={props.decrementLabel}
           accessibilityState={{ disabled: decDisabled }}
           disabled={decDisabled}
           onPress={props.onDecrement}
-          className="size-8 items-center justify-center rounded-full bg-grouped-card active:opacity-70"
+          className="size-11 items-center justify-center active:opacity-70"
           style={decDisabled ? { opacity: 0.4 } : undefined}
         >
-          <SymbolView
-            name="minus"
-            size={14}
-            tintColorClassName="accent-foreground"
-            type="monochrome"
-            weight="semibold"
-          />
+          <View className="size-8 items-center justify-center rounded-full bg-grouped-card">
+            <SymbolView
+              name="minus"
+              size={14}
+              tintColorClassName="accent-foreground"
+              type="monochrome"
+              weight="semibold"
+            />
+          </View>
         </Pressable>
         <Text
           textRole="body"
-          className="min-w-12 text-center font-t3-medium text-foreground"
+          className="min-w-12 px-1 text-center font-t3-medium text-foreground"
           style={{ fontVariant: ["tabular-nums"] }}
         >
           {props.valueText}
@@ -92,16 +94,18 @@ function StepperRow(props: {
           accessibilityState={{ disabled: incDisabled }}
           disabled={incDisabled}
           onPress={props.onIncrement}
-          className="size-8 items-center justify-center rounded-full bg-grouped-card active:opacity-70"
+          className="size-11 items-center justify-center active:opacity-70"
           style={incDisabled ? { opacity: 0.4 } : undefined}
         >
-          <SymbolView
-            name="plus"
-            size={14}
-            tintColorClassName="accent-foreground"
-            type="monochrome"
-            weight="semibold"
-          />
+          <View className="size-8 items-center justify-center rounded-full bg-grouped-card">
+            <SymbolView
+              name="plus"
+              size={14}
+              tintColorClassName="accent-foreground"
+              type="monochrome"
+              weight="semibold"
+            />
+          </View>
         </Pressable>
       </View>
     </View>
