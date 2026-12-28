@@ -330,7 +330,7 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
         const message = `Could not check for updates: ${messageOf(error)}`;
         return set(
           offered
-            ? { phase: "downloaded", message, checkedAt: checkedAt() }
+            ? { phase: "downloaded", errorContext: "check", message, checkedAt: checkedAt() }
             : { phase: "error", errorContext: "check", message, checkedAt: checkedAt() },
         );
       }
@@ -504,7 +504,9 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
   async function updateNow(source: string): Promise<RubatoReleaseInstallResult> {
     if (!enabled) return { accepted: false, reason: state.message ?? "Updates are off.", state };
     if (installing) return { accepted: false, reason: "The update is already installing.", state };
-    await check(source);
+    const checked = await check(source);
+    // A local restart may use a cached installer, but the phone asked for the release it just saw.
+    if (checked.errorContext === "check") return { accepted: false, reason: checked.message ?? "The update check failed.", state: checked };
     if (downloading) await downloading;
     // A version the last download failed on gets one more try here.
     const offered = state.availableVersion;
