@@ -10,6 +10,7 @@ const native = vi.hoisted(() => ({
   voipToken: "tok-123" as string | null,
   endCall: vi.fn(),
   requestEnd: vi.fn(),
+  onNativeEnd: vi.fn(),
   setSpeaker: vi.fn(),
   refuseCallKit: true,
   history: vi.fn(),
@@ -159,7 +160,10 @@ vi.mock("../../../modules/rubato-call", () => ({
     return {
     getVoipToken: () => native.voipToken,
     activeCalls: () => native.calls,
-    addListener: () => ({ remove() {} }),
+    addListener: (name: string, handler: unknown) => {
+      if (name === "end") native.onNativeEnd.mockImplementation(handler as () => void);
+      return { remove() {} };
+    },
     endCall: native.endCall,
     requestEnd: native.requestEnd,
     setSpeaker: native.setSpeaker,
@@ -768,6 +772,35 @@ describe("Android calls", () => {
 });
 
 describe("iOS CallKit audio coordination", () => {
+  it("keeps the new call's audio policy when an earlier CallKit hangup finishes late", async () => {
+    native.refuseCallKit = false;
+    const { callActions, startCallBridge, readCallView, gate } = await store();
+    startCallBridge();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    let finishDisconnect!: () => void;
+    native.disconnectImpl = () => new Promise<void>(resolve => { finishDisconnect = resolve; });
+    native.onNativeEnd({ uuid: "u1", by: "person" });
+    expect(readCallView().current).toBeNull();
+
+    native.dial.mockResolvedValue({
+      call: { id: "c2", uuid: "u2", companion: "segno", status: "active" }, url: "wss://mac", token: "t",
+    });
+    await callActions.dial("mac" as never, "segno", "Segno");
+    expect(readCallView().current?.call.id).toBe("c2");
+    finishDisconnect();
+    await vi.waitFor(() => expect(native.hangup).toHaveBeenCalledWith({ callId: "c1" }));
+    expect(gate.isCallAudioActive()).toBe(true);
+    expect(native.events.filter(event => event.startsWith("setupIOSAudio:"))).toEqual([
+      "setupIOSAudio:call", "setupIOSAudio:call",
+    ]);
+
+    native.disconnectImpl = async () => {};
+    native.onNativeEnd({ uuid: "u2", by: "person" });
+    await vi.waitFor(() => expect(native.hangup).toHaveBeenCalledWith({ callId: "c2" }));
+    expect(native.events.filter(event => event === "setupIOSAudio:default")).toHaveLength(1);
+    expect(gate.isCallAudioActive()).toBe(false);
+  });
+
   it("claims callAudioGate before CallKit starts and configures playAndRecord/voiceChat policy before connect", async () => {
     native.os = "ios";
     native.refuseCallKit = false;

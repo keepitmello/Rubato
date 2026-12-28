@@ -334,7 +334,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let room: Room | null = null;
 let dialing = false;
-let iosCallAudioPolicyActive = false;
+let iosCallAudioPolicyOwner: Room | null = null;
 let androidAudioSessionActive = false;
 let androidCallServiceActive = false;
 let androidAudioReady = false;
@@ -543,7 +543,7 @@ async function join(
     releaseCallAudio = releaseGate;
     if (Platform.OS === "ios") {
       setupIOSAudioManagement?.(false, iosCallAudioPolicy(callKit));
-      iosCallAudioPolicyActive = true;
+      iosCallAudioPolicyOwner = next;
     }
     if (Platform.OS === "android") {
       if (androidTeardown) {
@@ -626,10 +626,8 @@ async function leaveCall(reason: RubatoCallEndReason) {
   const ending = room;
   const stopAndroidAudio = androidAudioSessionActive;
   const stopAndroidService = androidCallServiceActive;
-  const restoreIosAudio = iosCallAudioPolicyActive;
   const releaseGate = releaseCallAudio;
   room = null;
-  iosCallAudioPolicyActive = false;
   androidAudioSessionActive = false;
   androidCallServiceActive = false;
   androidAudioReady = false;
@@ -658,7 +656,9 @@ async function leaveCall(reason: RubatoCallEndReason) {
   } else {
     await disconnected;
   }
-  if (restoreIosAudio && Platform.OS === "ios") {
+  // A quick redial can install its own policy before the previous disconnect settles.
+  if (ending && iosCallAudioPolicyOwner === ending) {
+    iosCallAudioPolicyOwner = null;
     setupIOSAudioManagement?.();
   }
   releaseGate?.();
