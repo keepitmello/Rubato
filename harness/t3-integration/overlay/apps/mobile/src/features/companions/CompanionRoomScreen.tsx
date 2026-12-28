@@ -875,6 +875,7 @@ function RoomBody(props: {
   const [initialDraft, setInitialDraft] = useState<ProposalDraft>();
   const [reviewId, setReviewId] = useState<string | null>(null);
   const review = proposals.find((proposal) => proposal.id === reviewId);
+  const proposalReviewOpen = review?.kind === "piece" && review.status !== "superseded";
   const [busyProposal, setBusyProposal] = useState<string | null>(null);
   const onProposal = useCallback(
     (proposal: Proposal, action: "open" | "apply" | "more" | "decline" | "again" | ProposalDecision, reason?: string) => {
@@ -1136,6 +1137,7 @@ function RoomBody(props: {
         companionId={props.companionId}
         state={reading}
         active={canRead}
+        proposalReviewOpen={proposalReviewOpen}
         items={items}
       />
       <GestureDetector gesture={timeDrag}>
@@ -1239,7 +1241,7 @@ function RoomBody(props: {
         placeholder={placeholder}
       />
       {modals}
-      {review?.kind === "piece" && review.status !== "superseded" ? (
+      {proposalReviewOpen ? (
         <ProposalReview key={review.id} proposal={review} name={props.companion?.title} busy={busyProposal !== null}
           initialDraft={initialDraft} onDraft={draft => drafts.current.set(review.id, draft)}
           onClose={() => setReviewId(null)} onDecide={decision => onProposal(review, decision)}
