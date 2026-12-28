@@ -37,7 +37,7 @@ env:
 jobs:
   warm-macos:
     name: Warm macOS (pnpm, Electron & CocoaPods/RN)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

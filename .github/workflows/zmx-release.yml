@@ -29,12 +29,12 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - runner: macos-15-arm64
+          - runner: macos-26
             machine: arm64
             platform: darwin-arm64
             target: aarch64-macos
             artifact: zmx-native-darwin-arm64
-          - runner: macos-15-intel
+          - runner: macos-26-intel
             machine: x86_64
             platform: darwin-x64
             target: x86_64-macos

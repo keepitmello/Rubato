@@ -16,8 +16,8 @@ test("Stage 9 CI and signed release verify the Hub npm lock independently of Bun
 
 test("zmx workflow builds and smokes each target on its explicit native runner", async () => {
   const workflow = await readFile(workflowPath, "utf8")
-  assert.match(workflow, /runner: macos-15-arm64\n\s+machine: arm64\n\s+platform: darwin-arm64\n\s+target: aarch64-macos/)
-  assert.match(workflow, /runner: macos-15-intel\n\s+machine: x86_64\n\s+platform: darwin-x64\n\s+target: x86_64-macos/)
+  assert.match(workflow, /runner: macos-26\n\s+machine: arm64\n\s+platform: darwin-arm64\n\s+target: aarch64-macos/)
+  assert.match(workflow, /runner: macos-26-intel\n\s+machine: x86_64\n\s+platform: darwin-x64\n\s+target: x86_64-macos/)
   const native = workflow.slice(workflow.indexOf("  build-smoke-native:"), workflow.indexOf("  combine-sign-release:"))
   assert.match(native, /runs-on: \$\{\{ matrix\.runner \}\}/)
   assert.match(native, /test "\$\(uname -m\)" = "\$EXPECTED_MACHINE"/)

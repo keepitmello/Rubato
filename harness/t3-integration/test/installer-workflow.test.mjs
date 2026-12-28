@@ -28,9 +28,9 @@ test("build-installer.yml: exists, defines macOS + Windows + non-latest publish 
   assert.match(yml, /skip_windows:/);
   assert.match(yml, /permissions:\s*\n\s*contents:\s*write/);
 
-  // macOS job: runs on macos-15, tests + builds + signs/notarizes + uploads Rubato-Installer.dmg
+  // macOS job: runs on macos-26, tests + builds + signs/notarizes + uploads Rubato-Installer.dmg
   assert.match(yml, /macos-installer:/);
-  assert.match(yml, /runs-on:\s*macos-15/);
+  assert.match(yml, /runs-on:\s*macos-26/);
   assert.match(yml, /build-macos-installer\.sh/);
   assert.match(yml, /CSC_LINK:\s*\$\{\{\s*secrets\.CSC_LINK\s*\}\}/);
   assert.match(yml, /CSC_KEY_PASSWORD:\s*\$\{\{\s*secrets\.CSC_KEY_PASSWORD\s*\}\}/);

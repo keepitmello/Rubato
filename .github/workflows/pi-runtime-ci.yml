@@ -131,7 +131,7 @@ jobs:
     # Release version-bump pushes trigger desktop-release on the same push; skip the
     # macOS PTY lane on Release commits so it never competes with release Apple runners.
     if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release v') }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
