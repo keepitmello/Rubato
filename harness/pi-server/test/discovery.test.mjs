@@ -3,8 +3,41 @@ import test from 'node:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { ensureProfileEngine, isConversationLaunch } from '../src/discovery.mjs';
+import { EventEmitter } from 'node:events';
+import { ensureProfileEngine, isConversationLaunch, socketAlive } from '../src/discovery.mjs';
+import { perfProfile } from '../../rubato-pi/src/perf-profile.mjs';
+import lockfile from 'proper-lockfile';
 import { serveProfile } from '../src/profile-server.mjs';
+
+test('slow boot keeps the owner heartbeat and tolerates delayed pipe connections', async t => {
+  for (const [platform, mode, stale, timeout] of [['win32', 'normal', 60000, 5000],
+    ['linux', 'constrained', 60000, 5000], ['darwin', 'normal', 30000, 3000]]) {
+    const profile = perfProfile({ platform, env: { RUBATO_PERF_PROFILE: mode } });
+    assert.equal(profile.ownerStaleMs, stale);
+    assert.equal(profile.socketTimeoutMs, timeout);
+  }
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-slow-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const lock = t.mock.method(lockfile, 'lock');
+  const server = await serveProfile({ agentDir: root, workerFactory() { throw new Error('unexpected worker'); } });
+  try {
+    const options = lock.mock.calls[0].arguments[1];
+    assert.equal(options.stale, perfProfile().ownerStaleMs);
+    assert.equal(options.update, 5000);
+  } finally { await server.close(); }
+  for (const timeoutMs of [undefined, 10]) {
+    const socket = new EventEmitter();
+    socket.destroy = t.mock.fn();
+    socket.setTimeout = (ms, expire) => {
+      assert.equal(ms, timeoutMs ?? perfProfile().socketTimeoutMs);
+      if (ms <= 1500) expire();
+      socket.emit('connect');
+      expire();
+    };
+    assert.equal(await socketAlive('pipe', { open: () => socket, timeoutMs }), timeoutMs === undefined);
+    assert.equal(socket.destroy.mock.callCount(), 1);
+  }
+});
 
 test('CLI maintenance remains one-shot; all conversation modes share the engine', () => {
   for (const args of [[], ['hello'], ['-p', 'hi'], ['--mode', 'rpc'], ['--mode', 'json'], ['--', '--help']]) assert.equal(isConversationLaunch(args), true);

@@ -172,6 +172,7 @@ export class SessionFiles {
   #rootMtimeNs = null;
   #rootFiles = new Set();
   #recordsByFile = new Map();
+  #byId = new Map();
   #lastRecords;
   #listingRevision = 0;
   constructor(root, { SessionManager, indexPath, saveIntervalMs = 30000, fullScanIntervalMs = 600000, onError = () => {} } = {}) {
@@ -303,10 +304,10 @@ export class SessionFiles {
    * `.jsonl` files changed, stats only those files. Falls back to a full scan on structural
    * changes or after `fullScanIntervalMs`.
    */
-  async poll({ full = false } = {}) {
+  async poll({ full = false, copy = true } = {}) {
     // A resolve/transcript call can consume watcher changes without publishing them.
     // Return the revision of the actual rows, not just whether this poll did work.
-    const result = changed => ({ changed, revision: this.#listingRevision, records: this.#lastRecords.map(r => ({ ...r })) });
+    const result = changed => ({ changed, revision: this.#listingRevision, records: copy ? this.#lastRecords.map(r => ({ ...r })) : undefined });
     if (this.#refreshing) {
       await this.#refreshing;
       return result(true);
@@ -417,10 +418,22 @@ export class SessionFiles {
     this.#scheduleSave();
     const sorted = [...this.#recordsByFile.values()].sort(newestFirst);
     this.#listingRevision++;
-    this.#lastRecords = sorted;
+    this.#indexRecords(sorted);
     return { changed: true, records: sorted };
   }
+  #indexRecords(sorted) {
+    this.#lastRecords = sorted;
+    this.#byId.clear();
+    for (const row of sorted) this.#byId.set(row.id, this.#byId.has(row.id) ? null : row);
+  }
   async #scan() {
+    // Events arriving while this pass awaits disk must survive for the next poll.
+    this.#dirtyFiles.clear();
+    this.#needsFullScan = false;
+    try { return await this.#scanRoot(); }
+    catch (error) { this.#needsFullScan = true; throw error; }
+  }
+  async #scanRoot() {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     const entries = await readdir(this.root, { withFileTypes: true });
     // A conversation's artifacts folder (`<name>-artifacts` beside `<name>.jsonl`) never holds a
@@ -465,14 +478,21 @@ export class SessionFiles {
     const sorted = result.sort(newestFirst);
     this.#recordsByFile = new Map(sorted.map((item) => [item.file, item]));
     if (sorted.length !== this.#lastRecords?.length || sorted.some((row, i) => row !== this.#lastRecords[i])) this.#listingRevision++;
-    this.#lastRecords = sorted;
-    this.#dirtyFiles.clear();
-    this.#needsFullScan = false;
+    this.#indexRecords(sorted);
     this.#lastFullScanAt = Date.now();
     return sorted;
   }
   async resolve(id) {
     if (typeof id !== 'string' || !id) throw new SessionNotFoundError();
+    if (this.#watching) {
+      await this.poll({ copy: false });
+      const known = this.#byId.get(id);
+      if (known) {
+        const info = await stat(known.file, { bigint: true }).catch(() => null);
+        if (info && this.#cache.get(known.file)?.key === fingerprint(info) &&
+            await realpath(known.file).catch(() => null) === known.file) return { ...known };
+      }
+    }
     const matches = (await this.list()).filter((session) => session.id === id);
     if (!matches.length) throw new SessionNotFoundError();
     if (matches.length !== 1) throw new SessionAmbiguousError();

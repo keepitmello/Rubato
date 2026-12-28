@@ -177,7 +177,7 @@ it("keeps emergency Stop live without a renderer, includes queued jobs and unreg
     start("a");
     const handle = attachRubatoResidency(window, { ...f.electron, globalShortcut: { register, unregister } },
       { platform: "darwin", desktopRegistry: root, iconPath: "/test", checkForUpdates() {} });
-    expect(register).toHaveBeenCalledWith("Control+Shift+P", expect.any(Function));
+    await vi.waitFor(() => expect(register).toHaveBeenCalledWith("Control+Shift+P", expect.any(Function)));
     window.destroyed = true;
     start("b");
     await vi.waitFor(() => expect(f.trays[0]?.tooltip).toContain("(2)"));
@@ -210,7 +210,7 @@ it("retains Korean emergency Stop for a crashed worker until the surviving provi
     const app = Object.assign(f.electron.app, { getLocale: () => "ko-KR" });
     attachRubatoResidency(new FakeWindow(), { ...f.electron, app, globalShortcut: { register, unregister } },
       { platform: "darwin", desktopRegistry: root, iconPath: "/test", checkForUpdates() {}, reconcileOrphan: reconcile });
-    expect(f.trays[0]?.tooltip).toContain(RUBATO_TRAY_LABELS.ko.stop);
+    await vi.waitFor(() => expect(f.trays[0]?.tooltip).toContain(RUBATO_TRAY_LABELS.ko.stop));
     expect(reconcile).toHaveBeenCalledWith(join(root, ".."), session, false, worker);
     await Promise.resolve();
     register.mock.calls[0]![1]();
@@ -218,6 +218,28 @@ it("retains Korean emergency Stop for a crashed worker until the surviving provi
     expect(reconcile).toHaveBeenCalledWith(join(root, ".."), session, true, worker);
     expect(existsSync(file)).toBe(false);
   } finally {
+    resetRubatoTrayForTest();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("watches an empty registry without a one-second poll and finds the first arriving job", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-idle-tray-"));
+  const f = fakeElectron();
+  const register = vi.fn(() => true), unregister = vi.fn();
+  const interval = vi.spyOn(globalThis, "setInterval");
+  try {
+    attachRubatoResidency(new FakeWindow(), { ...f.electron, globalShortcut: { register, unregister } },
+      { platform: "win32", desktopRegistry: root, iconPath: "/test", checkForUpdates() {} });
+    expect(interval.mock.calls.some(([, delay]) => delay === 1000)).toBe(false);
+    expect(register).not.toHaveBeenCalled();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    writeFileSync(join(root, `rubato-${"a".repeat(32)}.json`), JSON.stringify({ pid: process.pid }));
+    await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+    resetRubatoTrayForTest();
+    expect(unregister).toHaveBeenCalledTimes(1);
+  } finally {
+    interval.mockRestore();
     resetRubatoTrayForTest();
     rmSync(root, { recursive: true, force: true });
   }

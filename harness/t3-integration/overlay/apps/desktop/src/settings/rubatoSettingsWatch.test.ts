@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -65,6 +65,33 @@ it("refreshes two open windows across disk and server replacements without stale
   } finally {
     stop();
     vi.unstubAllGlobals();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+it("coalesces symlink-target replacements without observing unrelated siblings", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rubato-linked-"));
+  const target = join(dir, "target.json"), link = join(dir, "client-settings.json");
+  let stop = () => {};
+  try {
+    await writeFile(target, "one");
+    await symlink(target, link);
+    const refresh = vi.fn(async () => {});
+    stop = watchSettingsFile(link, refresh);
+    await writeFile(join(dir, "unrelated"), "other");
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(refresh).not.toHaveBeenCalled();
+    await writeFile(target + ".tmp", "two");
+    await rename(target + ".tmp", target);
+    await writeFile(target, "three");
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    stop();
+    await writeFile(target, "after");
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  } finally {
+    stop();
     await rm(dir, { recursive: true, force: true });
   }
 });

@@ -19,6 +19,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { setImmediate as yieldToLoop } from "node:timers/promises";
 import * as NodeZlib from "node:zlib";
 
 export const BUNDLE_DIR_ENV = "RUBATO_BUNDLE_DIR";
@@ -33,6 +34,11 @@ export interface FileDigestMeta {
   readonly size: number;
   readonly mtimeMs?: number;
   readonly ctimeMs?: number;
+  readonly birthtimeMs?: number;
+  // NTFS file references are 64-bit. JSON numbers cannot represent every ID.
+  readonly dev?: string;
+  readonly ino?: string;
+  readonly nlink?: number;
   readonly sha256: string;
 }
 
@@ -195,9 +201,57 @@ const delay = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolv
 
 const TRANSIENT = new Set(["EBUSY", "EPERM", "EACCES", "ENOTEMPTY", "EMFILE", "ENFILE"]);
 
-/** fs.rm with Windows' antivirus and indexer locks in mind. */
+async function retryRemoval<T>(operation: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try { return await operation(); }
+    catch (error) {
+      if (attempt > 6 || !TRANSIENT.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      await delay(200 * attempt);
+    }
+  }
+}
+
+export interface RemovalBudget {
+  readonly now?: () => number;
+  readonly batchSize?: number;
+  readonly paceMs?: number;
+  readonly pause?: (ms: number) => Promise<void>;
+}
+
+/** Windows fs.rm recursively queues every sibling. Walk post-order with one
+ * outstanding operation instead, sharing the budget across retired trees. */
+export function treeRemover(platform = process.platform, budget: RemovalBudget = {}) {
+  if (platform !== "win32") return (target: string) =>
+    NodeFSP.rm(target, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
+  const { batchSize = 128, paceMs = 8, pause = delay, now = () => performance.now() } = budget;
+  let count = 0, sliceStart = now();
+  async function visit(at: string, entry?: NodeFS.Dirent): Promise<void> {
+    // Explicit batches are deterministic. Otherwise bound both the number
+    // of operations on fast disks and elapsed work on slow disks.
+    if (paceMs && (count >= batchSize || (budget.batchSize === undefined && now() - sliceStart >= 16))) {
+      await pause(paceMs);
+      count = 0;
+      sliceStart = now();
+    }
+    count++;
+    try {
+      // A directory may have become a junction while the traversal was paused.
+      const item = entry && (entry.isFile() || entry.isSymbolicLink()) ? entry : await retryRemoval(() => NodeFSP.lstat(at));
+      const directory = item.isDirectory() && !item.isSymbolicLink();
+      if (directory) {
+        const children = await retryRemoval(() => NodeFSP.readdir(at, { withFileTypes: true }));
+        for (const child of children) await visit(NodePath.join(at, child.name), child);
+      }
+      await retryRemoval(() => directory ? NodeFSP.rmdir(at) : NodeFSP.unlink(at));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  return visit;
+}
+
 export async function removeTree(target: string): Promise<void> {
-  await NodeFSP.rm(target, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
+  await treeRemover()(target);
 }
 
 /** A rename that waits out short-lived Windows locks (antivirus scanning fresh files). */
@@ -325,6 +379,20 @@ const inside = (root: string, target: string): boolean => {
   return rel === "" || (!rel.startsWith("..") && !NodePath.isAbsolute(rel));
 };
 
+export function unpackBudget(platform: NodeJS.Platform = process.platform, env = process.env,
+  cores = NodeOS.availableParallelism(), memory = NodeOS.totalmem()) {
+  const low = cores <= 4 || memory <= 8 * 1024 ** 3;
+  const windows = platform === "win32";
+  const setting = (value: string | undefined, min: number, max: number, fallback: number) =>
+    value && /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max ? Number(value) : fallback;
+  return {
+    concurrency: setting(env.RUBATO_UNPACK_CONCURRENCY, 1, 16, windows ? (low ? 2 : 4) : 16),
+    paceMs: setting(env.RUBATO_UNPACK_PACE_MS, 0, 1000, windows ? (low ? 8 : 2) : 0),
+    burst: windows && low ? 16 : 32,
+    sliceMs: windows ? (low ? 25 : 15) : 40,
+  };
+}
+
 // Keep in step with validate-stage.mjs. Electron cannot load a validator from the
 // runtime it is still extracting. Signing changes native binary hashes after staging.
 const STAGE_RECEIPT = "engine/pi/rubato-pi-stage.json";
@@ -384,22 +452,39 @@ export async function verifyUnpackedStageIntegrity(bundleDir: string, expectedRe
   };
   // Keep the libuv pool busy without opening hundreds of files at once. Drain
   // each batch even on failure before Windows attempts to retire the folder.
-  for (let i = 0; i < entries.length; i += 16) {
-    const results = await Promise.allSettled(entries.slice(i, i + 16).map(verify));
+  const { concurrency } = unpackBudget();
+  for (let i = 0; i < entries.length; i += concurrency) {
+    if (i > 0) await yieldToLoop();
+    const results = await Promise.allSettled(entries.slice(i, i + concurrency).map(verify));
     for (const result of results) if (result.status === "rejected") throw result.reason;
   }
 }
 
-// mtime alone can be restored by copy tools. Also require the filesystem change
-// timestamp, or check the actual bytes (including all pre-upgrade indexes).
-async function linkVerifiedDonor(source: string, at: string, meta: FileDigestMeta): Promise<boolean> {
+function fileIdentity(st: NodeFS.BigIntStats) {
+  const ms = (ns: bigint) => Number(ns / 1_000_000n) + Number(ns % 1_000_000n) / 1e6;
+  return { dev: String(st.dev), ino: String(st.ino), nlink: Number(st.nlink),
+    mtimeMs: ms(st.mtimeNs), ctimeMs: ms(st.ctimeNs), birthtimeMs: ms(st.birthtimeNs) };
+}
+
+// Retiring a sibling runtime advances NTFS change time without modifying the
+// surviving data. Require a real link-count drop, not just a restored mtime.
+export function donorIdentityMatches(meta: FileDigestMeta, st: NodeFS.BigIntStats, platform = process.platform) {
+  const current = fileIdentity(st);
+  if (!st.isFile() || st.size !== BigInt(meta.size) || st.ino <= 0n || st.dev <= 0n || current.birthtimeMs <= 0 ||
+      meta.dev !== current.dev || meta.ino !== current.ino || meta.birthtimeMs !== current.birthtimeMs ||
+      meta.mtimeMs !== current.mtimeMs || typeof meta.ctimeMs !== "number" || meta.ctimeMs <= 0) return false;
+  return meta.ctimeMs === current.ctimeMs || (platform === "win32" && current.ctimeMs > meta.ctimeMs &&
+    typeof meta.nlink === "number" && current.nlink < meta.nlink);
+}
+
+async function linkVerifiedDonor(source: string, at: string, meta: FileDigestMeta, stats: ExtractStats): Promise<boolean> {
   try {
-    const st = await NodeFSP.lstat(source);
-    if (!st.isFile() || st.size !== meta.size) return false;
-    if (meta.mtimeMs !== st.mtimeMs || meta.ctimeMs !== st.ctimeMs) {
+    const st = await NodeFSP.lstat(source, { bigint: true });
+    if (!st.isFile() || st.size !== BigInt(meta.size)) return false;
+    if (!donorIdentityMatches(meta, st)) {
+      stats.donorRehashBytes = (stats.donorRehashBytes ?? 0) + meta.size;
       const hash = NodeCrypto.createHash("sha256");
-      // Removing the previous runtime changes ctime on every surviving NTFS
-      // hardlink. Do not allocate a ReadStream for each tiny module.
+      // Legacy indexes and uncertain identities still require the actual bytes.
       if (meta.size <= 1024 * 1024) hash.update(await NodeFSP.readFile(source));
       else for await (const chunk of NodeFS.createReadStream(source)) hash.update(chunk);
       if (hash.digest("hex") !== meta.sha256) return false;
@@ -409,7 +494,7 @@ async function linkVerifiedDonor(source: string, at: string, meta: FileDigestMet
   } catch { return false; } // Missing, locked or cross-volume: write the archive bytes.
 }
 
-export interface ExtractStats { files: number; directories: number; links: number; bytes: number; hardlinked?: number }
+export interface ExtractStats { files: number; directories: number; links: number; bytes: number; hardlinked?: number; donorRehashBytes?: number }
 
 export interface DonorRuntime {
   readonly dir: string;
@@ -423,6 +508,10 @@ export interface ExtractOptions {
   readonly smallFileBytes?: number;
   /** Parallel small-file writes. */
   readonly concurrency?: number;
+  readonly budget?: ReturnType<typeof unpackBudget> & {
+    readonly now?: () => number;
+    readonly pause?: (ms: number) => Promise<void>;
+  };
   /** Previous unpacked runtime whose unchanged files may be hardlinked instead of rewritten. */
   readonly donor?: DonorRuntime | null;
   /** Optional SHA-256 index for large files (> smallFileBytes) from rubato-bundle.json. */
@@ -437,15 +526,36 @@ export interface ExtractOptions {
  */
 export async function extractTar(source: AsyncIterable<Buffer>, root: string, options: ExtractOptions = {}): Promise<ExtractStats> {
   const smallFileBytes = options.smallFileBytes ?? 1024 * 1024;
-  const concurrency = options.concurrency ?? 16;
+  const { paceMs, burst, sliceMs, concurrency: defaultConcurrency } = options.budget ?? unpackBudget();
+  const now = options.budget?.now ?? (() => performance.now());
+  const pause = options.budget?.pause ?? delay;
+  const concurrency = options.concurrency ?? defaultConcurrency;
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new RangeError("Invalid unpack concurrency");
+  // Windows can round even a 2 ms timeout up to a whole 15.6 ms tick.
+  // Charge only completed writes, never archive reads, links or directories.
+  // Concurrent small writes share one cooldown rather than sleeping per file.
+  let burstFiles = 0, burstBytes = 0, sliceStart = now();
+  let cooldown: Promise<void> | undefined;
+  function wrote(bytes: number, files: number) {
+    if (!paceMs || cooldown) return cooldown;
+    burstFiles += files;
+    burstBytes += bytes;
+    if ((burstFiles < burst && burstBytes < 2 * 1024 * 1024) || now() - sliceStart < sliceMs) return;
+    cooldown = pause(paceMs).then(() => {
+      burstFiles = burstBytes = 0;
+      sliceStart = now();
+      cooldown = undefined;
+    });
+    return cooldown;
+  }
   const posix = process.platform !== "win32";
   const donor = options.donor ?? null;
   const largeFileDigests = options.largeFileDigests;
   const onFileDigest = options.onFileDigest;
   const record = async (relative: string, at: string, size: number, sha256: string) => {
     if (!onFileDigest) return;
-    const { mtimeMs, ctimeMs } = await NodeFSP.stat(at);
-    onFileDigest(relative, { size, sha256, mtimeMs, ctimeMs });
+    const st = await NodeFSP.stat(at, { bigint: true });
+    onFileDigest(relative, { size, sha256, ...fileIdentity(st) });
   };
   const stats: ExtractStats = { files: 0, directories: 0, links: 0, bytes: 0, hardlinked: 0 };
   const made = new Set<string>([root]);
@@ -523,6 +633,7 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
   let globalPax = new Map<string, string>();
   let gnuLongName: string | null = null;
   let gnuLongLink: string | null = null;
+  let entries = 0;
 
   for (;;) {
     if (!(await fill(BLOCK))) {
@@ -571,6 +682,7 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
     }
     if (mode === 0) mode = type === "5" ? 0o755 : 0o644;
 
+    if (++entries % 64 === 0) await yieldToLoop();
     const relative = safeEntryPath(name);
     const at = relative === "" ? root : NodePath.join(root, ...relative.split("/"));
     if (!inside(root, at)) throw new BundleArchiveError("corrupt", `unsafe path in archive: ${JSON.stringify(name)}`);
@@ -586,6 +698,9 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
       await ensureDir(NodePath.dirname(at));
       const fileMode = posix ? mode & 0o777 : undefined;
       if (size <= smallFileBytes) {
+        // Acquire a slot before buffering: at most concurrency × 1 MiB of
+        // retained small-file payloads, including the file being assembled.
+        await drainTo(concurrency - 1);
         const pieces: Buffer[] = [];
         await pipeData(size, (piece) => { pieces.push(Buffer.from(piece)); });
         const data = pieces.length === 1 ? pieces[0]! : Buffer.concat(pieces, size);
@@ -594,12 +709,13 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
         const donorPath = donor && donorMeta && donorMeta.size === size && donorMeta.sha256 === digest
           ? NodePath.join(donor.dir, ...relative.split("/"))
           : null;
-        await drainTo(concurrency - 1);
         track((async () => {
-          if (donorPath && donorMeta && await linkVerifiedDonor(donorPath, at, donorMeta)) {
+          if (donorPath && donorMeta && await linkVerifiedDonor(donorPath, at, donorMeta, stats)) {
             stats.hardlinked = (stats.hardlinked ?? 0) + 1;
           } else {
+            if (cooldown) await cooldown;
             await NodeFSP.writeFile(at, data, fileMode === undefined ? undefined : { mode: fileMode });
+            await wrote(size, 1);
           }
           if (digest) await record(relative, at, size, digest);
           entryFinished("file", size);
@@ -609,7 +725,7 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
         const donorMeta = donor?.files[relative];
         if (donor && expectedLarge && donorMeta && expectedLarge.size === size && donorMeta.size === size &&
             expectedLarge.sha256 === donorMeta.sha256 &&
-            await linkVerifiedDonor(NodePath.join(donor.dir, relative), at, donorMeta)) {
+            await linkVerifiedDonor(NodePath.join(donor.dir, relative), at, donorMeta, stats)) {
           const fileHash = NodeCrypto.createHash("sha256");
           await pipeData(size, (piece) => { fileHash.update(piece); });
           const actualDigest = fileHash.digest("hex");
@@ -621,13 +737,17 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
           entryFinished("file", size);
         } else {
           const fileHash = onFileDigest ? NodeCrypto.createHash("sha256") : null;
+          if (cooldown) await cooldown;
           const handle = await NodeFSP.open(at, "w", fileMode);
           try {
             await pipeData(size, async (piece) => {
               fileHash?.update(piece);
+              if (cooldown) await cooldown;
               for (let offset = 0; offset < piece.length;) offset += (await handle.write(piece, offset)).bytesWritten;
+              await wrote(piece.length, 0);
             });
           } finally { await handle.close(); }
+          await wrote(0, 1);
           if (fileHash) await record(relative, at, size, fileHash.digest("hex"));
           entryFinished("file", size);
         }
@@ -851,7 +971,8 @@ export async function unpackArchivedBundle(
     await NodeFSP.writeFile(NodePath.join(staging, FILE_INDEX), `${JSON.stringify({ schema: 1, files: fileDigests })}\n`);
     await NodeFSP.writeFile(NodePath.join(staging, READY_MARKER), `${JSON.stringify({
       schema: 1, sha256: manifest.sha256, version: manifest.version, commit: manifest.commit,
-      files: stats.files, bytes: stats.bytes, hardlinked: stats.hardlinked ?? 0, unpackedAt: new Date(deps.now()).toISOString(),
+      files: stats.files, bytes: stats.bytes, hardlinked: stats.hardlinked ?? 0,
+      donorRehashBytes: stats.donorRehashBytes ?? 0, unpackedAt: new Date(deps.now()).toISOString(),
     }, null, 2)}\n`);
     const trash = NodeFS.existsSync(bundleDir) ? NodePath.join(baseDir, `.trash-${hash}-${deps.pid}-${deps.now()}`) : null;
     for (;;) {

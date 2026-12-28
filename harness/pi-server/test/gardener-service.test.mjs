@@ -186,6 +186,8 @@ test('without Segno or a coding UI, the resident runs the real due CLI and consu
     },
   });
   t.after(() => service.close());
+  assert.equal(jobs.length, 0);
+  await service.check(); // An explicit check bypasses the automatic startup delay.
   await spawned.promise;
   assert.equal(jobs[0].flag, '--due');
   const project = await jobs[0].done;
@@ -195,6 +197,7 @@ test('without Segno or a coding UI, the resident runs the real due CLI and consu
   await put(terms, JSON.stringify({ term: 'Metrum', quote }));
   assert.equal(forwardDictationTerms(terms, { env, runId: 'night', typedTurns: [quote] }), 1);
   await service.check();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(jobs[1].flag, '--user-due');
   const user = await jobs[1].done;
   assert.equal(user.code, 0, user.error);
@@ -208,4 +211,30 @@ test('without Segno or a coding UI, the resident runs the real due CLI and consu
   const previous = await inboxStamp(env);
   await put(path.join(runtime, 'dictation-corrections.jsonl'), '{"from":"x","to":"y"}\n');
   assert.notEqual(await inboxStamp(env), previous);
+});
+
+test('automatic maintenance waits for the profile delay and never overlaps memory CLI children', async t => {
+  const { EventEmitter } = await import('node:events');
+  const { perfProfile } = await import('../../rubato-pi/src/perf-profile.mjs');
+  const home = await mkdtemp(path.join(tmpdir(), 'rb-garden-start-'));
+  const env = { HOME: home, USERPROFILE: home, PATH: process.env.PATH, RUBATO_PERF_PROFILE: 'constrained' };
+  const children = [], failures = [];
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const service = start({ env, agentDir: home, signal: new AbortController().signal,
+    host: { dreamHomes: () => ['companion-dream', 'companion-dream:other'], checkDreamHome: () => {} },
+    onError: error => failures.push(error),
+    spawn: () => { const child = new EventEmitter(); children.push(child); return child; } });
+  t.after(async () => { service.close(); await rm(home, { recursive: true, force: true }); });
+  const drain = async () => { for (let n = 0; n < 5; n++) await new Promise(resolve => setImmediate(resolve)); };
+  t.mock.timers.tick(perfProfile({ env }).gardenerDelayMs - 1);
+  await drain(); assert.equal(children.length, 0);
+  t.mock.timers.tick(1);
+  await drain(); assert.deepEqual(failures, []); assert.equal(children.length, 1);
+  await service.check(); await drain(); assert.equal(children.length, 1);
+  children[0].emit('exit', 0);
+  await drain(); assert.equal(children.length, 2);
+  children[1].emit('exit', 0);
+  await drain(); assert.equal(children.length, 3);
+  children[2].emit('exit', 0);
+  await drain(); assert.deepEqual(failures, []);
 });

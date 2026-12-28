@@ -4,12 +4,13 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   BUNDLE_DIR_ENV,
   BundleArchiveError,
   extractTar,
+  donorIdentityMatches, unpackBudget,
   FILE_INDEX,
   verifyUnpackedStageIntegrity,
   isReadyBundleDir,
@@ -21,6 +22,7 @@ import {
   STALE_LOCK_MS,
   unpackArchivedBundle,
   type ArchivedBundlePlan,
+  type FileDigestMeta,
   type UnpackProgress,
   type UnpackUi,
 } from "./RubatoBundleUnpack.ts";
@@ -491,6 +493,7 @@ describe("sealed runtime recovery", () => {
     NodeFS.writeFileSync(NodePath.join(donor, FILE_INDEX), JSON.stringify({ schema: 1, files: { [name]: meta } }));
     await unpackArchivedBundle({ ...plan, manifest: { ...plan.manifest, largeFiles: { [name]: meta } } });
     expect(NodeFS.readFileSync(NodePath.join(f.target, name)).equals(BIG)).toBe(true);
+    expect(JSON.parse(NodeFS.readFileSync(NodePath.join(f.target, READY_MARKER), "utf8")).donorRehashBytes).toBe(BIG.length);
     expect(JSON.parse(NodeFS.readFileSync(NodePath.join(f.target, READY_MARKER), "utf8")).hardlinked).toBe(0);
   });
 
@@ -557,5 +560,98 @@ describe("sealed runtime recovery", () => {
     const f = fixture(sealedEntries().map((entry) => entry.name === worker ? { ...entry, data: "oops" } : entry));
     await expect(unpackArchivedBundle(f.unpackPlan())).rejects.toMatchObject({ kind: "corrupt", message: expect.stringContaining("hash mismatch") });
     expect(NodeFS.existsSync(f.target)).toBe(false);
+  });
+});
+
+describe("Windows unpack budget and donor identity", () => {
+  it("accepts a retired NTFS sibling, not a changed timestamp, replacement or legacy index", async () => {
+    const f = fixture([{ name: "bundle.json", data: "{}" }]);
+    const plan = f.unpackPlan();
+    await unpackArchivedBundle(plan);
+    const donor = NodePath.join(f.base, "aaaaaaaaaaaa");
+    NodeFS.renameSync(f.target, donor);
+    await unpackArchivedBundle(plan);
+    const meta = JSON.parse(NodeFS.readFileSync(NodePath.join(f.target, FILE_INDEX), "utf8")).files["bundle.json"];
+    expect(meta.nlink).toBe(2);
+    expect(JSON.parse(NodeFS.readFileSync(NodePath.join(f.target, READY_MARKER), "utf8")).donorRehashBytes).toBe(0);
+    NodeFS.rmSync(donor, { recursive: true });
+    const file = NodePath.join(f.target, "bundle.json");
+    const st = NodeFS.statSync(file, { bigint: true });
+    const retired = { ...meta, ctimeMs: meta.ctimeMs - 100 };
+    expect(donorIdentityMatches(retired, st, "win32")).toBe(true);
+    expect(donorIdentityMatches(retired, st, "darwin")).toBe(false);
+    for (const change of [{ ino: undefined }, { dev: "0" }, { ino: "1" }, { size: 1 }, { mtimeMs: 1 },
+      { birthtimeMs: 1 }, { ctimeMs: meta.ctimeMs + 10000 }, { nlink: 1 }]) {
+      expect(donorIdentityMatches({ ...retired, ...change }, st, "win32")).toBe(false);
+    }
+    NodeFS.writeFileSync(file, "xx");
+    NodeFS.renameSync(f.target, donor);
+    await unpackArchivedBundle(plan);
+    expect(NodeFS.readFileSync(file, "utf8")).toBe("{}");
+  });
+
+  it("limits low-spec bursts and yields between them, with deterministic overrides", async () => {
+    const low = unpackBudget("win32", {}, 2, 16 * 1024 ** 3);
+    expect(low.concurrency).toBe(2);
+    expect(unpackBudget("win32", {}, 16, 8 * 1024 ** 3)).toEqual(low);
+    expect(unpackBudget("win32", { RUBATO_UNPACK_CONCURRENCY: "0", RUBATO_UNPACK_PACE_MS: "-1" }, 2)).toEqual(low);
+    expect(unpackBudget("win32", { RUBATO_UNPACK_CONCURRENCY: "6", RUBATO_UNPACK_PACE_MS: "0" })).toMatchObject({ concurrency: 6, paceMs: 0 });
+    const f = fixture([]);
+    const pauses: number[] = [];
+    const entries = Array.from({ length: low.burst + 1 }, (_, i) => ({ name: `file-${i}`, data: "ok" }));
+    let elapsed = 0;
+    const result = await extractTar((async function* () { yield tarOf(entries); })(), f.root, {
+      concurrency: 1,
+      budget: { ...low, now: () => elapsed, pause: async (ms) => { pauses.push(ms); } },
+      onEntry: ({ files }) => {
+        if (files === low.burst) { expect(pauses).toEqual([]); elapsed = low.sliceMs; }
+      },
+    });
+    expect(pauses).toEqual([low.paceMs]);
+    expect(result.files).toBe(entries.length);
+  });
+
+  it("verifies multiple batches without spending any write-pacing timer ticks", async () => {
+    const entries = sealedEntries();
+    const stage = entries.find((entry) => entry.name.endsWith("rubato-pi-stage.json"))!;
+    const receipt = JSON.parse(String(stage.data));
+    for (let i = 0; i < 40; i++) {
+      const path = `module-${i}.js`;
+      entries.push({ name: `engine/pi/${path}`, data: "ok" });
+      receipt.addedFiles.push({ path, sha256: NodeCrypto.createHash("sha256").update("ok").digest("hex") });
+    }
+    stage.data = JSON.stringify(receipt);
+    const f = fixture(entries);
+    await unpackArchivedBundle(f.unpackPlan());
+    vi.stubEnv("RUBATO_UNPACK_CONCURRENCY", "2");
+    vi.stubEnv("RUBATO_UNPACK_PACE_MS", "71");
+    const timer = vi.spyOn(globalThis, "setTimeout");
+    try {
+      await verifyUnpackedStageIntegrity(f.target);
+      expect(timer.mock.calls.some(([, ms]) => ms === 71)).toBe(false);
+    } finally { timer.mockRestore(); vi.unstubAllEnvs(); }
+  });
+
+  it("paces large writes but never sleeps for directories or small and streaming donor hits", async () => {
+    const f = fixture([]);
+    const copied = NodePath.join(f.root, "copied");
+    NodeFS.mkdirSync(copied);
+    const entries: Entry[] = [
+      ...Array.from({ length: 64 }, (_, i): Entry => ({ name: `dir-${i}`, type: "5" })),
+      ...Array.from({ length: 64 }, (_, i) => ({ name: `item-${i}`, data: "hello" })),
+      { name: "large", data: Buffer.alloc(3 * 1024 * 1024) },
+    ];
+    const source = async function* () { yield tarOf(entries); };
+    const low = unpackBudget("win32", {}, 2);
+    let elapsed = 0;
+    const pauses: number[] = [];
+    const budget = { ...low, now: () => (elapsed += low.sliceMs), pause: async (ms: number) => { pauses.push(ms); } };
+    const files: Record<string, FileDigestMeta> = {};
+    await extractTar(source(), f.resources, { budget, concurrency: 1, onFileDigest: (name, meta) => { files[name] = meta; } });
+    expect(pauses).toEqual(Array(64 / low.burst + 1).fill(low.paceMs));
+    pauses.length = 0;
+    const result = await extractTar(source(), copied, { budget, donor: { dir: f.resources, files }, largeFileDigests: files });
+    expect(result.hardlinked).toBe(65);
+    expect(pauses).toEqual([]);
   });
 });

@@ -22,11 +22,11 @@
 // (engine-selection.mjs), RUBATO_ENGINE_DIR (engine-paths.mjs), RUBATO_PROMPTS_DIR
 // (system-prompt.mjs). Importing this module has no side effects.
 import { existsSync, readFileSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir, userInfo } from "node:os";
+import { chmod, copyFile, cp, link, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { availableParallelism, homedir, totalmem, userInfo } from "node:os";
 import { dirname, isAbsolute, join, posix as posixPath, relative, resolve, win32 as win32Path } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 export const BUNDLE_DIR_ENV = "RUBATO_BUNDLE_DIR";
 /** `app` when the desktop app owns the engine: nothing else starts one (pi-server discovery.mjs). */
@@ -286,6 +286,7 @@ async function readJson(file) {
   try { return JSON.parse(await readFile(file, "utf8")); } catch { return null; }
 }
 
+export const ASSET_HASH_FILE = ".rubato-asset-hashes.json";
 const MANAGED_SKILL_MARKER = ".rubato-managed.json";
 
 const inside = (parent, child, platform = process.platform) => {
@@ -294,6 +295,84 @@ const inside = (parent, child, platform = process.platform) => {
   const rel = relative(a, b);
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 };
+
+/** Computed when staging Windows, not by opening every asset on each update.
+ * Older bundles without an index compute it once when the version changes. */
+export async function bundledAssetHashes(harnessDir) {
+  const hashes = {};
+  async function walk(rel) {
+    const at = join(harnessDir, rel);
+    const entries = await readdir(at, { withFileTypes: true });
+    for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+      const file = `${rel}/${entry.name}`;
+      if (entry.isDirectory()) await walk(file);
+      else hashes[file] = createHash("sha256").update(await readFile(join(harnessDir, file))).digest("hex");
+    }
+  }
+  for (const rel of ["prompts", "skills"]) if (existsSync(join(harnessDir, rel))) await walk(rel);
+  return hashes;
+}
+
+function skillFingerprints(hashes) {
+  const grouped = new Map();
+  for (const [file, digest] of Object.entries(hashes ?? {})) {
+    const [kind, name] = file.split("/");
+    if (kind !== "skills") continue;
+    if (!grouped.has(name)) grouped.set(name, createHash("sha256"));
+    grouped.get(name).update(JSON.stringify([file, digest]));
+  }
+  return new Map([...grouped].map(([name, hash]) => [name, hash.digest("hex")]));
+}
+
+async function renameAsset(from, to, platform) {
+  for (let attempt = 0; ; attempt++) {
+    try { await rename(from, to); return; }
+    catch (error) {
+      if (platform !== "win32" || attempt >= 6 || !["EBUSY", "EPERM", "EACCES"].includes(error.code)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+    }
+  }
+}
+
+// Publish complete directories only. If the second rename fails, retry
+// restoration too; keep the retired copy if restoration itself is blocked.
+async function publishDirectory(stage, destination, replace, platform) {
+  const previous = `${stage}.previous`;
+  if (replace) await renameAsset(destination, previous, platform);
+  try { await renameAsset(stage, destination, platform); }
+  catch (error) {
+    if (replace) {
+      try { await renameAsset(previous, destination, platform); }
+      catch (rollback) { throw new AggregateError([error, rollback], `Could not restore ${destination} from ${previous}`); }
+    }
+    throw error;
+  }
+  // Once published, an AV lock on the retired copy must not prevent the
+  // remaining skills, receipt and CLI shims from being installed.
+  if (replace) await rm(previous, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 }).catch(() => {});
+}
+
+// Use real source paths rather than taking filenames from an on-disk receipt.
+// Linking within the private staging area keeps the generation swap atomic
+// without copying unchanged data. Never share inodes with user-facing skills.
+async function stageAssets(harnessDir, current, stage, hashes, previous) {
+  async function walk(rel) {
+    await mkdir(join(stage, rel), { recursive: true });
+    for (const entry of await readdir(join(harnessDir, rel), { withFileTypes: true })) {
+      const file = `${rel}/${entry.name}`;
+      if (entry.isDirectory()) { await walk(file); continue; }
+      const dest = join(stage, file);
+      if (hashes[file] && hashes[file] === previous?.[file]) {
+        try {
+          const old = join(current, file);
+          if ((await lstat(old)).isFile()) { await link(old, dest); continue; }
+        } catch { /* Missing or locked: fall back to the release payload. */ }
+      }
+      await copyFile(join(harnessDir, file), dest);
+    }
+  }
+  for (const name of ["prompts", "skills"]) if (existsSync(join(harnessDir, name))) await walk(name);
+}
 
 /**
  * Links ~/.agents/skills/<name> to the synced copy of each bundled skill. A name the person (or a
@@ -305,7 +384,7 @@ const inside = (parent, child, platform = process.platform) => {
  * Windows copies each managed skill directory with a `.rubato-managed.json` marker (migrating any
  * legacy Rubato junction in place) while still preserving user-owned skill directories untouched.
  */
-async function linkSkills({ skillsDir, agentsSkillsDir, managedRoot, platform, fingerprint = null }) {
+async function linkSkills({ skillsDir, agentsSkillsDir, managedRoot, platform, fingerprint = null, hashes }) {
   let names = [];
   try { names = (await readdir(skillsDir, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name); }
   catch { return { linked: [], kept: [] }; }
@@ -313,38 +392,40 @@ async function linkSkills({ skillsDir, agentsSkillsDir, managedRoot, platform, f
   const linked = [];
   const kept = [];
   const sorted = names.sort();
+  const fingerprints = skillFingerprints(hashes);
   const syncOne = async (name) => {
     const target = join(skillsDir, name);
     const at = join(agentsSkillsDir, name);
     let info = null;
     try { info = await lstat(at); } catch { /* missing */ }
     if (platform === "win32") {
+      const content = fingerprints.get(name) ?? fingerprint;
       if (info) {
         if (info.isSymbolicLink()) {
           let current = null;
           try { current = resolve(dirname(at), await readlink(at)); } catch { /* broken */ }
           const ours = current !== null && inside(managedRoot, current, platform);
           if (!ours && current !== null && existsSync(current)) { kept.push(name); return; }
-          await rm(at, { recursive: true, force: true });
         } else if (info.isDirectory()) {
           const markerPath = join(at, MANAGED_SKILL_MARKER);
           if (!existsSync(markerPath)) { kept.push(name); return; }
           const marker = await readJson(markerPath);
-          if (fingerprint && marker?.fingerprint === fingerprint && marker?.source === target) {
-            return;
-          }
-          await rm(at, { recursive: true, force: true });
+          if (marker?.managedBy !== "rubato") { kept.push(name); return; }
+          if (content && marker.fingerprint === content && marker.source === target) return;
         } else {
           kept.push(name);
           return;
         }
       }
-      await cp(target, at, { recursive: true });
-      await writeFile(
-        join(at, MANAGED_SKILL_MARKER),
-        `${JSON.stringify({ managedBy: "rubato", source: target, ...(fingerprint ? { fingerprint } : {}) }, null, 2)}\n`,
-        "utf8",
-      );
+      const stage = join(agentsSkillsDir, `.rubato-stage-${randomUUID()}`);
+      try {
+        await cp(target, stage, { recursive: true });
+        await writeFile(join(stage, MANAGED_SKILL_MARKER),
+          `${JSON.stringify({ managedBy: "rubato", source: target, fingerprint: content }, null, 2)}\n`, "utf8");
+        await publishDirectory(stage, at, Boolean(info), platform);
+      } finally {
+        await rm(stage, { recursive: true, force: true });
+      }
       linked.push(name);
       return;
     }
@@ -360,7 +441,7 @@ async function linkSkills({ skillsDir, agentsSkillsDir, managedRoot, platform, f
     linked.push(name);
   };
   if (platform === "win32") {
-    const concurrency = 8;
+    const concurrency = availableParallelism() <= 4 || totalmem() <= 8 * 1024 ** 3 ? 2 : 4;
     let cursor = 0;
     const workers = Array.from({ length: Math.min(concurrency, sorted.length) }, async () => {
       while (cursor < sorted.length) {
@@ -411,6 +492,7 @@ export async function syncCliShims({
         "exit /b %ERRORLEVEL%",
         "",
       ].join("\r\n");
+      if (await readFile(dest, "utf8").catch(() => null) === content) continue;
       await writeFile(dest, content, "utf8");
       written.push(dest);
     } else {
@@ -421,6 +503,7 @@ export async function syncCliShims({
         `ELECTRON_RUN_AS_NODE=1 exec ${q(execPath)} ${q(entry.script)} "$@"`,
         "",
       ].join("\n");
+      if (await readFile(dest, "utf8").catch(() => null) === content && ((await lstat(dest)).mode & 0o111) === 0o111) continue;
       await writeFile(dest, content, { encoding: "utf8", mode: 0o755 });
       await chmod(dest, 0o755).catch(() => {});
       written.push(dest);
@@ -443,30 +526,45 @@ export async function syncBundledAssets(paths, { platform = process.platform, ag
   const skillsHome = agentsSkillsDir ?? join(paths.home, ".agents", "skills");
   const receipt = await readJson(receiptFile);
   const current = paths.synced.root;
-  if (receipt?.fingerprint === fingerprint && existsSync(current)) {
-    const links = await linkSkills({ skillsDir: paths.synced.skillsDir, agentsSkillsDir: skillsHome, managedRoot: base, platform, fingerprint });
-    const shims = await syncCliShims({ home: paths.home, harnessDir: paths.harnessDir, execPath, platform, binDir });
-    return { synced: false, reason: "current", fingerprint, links, shims };
-  }
-  await mkdir(base, { recursive: true, mode: 0o700 });
-  const stage = join(base, `.stage-${randomUUID()}`);
-  try {
-    for (const name of ["prompts", "skills"]) {
-      const from = join(paths.harnessDir, name);
-      if (existsSync(from)) await cp(from, join(stage, name), { recursive: true, dereference: true });
+  const installed = existsSync(current);
+  // Publish the content index *in* the generation. If power fails between
+  // swapping current and updating installed.json, never reuse stale hashes.
+  const windows = platform === "win32";
+  const previous = windows && installed ? await readJson(join(current, ASSET_HASH_FILE)) : null;
+  const digest = (index) => createHash("sha256").update(JSON.stringify(index)).digest("hex");
+  const previousDigest = previous ? digest(previous) : null;
+  const sameBuild = receipt?.fingerprint === fingerprint && installed &&
+    (!windows || (previousDigest !== null && previousDigest === receipt.assetDigest));
+  const hashes = windows ? (sameBuild ? previous :
+    await readJson(join(paths.harnessDir, ASSET_HASH_FILE)) ?? await bundledAssetHashes(paths.harnessDir)) : undefined;
+  const assetDigest = hashes ? digest(hashes) : undefined;
+  const sameAssets = windows && installed && previousDigest === assetDigest;
+  if (!sameBuild) {
+    await mkdir(base, { recursive: true, mode: 0o700 });
+    const stage = join(base, `.stage-${randomUUID()}`);
+    const temporary = `${stage}.json`;
+    try {
+      if (!sameAssets) {
+        await mkdir(stage);
+        if (hashes) {
+          await stageAssets(paths.harnessDir, current, stage, hashes, previous);
+          await writeFile(join(stage, ASSET_HASH_FILE), JSON.stringify(hashes));
+        } else for (const name of ["prompts", "skills"]) {
+          const from = join(paths.harnessDir, name);
+          if (existsSync(from)) await cp(from, join(stage, name), { recursive: true, dereference: true });
+        }
+        await publishDirectory(stage, current, installed, platform);
+      }
+      await writeFile(temporary, `${JSON.stringify({ version: 1, fingerprint, bundleVersion: paths.manifest.version,
+        commit: paths.manifest.commit, syncedAt: new Date().toISOString(), assetDigest }, null, 2)}\n`, { mode: 0o600 });
+      await renameAsset(temporary, receiptFile, platform);
+    } catch (error) {
+      await rm(stage, { recursive: true, force: true });
+      await rm(temporary, { force: true });
+      throw error;
     }
-    const previous = join(base, `.previous-${randomUUID()}`);
-    if (existsSync(current)) await rename(current, previous);
-    await rename(stage, current);
-    await rm(previous, { recursive: true, force: true });
-  } catch (error) {
-    await rm(stage, { recursive: true, force: true });
-    throw error;
   }
-  await writeFile(receiptFile, `${JSON.stringify({ version: 1, fingerprint, bundleVersion: paths.manifest.version,
-    commit: paths.manifest.commit, syncedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
-  const links = await linkSkills({ skillsDir: paths.synced.skillsDir, agentsSkillsDir: skillsHome, managedRoot: base, platform, fingerprint });
+  const links = await linkSkills({ skillsDir: paths.synced.skillsDir, agentsSkillsDir: skillsHome, managedRoot: base, platform, fingerprint, hashes });
   const shims = await syncCliShims({ home: paths.home, harnessDir: paths.harnessDir, execPath, platform, binDir });
-  return { synced: true, reason: receipt ? "changed" : "first", fingerprint, links, shims };
+  return { synced: !sameBuild && !sameAssets, reason: sameBuild || sameAssets ? "current" : receipt ? "changed" : "first", fingerprint, links, shims };
 }
-

@@ -22,6 +22,8 @@
 // such as `notice` to wake a conversation), `onError`, `log`, `signal` and the entry's `options`.
 // `call(name, method, ...args)` reaches a returned method from the main thread.
 import { spawn as spawnProcess } from 'node:child_process';
+import { defaultPaths } from '../../../scripts/remote-release/constants.mjs';
+import { existsSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import path from 'node:path';
 import { readSettings } from '../../companion/companion.mjs';
@@ -51,7 +53,18 @@ export const RESIDENT_SERVICES = [
 export const CALL_SERVICE = Object.freeze({ name: 'call', module: path.resolve(here, '../../companion/call-agent/service.mjs') });
 
 /** How often the person's engine looks for a companion registered while it runs (profile-server.mjs). */
-export const REGISTRY_POLL_MS = 3000;
+export const REGISTRY_POLL_MS = 30_000;
+
+export function hubConfigured(paths = defaultPaths(), platform = process.platform) {
+  // A legacy LaunchAgent must still get a chance to migrate itself into a spec.
+  return existsSync(paths.service) || (platform === 'darwin' && existsSync(paths.legacyPlist));
+}
+
+export async function reconcileHub(residents, paths = defaultPaths()) {
+  if (hubConfigured(paths)) {
+    if (!residents.has('hub')) residents.add(RESIDENT_SERVICES.find(item => item.name === 'hub'));
+  } else if (residents.has('hub')) await residents.remove('hub');
+}
 
 // The call stack is shared, but its lifetime follows the first and last call-enabled profile.
 // Never cycle it for an individual port, token, or voice change: it serves every ongoing call.
@@ -63,10 +76,11 @@ export function newCompanionServices(running, env = process.env) {
 }
 
 /** Serialize passes: removal drops the map entry before its worker releases the home. */
-export function companionReconciler(residents, env = process.env) {
+export function companionReconciler(residents, env = process.env, onProfiles = () => {}) {
   let pending;
   async function reconcile() {
     const profiles = listCompanions(env);
+    onProfiles(profiles);
     const desired = residentServices(env, profiles).filter(followsRegistry);
     const names = new Set(desired.map(spec => spec.name));
     const stale = residents.companionEntries().filter(entry => !names.has(entry.name));
@@ -81,8 +95,13 @@ export function companionReconciler(residents, env = process.env) {
 }
 
 /** Each companion capability has its own supervised failure boundary and private environment. */
-export function residentServices(env = process.env, companions = listCompanions(env)) {
-  const shared = [...RESIDENT_SERVICES.filter((item) => !['companion', 'companion-dream', 'messenger'].includes(item.name)),
+export function residentServices(env = process.env, companions = listCompanions(env), platform = process.platform) {
+  const paths = defaultPaths(env === process.env ? undefined : env.USERPROFILE || env.HOME);
+  const shared = [...RESIDENT_SERVICES.filter(({ name }) => {
+    if (name === 'simulator-watch') return platform === 'darwin';
+    if (name === 'hub') return hubConfigured(paths, platform);
+    return !['companion', 'companion-dream', 'messenger'].includes(name);
+  }),
     ...(companions.some((profile) => profile.call?.enabled) ? [CALL_SERVICE] : [])];
   return [...companions.flatMap((profile) => {
     const scoped = companionEnv(profile.id, env, companions);
@@ -122,7 +141,7 @@ const plainError = (error) => ({ name: error?.name ?? 'Error', message: String(e
  *   host?: Record<string, (...args: any[]) => unknown>, onError?: (error: Error) => void,
  *   log?: (line: string) => void, timings?: Partial<typeof TIMINGS> }} options
  */
-export function startResidentServices({ services = RESIDENT_SERVICES, context, host = {}, onError = () => {}, log = () => {}, timings = {} }) {
+export function startResidentServices({ services = residentServices(), context, host = {}, onError = () => {}, log = () => {}, timings = {} }) {
   const t = { ...TIMINGS, ...timings };
   const hostMethods = Object.keys(host).filter((key) => typeof host[key] === 'function');
   const supervisors = new Map(services.map((spec) => [spec.name, supervise(spec)]));

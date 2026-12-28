@@ -36,6 +36,7 @@ import codemode from "../codemode/src/index.ts";
 import { createRemovedToolHintRegistrar } from "../codemode/src/extension/stock-host-adapter.ts";
 import { createRubatoChildComponentExtension, createRubatoComponentExtension, createSessionClosing } from "./extensions/rubato.js";
 import { validateBuildReceipt } from "./payload-manifest.mjs";
+import { validateInBatches } from "./validate-stage.mjs";
 import { applyFeatureToggles, readDisabledFeatures } from "./feature-toggles.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -46,14 +47,15 @@ export async function validateRubatoBundleAssets() {
       const receipt = JSON.parse(await readFile(join(here, "rubato-build.json"), "utf8"));
       const lockSha256 = createHash("sha256").update(await readFile(new URL("../../package-lock.json", import.meta.url))).digest("hex");
       const payloads = validateBuildReceipt(receipt, { stockVersion: PI_VERSION, lockSha256 });
-      for (const entry of payloads) {
+      const root = await realpath(here);
+      await validateInBatches(payloads, async entry => {
         const path = entry.path;
         const resolved = await realpath(join(here, path));
-        const rel = relative(await realpath(here), resolved);
+        const rel = relative(root, resolved);
         if (rel === ".." || rel.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) || isAbsolute(rel)) throw new Error(`Rubato asset escaped bundle root: ${path}`);
         const actual = createHash("sha256").update(await readFile(resolved)).digest("hex");
         if (actual !== entry.sha256) throw new Error(`Required Rubato bundle hash mismatch: ${path}`);
-      }
+      });
     })().catch((error) => {
       validatedAssetsPromise = null;
       throw error;

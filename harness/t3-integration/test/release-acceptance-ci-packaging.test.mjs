@@ -700,11 +700,29 @@ test('Windows publishes the canonical slot when possible, rolls back failed publ
   ordered('CreateFileW(', "?e'", 'Pop $1', '${If} $1 == 2', '${OrIf} $1 == 3', 'Goto previousExited',
     '${If} ${Silent}', '${If} $3 >= 240', 'Goto installFailed', '${ElseIf} $3 >= 8',
     'MB_RETRYCANCEL', '$(appCannotBeClosed)', 'IDRETRY waitPrevious IDCANCEL installCancelled');
-  ordered('previousExited:', 'Rename "$previousSlot" "$retiredSlot"', '${IfNot} ${Errors}',
-    '${AndIf} $INSTDIR != $canonicalSlot', 'Rename "$INSTDIR" "$canonicalSlot"', '${If} ${Errors}',
+  ordered('previousExited:', '${If} $INSTDIR != $canonicalSlot', 'Rename "$previousSlot" "$retiredSlot"', '${IfNot} ${Errors}', 'Rename "$INSTDIR" "$canonicalSlot"', '${If} ${Errors}',
     'Rename "$retiredSlot" "$previousSlot"', 'Goto installFailed', 'StrCpy $INSTDIR "$canonicalSlot"',
     'StrCpy $appExe', 'registryAddInstallInfo');
+  ordered('${If} ${Silent}', '${AndIf} ${isUpdated}', 'SetPriorityClass(p -1, i 0x00004000)',
+    'Nsis7z::Extract', 'registryAddInstallInfo', 'customInstall', '${AndIf} $previousSlot != $canonicalSlot',
+    'ReadRegStr $4', '${If} $4 == $INSTDIR', 'Rename "$previousSlot" "$retiredSlot"', 'APP_INSTALLER_STORE_FILE',
+    'HideWindow', '${If} ${Silent}', '${AndIf} ${isUpdated}', 'SetPriorityClass(p -1, i 0x00000020)', 'StartApp');
   ordered('StrCpy $launchLink "$appExe"', '${If} ${FileExists} "$newStartMenuLink"',
     'StrCpy $launchLink "$newStartMenuLink"', 'installFailed:', '${IfNot} ${Silent}',
     'MessageBox MB_OK|MB_ICONSTOP', 'installCancelled:', 'SetErrorLevel 2', 'Quit');
+});
+
+test('Windows cooperative shutdown matches only our worker entry point and executable', async () => {
+  const { windowsWorkerPrompt } = await releaseUpdates();
+  const exe = String.raw`C:\Program Files\Rubato\Rubato.exe`;
+  const bundle = String.raw`C:\My User\Rubato\rt\123456abcdef`;
+  const script = path.win32.join(bundle, 'engine/pi/rubato-features/media-tools/src/research/ego-browser-run.mjs');
+  const prompt = String.raw`C:\User Name\task\prompt.md`;
+  const node = path.win32.join(path.win32.dirname(exe), 'resources/engine/node.exe');
+  const row = { ProcessId: 123, ExecutablePath: node, CommandLine: `"${node}" "${script}" --prompt-file "${prompt}" --tier main` };
+  assert.equal(windowsWorkerPrompt(row, exe, bundle), prompt);
+  assert.equal(windowsWorkerPrompt({ ...row, ExecutablePath: exe, CommandLine: row.CommandLine.replace(node, exe).replace('ego-browser', 'cua-worker') }, exe, bundle), prompt);
+  assert.equal(windowsWorkerPrompt({ ...row, ExecutablePath: 'C:\\node.exe' }, exe, bundle), null);
+  assert.equal(windowsWorkerPrompt({ ...row, CommandLine: `node.exe other.js ${row.CommandLine}` }, exe, bundle), null);
+  assert.equal(windowsWorkerPrompt(row, exe, bundle + '-other'), null);
 });

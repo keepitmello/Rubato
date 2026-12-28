@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import path from 'node:path';
-import { serveProfile } from './profile-server.mjs';
+import { reapDeadProfileLock, serveProfile } from './profile-server.mjs';
 import { resolveLaunchAgentDir } from '../../rubato-pi/src/launch.mjs';
 import { installedSharedRuntime } from './discovery.mjs';
 import { errorLog } from './error-log.mjs';
@@ -9,8 +9,6 @@ import { watchStalls } from './perf-log.mjs';
 import { exitEngine, installExitGuard } from './exit-guard.mjs';
 import { closeAndExit, EXIT_GRACE_MS } from './engine-stop.mjs';
 import { loginShellPath, mergePaths } from './launchd.mjs';
-import { rmSync } from 'node:fs';
-import { listenerPid } from '../../scripts/profile-engine-pid.mjs';
 
 const LOCK_WAIT_MS = 1000;
 
@@ -83,11 +81,10 @@ try {
       catch (error) {
         if (!supervised || error?.code !== 'ELOCKED') throw error;
         if (stopRequested) break;
-        // A lock no engine process holds is what a killed engine leaves. It would go stale on its
-        // own after 15 s; launchd restarted us to serve now, so take it over at once.
-        if (!listenerPid(agentDir)) {
+        // A lock no live engine process holds is what a killed engine leaves. Only take it over
+        // when owner state is proven dead (never on Windows via POSIX pgrep/ps absence).
+        if (reapDeadProfileLock(agentDir)) {
           console.error(`${new Date().toISOString()} rubato-pi-server: the engine that held this profile is gone; taking over its lock`);
-          rmSync(path.join(agentDir, 'server', 'owner.lock'), { recursive: true, force: true });
           continue;
         }
         if (!waiting) { waiting = true; console.error(`${new Date().toISOString()} rubato-pi-server: another engine holds this profile; waiting to take over`); }

@@ -1,7 +1,7 @@
 // The worker and Electron main share the same process identity and tree checks.
 // Never trust an on-disk PID alone: the OS can reassign it after a crash.
 import { execFile, execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -73,16 +73,52 @@ export async function terminateTree(identities, remember = () => {}) {
 	}
 }
 
+// This cache may keep the Stop button visible a little too long after PID reuse.
+// It is NEVER authority to signal a process: Stop always takes a fresh birth-time snapshot.
+export function trayLiveness({ inspect = snapshot, probe = pid => process.kill(pid, 0) } = {}) {
+	const verified = new Map();
+	let pending;
+	return async (identities, stop = false) => {
+		const unknown = [];
+		for (const identity of identities) {
+			if (!identity?.born || !Number.isSafeInteger(identity.pid) || identity.pid <= 1) continue;
+			const { pid, born } = identity;
+			if (!stop) {
+				try { probe(pid); }
+				catch (error) {
+					if (error.code === "ESRCH") { verified.delete(pid); continue; }
+					// A recycled PID can now belong to a protected Windows process.
+					if (error.code !== "EPERM") throw error;
+					verified.delete(pid);
+				}
+				if (verified.get(pid) === born) return true;
+			}
+			unknown.push(identity);
+		}
+		if (!unknown.length) return false;
+		const table = stop ? await inspect() : await (pending ??= inspect().finally(() => { pending = undefined; }));
+		let live = false;
+		for (const identity of unknown) {
+			if (!matches(table, identity)) { verified.delete(identity.pid); continue; }
+			verified.set(identity.pid, identity.born);
+			if (verified.size > 256) verified.delete(verified.keys().next().value);
+			live = true;
+		}
+		return live;
+	};
+}
+const trayAlive = windows ? trayLiveness() : processesAlive;
+
 // Called only from Electron main, against its own fixed ledger. The tray never
 // accepts executable paths, job directories or commands from a mailbox.
 export async function reconcileDesktopOrphan(root, session, stop, worker) {
-	if (worker && await processesAlive([worker])) return true;
+	if (worker && await trayAlive([worker], stop)) return true;
 	let owner;
-	try { owner = JSON.parse(readFileSync(join(root, "desktop-owner.json"), "utf8")); }
+	try { owner = JSON.parse(await readFile(join(root, "desktop-owner.json"), "utf8")); }
 	catch (error) { if (error.code === "ENOENT") return false; throw error; }
 	if (owner.session !== session || !owner.providers?.length) return false;
-	if (await processesAlive([owner.worker])) return true;
-	if (!stop) return processesAlive(owner.providers);
+	if (await trayAlive([owner.worker], stop)) return true;
+	if (!stop) return trayAlive(owner.providers);
 	await terminateTree(owner.providers);
 	return false;
 }

@@ -13,6 +13,10 @@
 export const goatPerfOverlays = [];
 
 export const goatPerfEdits = {
+  'apps/web/src/components/DiffWorkerPoolProvider.tsx': [
+    ['return Math.max(2, Math.min(6, Math.floor(cores / 2)));',
+     'return cores <= 4 ? 1 : Math.max(2, Math.min(6, Math.floor(cores / 2)));', 'replace'],
+  ],
   'apps/web/src/connection/platform.ts': [
     [
       `      Stream.callback<"application-active">((queue) =>

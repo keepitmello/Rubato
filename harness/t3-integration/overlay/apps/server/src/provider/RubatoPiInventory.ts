@@ -232,7 +232,6 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
   const settledSessions = new Set<string>();
   const indexedRooms = new Map<string, string>();
   const importSession = (instance: ProviderInstance, entry: PiSummary) => Effect.gen(function* () {
-    if (settledSessions.has(entry.sessionId)) return;
     // Old sessions without a cwd cannot be assigned an invented project.
     if (!entry.cwd || !isAbsoluteLocalPath(entry.cwd)) { settledSessions.add(entry.sessionId); return; }
     // Not settled: the session is imported once it has a message.
@@ -334,7 +333,11 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
     const inventory = yield* tryBridge("inventory", () => bridge.inventory());
     const now = yield* Clock.currentTimeMillis;
     for (const entry of inventory) if (!leadMarkPending(entry, now)) entries.push(entry);
-    for (const entry of inventory) yield* importSession(instance, entry);
+    // A clean directory still has time-sensitive lead marks, route repairs and thread requests.
+    // Skip constructing an Effect per settled historical session, not the whole pass.
+    for (const entry of inventory) {
+      if (!settledSessions.has(entry.sessionId)) yield* importSession(instance, entry);
+    }
     for (const entry of inventory) {
       if (entry.companion !== true || indexedRooms.has(entry.sessionId)) continue;
       yield* Effect.gen(function* () {

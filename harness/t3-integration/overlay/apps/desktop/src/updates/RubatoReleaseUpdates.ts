@@ -163,6 +163,59 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
+const sameWindowsPath = (a: string, b: string) => path.win32.normalize(a).toLowerCase() === path.win32.normalize(b).toLowerCase();
+
+interface WindowsWorker { ProcessId: number; ExecutablePath: string; CommandLine: string }
+
+/** A packaged worker is argv[1] under our exact runtime, not a marker in
+ * another process's prompt. The engine now normally runs on bundled Node. */
+export function windowsWorkerPrompt(row: WindowsWorker, exe: string, bundle: string): string | null {
+  const win = path.win32;
+  if (!win.isAbsolute(bundle) || !row.ExecutablePath || !row.CommandLine) return null;
+  const node = win.join(win.dirname(exe), "resources", "engine", "node.exe");
+  if (!sameWindowsPath(row.ExecutablePath, exe) && !sameWindowsPath(row.ExecutablePath, node)) return null;
+  const argv = row.CommandLine.match(/"[^"]*"|[^\s"]+/g)?.slice(0, 4).map((arg) => arg.replace(/^"|"$/g, ""));
+  if (!argv?.[1] || argv[2] !== "--prompt-file" || !argv[3] || !win.isAbsolute(argv[3]) || win.basename(argv[3]) !== "prompt.md") return null;
+  const research = win.join(bundle, "engine/pi/rubato-features/media-tools/src/research");
+  // Only these two runners implement worker-control.mjs's shutdown protocol.
+  if (!["ego-browser-run.mjs", "cua-worker-run.mjs"].some((script) => sameWindowsPath(argv[1]!, win.join(research, script)))) return null;
+  return argv[3];
+}
+
+async function stopWindowsWorkers(exe: string, self: number): Promise<number> {
+  const bundle = process.env.RUBATO_BUNDLE_DIR;
+  if (!bundle) return 0;
+  // One bounded query, no process-name kills. A forced kill would orphan
+  // providers and skip the shared browser lease release (jobs.mjs).
+  const shell = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
+  const query = `[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter "(Name='Rubato.exe' OR Name='node.exe') AND CommandLine LIKE '%--prompt-file%'" | Select-Object ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress`;
+  const rows = await new Promise<WindowsWorker[]>((resolve) => {
+    execFile(shell, ["-NoProfile", "-NonInteractive", "-Command", query],
+      { timeout: 4_000, windowsHide: true, maxBuffer: 256 * 1024 }, (error, output) => {
+        if (error || !output.trim()) return resolve([]);
+        try { const parsed = JSON.parse(output); resolve(Array.isArray(parsed) ? parsed : [parsed]); }
+        catch { resolve([]); }
+      });
+  });
+  const stopped: number[] = [];
+  for (const row of rows) {
+    const pid = row.ProcessId;
+    if (!Number.isSafeInteger(pid) || pid <= 1 || pid === self) continue;
+    const prompt = windowsWorkerPrompt(row, exe, bundle);
+    if (!prompt) continue;
+    const dir = path.dirname(prompt);
+    try {
+      const job = JSON.parse(await readFile(path.join(dir, "job.json"), "utf8"));
+      if (job.pid !== pid || typeof job.dir !== "string" || !sameWindowsPath(job.dir, dir) || !isPidAlive(pid)) continue;
+      await writeFile(path.join(dir, "worker-stop"), "", { flag: "wx", mode: 0o600 });
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") continue; }
+    stopped.push(pid);
+  }
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline && stopped.some(isPidAlive)) await new Promise((resolve) => setTimeout(resolve, 100));
+  return stopped.filter((pid) => !isPidAlive(pid)).length;
+}
+
 export async function terminateDetachedBundleWorkers(options?: {
   readonly execPath?: string;
   readonly selfPid?: number;
@@ -171,9 +224,11 @@ export async function terminateDetachedBundleWorkers(options?: {
 }): Promise<number> {
   const platform = options?.platform ?? process.platform;
   const isElectron = options?.isElectron ?? Boolean(process.versions?.electron);
-  if (platform !== "darwin" || !isElectron) return 0;
+  if (!isElectron) return 0;
   const execPath = options?.execPath ?? process.execPath;
   const selfPid = options?.selfPid ?? process.pid;
+  if (platform === "win32") return stopWindowsWorkers(execPath, selfPid);
+  if (platform !== "darwin") return 0;
   const psOutput = await readProcessTable();
   const targets = findDetachedBundleWorkers(psOutput, execPath, selfPid);
   if (targets.length === 0) return 0;

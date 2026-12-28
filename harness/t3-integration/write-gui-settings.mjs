@@ -74,7 +74,8 @@ instances.rubato = {
 // 표식을 남긴다 — 사용자가 지운 것을 업데이트마다 되살리지 않는다.
 const agyHome = resolveAgyHome(process.env);
 const agyOfferedPath = path.join(userdata, '.rubato-agy-lead');
-const homeOwned = agyHome && path.isAbsolute(agyHome) && !path.relative(agyHome, home).startsWith('..');
+const agyRel = agyHome && path.isAbsolute(agyHome) ? path.relative(agyHome, home) : null;
+const homeOwned = agyRel !== null && agyRel !== '..' && !agyRel.startsWith(`..${path.sep}`) && !path.isAbsolute(agyRel);
 let agyOffered = false;
 if (homeOwned) {
   const agy = await findAgy(process.env);

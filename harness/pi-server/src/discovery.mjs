@@ -7,6 +7,7 @@ import { resolveLaunchEngine, readPiEngineReceipt } from '../../rubato-pi/src/en
 import { removeRetiredAgentExtensions } from '../../rubato-pi/src/retired-agent-extensions.mjs';
 import { kickstartEngine, launchdManagesEngine } from './launchd.mjs';
 import { appOwnsEngine } from '../../rubato-pi/src/runtime-paths.mjs';
+import { perfProfile } from '../../rubato-pi/src/perf-profile.mjs';
 
 const openings = new Map();
 const serverCli = path.join(import.meta.dirname, 'cli.mjs');
@@ -21,13 +22,13 @@ export function installedSharedRuntime(env = process.env) {
   const features = readPiEngineReceipt(selection.root)?.features;
   return features?.includes('session-ui') && features.includes('session-transport') ? selection.root : undefined;
 }
-export function socketAlive(socketPath) {
+export function socketAlive(socketPath, { timeoutMs = perfProfile().socketTimeoutMs, open = connect } = {}) {
   return new Promise(resolve => {
-    const socket = connect(socketPath);
+    const socket = open(socketPath);
     let settled = false;
     const finish = value => { if (settled) return; settled = true; socket.destroy(); resolve(value); };
     socket.once('connect', () => finish(true)); socket.once('error', () => finish(false));
-    socket.setTimeout(1000, () => finish(false));
+    socket.setTimeout(timeoutMs, () => finish(false));
   });
 }
 async function liveDescriptor(file) {

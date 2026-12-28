@@ -18,7 +18,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { WSL_ARCHIVE_FILENAME, wslCacheDir } from "./RubatoWslArchive.ts";
-import { isProcessAlive, removeTree, runtimeBaseDir, STALE_LOCK_MS } from "./RubatoBundleUnpack.ts";
+import { isProcessAlive, treeRemover, type RemovalBudget, runtimeBaseDir, STALE_LOCK_MS } from "./RubatoBundleUnpack.ts";
 
 /** An NSIS work folder younger than this may belong to an installer that is still running. */
 export const NSIS_TEMP_MIN_AGE_MS = 60 * 60_000;
@@ -51,6 +51,7 @@ export interface CleanupOptions {
   readonly now?: () => number;
   readonly isAlive?: (pid: number) => boolean;
   readonly platform?: NodeJS.Platform;
+  readonly removal?: RemovalBudget;
 }
 
 const isFile = (file: string) => { try { return NodeFS.statSync(file).isFile(); } catch { return false; } };
@@ -90,6 +91,7 @@ export async function cleanupRubatoUpdateLeftovers(options: CleanupOptions): Pro
   const now = options.now ?? Date.now;
   const isAlive = options.isAlive ?? isProcessAlive;
   const platform = options.platform ?? process.platform;
+  const removeTree = treeRemover(platform, options.removal);
   const report: CleanupReport = { removed: [], kept: [], failed: [] };
   const remove = async (path: string) => {
     try { await removeTree(path); report.removed.push(path); } catch (error) { report.failed.push({ path, error: String(error) }); }

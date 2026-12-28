@@ -61,6 +61,7 @@ test('packaging/installer.nsh wires both install and uninstall LiveKit firewall 
   assert.match(source, /!addincludedir "\$\{__FILEDIR__\}"\r?\n!include "livekit-firewall\.nsh"/);
   assert.doesNotMatch(source, /!include\s+"[^"]*\//);
   assert.match(source, /!macro customInstall[\s\S]*!insertmacro rubatoInstallLiveKitFirewall 1[\s\S]*!insertmacro rubatoInstallLiveKitFirewall 2[\s\S]*!insertmacro rubatoInstallLiveKitFirewall 0[\s\S]*!macroend/);
+  assert.match(source, /\$\{IfNot\} \$\{Silent\}\s+!insertmacro rubatoInstallLiveKitFirewall 1\s+\$\{ElseIf\} \$\{isForceRun\}\s+\$\{AndIfNot\} \$\{isUpdated\}\s+!insertmacro rubatoInstallLiveKitFirewall 2\s+\$\{ElseIfNot\} \$\{isUpdated\}\s+!insertmacro rubatoInstallLiveKitFirewall 0/);
   assert.match(source, /!macro customUnInstall[\s\S]*\$\{IfNot\} \$\{isUpdated\}[\s\S]*Delete "\$\{RUBATO_LIVEKIT_PROGRAM\}"[\s\S]*RMDir "\$LOCALAPPDATA\\Rubato\\call"[\s\S]*\$\{GetOptions\} \$R0 "\/S" \$R1[\s\S]*!insertmacro rubatoUninstallLiveKitFirewall 2[\s\S]*!insertmacro rubatoUninstallLiveKitFirewall 0[\s\S]*!macroend/);
 });
 

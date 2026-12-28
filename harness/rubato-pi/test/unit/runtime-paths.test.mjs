@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  ARCHIVE_MANIFEST, BRIDGE_MODULE_ENV, BUNDLE_DIR_ENV, ENGINE_OWNER_ENV, READY_MARKER, appOwnsEngine, bundleFingerprint,
+  ASSET_HASH_FILE, bundledAssetHashes, ARCHIVE_MANIFEST, BRIDGE_MODULE_ENV, BUNDLE_DIR_ENV, ENGINE_OWNER_ENV, READY_MARKER, appOwnsEngine, bundleFingerprint,
   buildToolSearchPath, findBundleDir, findUnpackedArchiveDir, packagedRuntimeEnv, resolveAgentDir, unpackedRuntimeBase,
   readBundleManifest, resolveRuntimePaths, sourceRoot, syncBundledAssets, syncCliShims, withStandardToolEnv,
 } from "../../src/runtime-paths.mjs";
@@ -298,4 +298,119 @@ test("packagedRuntimeEnv populates PI_CODING_AGENT_DIR and preserves explicit pr
   assert.equal(posixPath.pathKey, "PATH");
   assert.ok(posixPath.value.startsWith("/home/u/.bun/bin:"));
   assert.ok(posixPath.value.includes("/opt/homebrew/bin"));
+});
+
+test("Windows patch releases skip identical assets, refresh only changed skills and recover a stale receipt", async (t) => {
+  const f = await bundle(t, { platform: "win32" });
+  const source = join(f.dir, "harness");
+  const install = async (version) => {
+    await writeFile(join(source, ASSET_HASH_FILE), JSON.stringify(await bundledAssetHashes(source)));
+    await writeFile(join(f.dir, "bundle.json"), JSON.stringify({ ...manifest, version, platform: "win32" }));
+    return syncBundledAssets(resolveRuntimePaths({ env: { HOME: f.home }, resourcesPath: f.resources }), { platform: "win32" });
+  };
+  const current = join(f.home, ".rubato-pi", "bundle", "current");
+  const receipt = join(current, "..", "installed.json");
+  const prompt = join(current, "prompts", ".build", "lead.pi.md");
+  const skill = (name) => join(f.home, ".agents", "skills", name, "SKILL.md");
+  const identity = async (file) => {
+    const { ino, mtimeNs } = await lstat(file, { bigint: true });
+    return [ino, mtimeNs];
+  };
+  await install("1.0.0");
+  const baseline = await Promise.all([current, prompt, skill("dispatching"), skill("model-guide")].map(identity));
+  const patch = await install("1.0.1");
+  assert.equal(patch.synced, false);
+  assert.deepEqual(patch.links.linked, []);
+  assert.deepEqual(await Promise.all([current, prompt, skill("dispatching"), skill("model-guide")].map(identity)), baseline);
+  const oldReceipt = await readFile(receipt, "utf8");
+  assert.equal(JSON.parse(oldReceipt).bundleVersion, "1.0.1");
+  await writeFile(join(source, "skills", "dispatching", "SKILL.md"), "v2\n");
+  assert.deepEqual((await install("1.0.2")).links.linked, ["dispatching"]);
+  assert.equal(await readFile(skill("dispatching"), "utf8"), "v2\n");
+  assert.deepEqual(await identity(skill("model-guide")), baseline[3]);
+  assert.deepEqual(await identity(prompt), baseline[1]);
+  // Power cut after switching current but before publishing installed.json; boot the prior build.
+  await writeFile(receipt, oldReceipt);
+  await writeFile(join(source, "skills", "dispatching", "SKILL.md"), "v1\n");
+  assert.deepEqual((await install("1.0.1")).links.linked, ["dispatching"]);
+  assert.equal(await readFile(skill("dispatching"), "utf8"), "v1\n");
+  await writeFile(join(source, "prompts", ".build", "lead.pi.md"), "updated\n");
+  assert.deepEqual((await install("1.0.3")).links.linked, []);
+  assert.equal(await readFile(prompt, "utf8"), "updated\n");
+});
+
+test("identical CLI shims are left alone and a moved app refreshes the command", async (t) => {
+  const f = await bundle(t);
+  const options = { home: f.home, harnessDir: join(f.dir, "harness"), platform: "win32", execPath: "C:\\Rubato.exe" };
+  await mkdir(join(options.harnessDir, "scripts"));
+  await writeFile(join(options.harnessDir, "scripts", "rubato-auth.mjs"), "");
+  const [shim] = (await syncCliShims(options)).written;
+  const before = await lstat(shim, { bigint: true });
+  assert.deepEqual((await syncCliShims(options)).written, []);
+  assert.equal((await lstat(shim, { bigint: true })).mtimeNs, before.mtimeNs);
+  assert.deepEqual((await syncCliShims({ ...options, execPath: "D:\\Rubato.exe" })).written, [shim]);
+});
+
+// Patch the real built-in bindings only for the duration of the operation;
+// exercise directory swaps, receipt publication and skill copies together.
+async function withAssetFaults(t, faults, run) {
+  const { default: fs } = await import("node:fs/promises");
+  const { syncBuiltinESMExports } = await import("node:module");
+  for (const [name, fault] of Object.entries(faults)) {
+    const original = fs[name];
+    t.mock.method(fs, name, (...args) => fault(original, ...args));
+  }
+  syncBuiltinESMExports();
+  try { await run(); }
+  finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+}
+
+test("Windows retries retirement and promotion, then finishes skills and shims despite locked retired copies", async (t) => {
+  const f = await bundle(t, { platform: "win32" });
+  const paths = resolveRuntimePaths({ env: { HOME: f.home }, resourcesPath: f.resources });
+  const options = { platform: "win32" };
+  await syncBundledAssets(paths, options);
+  await mkdir(join(paths.harnessDir, "scripts"));
+  await writeFile(join(paths.harnessDir, "scripts", "rubato-auth.mjs"), "");
+  await writeFile(join(paths.harnessDir, "skills", "dispatching", "SKILL.md"), "v2");
+  const next = { ...paths, manifest: { ...paths.manifest, version: "2.0.0" } };
+  let retire = 0, promote = 0, locked = 0;
+  await withAssetFaults(t, {
+    async rename(original, from, to) {
+      if (from === paths.synced.root && retire++ === 0) throw Object.assign(new Error(), { code: "EBUSY" });
+      if (to === paths.synced.root && promote++ === 0) throw Object.assign(new Error(), { code: "EPERM" });
+      return original(from, to);
+    },
+    async rm(original, path, opts) {
+      if (!path.endsWith(".previous")) return original(path, opts);
+      if (opts.maxRetries === 6 && opts.retryDelay === 100) locked++;
+      throw Object.assign(new Error(), { code: "ENOTEMPTY" });
+    },
+  }, async () => {
+    const result = await syncBundledAssets(next, options);
+    assert.deepEqual([retire, promote, locked], [2, 2, 2]);
+    assert.deepEqual(result.links.linked, ["dispatching"]);
+    assert.equal(result.shims.written.length, 1);
+    assert.equal((await syncBundledAssets(next, options)).synced, false);
+  });
+});
+
+test("a failed asset promotion retries Windows rollback and preserves the original error and contents", async (t) => {
+  const f = await bundle(t, { platform: "win32" });
+  const paths = resolveRuntimePaths({ env: { HOME: f.home }, resourcesPath: f.resources });
+  await syncBundledAssets(paths, { platform: "win32" });
+  await writeFile(join(paths.harnessDir, "prompts", ".build", "lead.pi.md"), "new");
+  let attempts = 0;
+  await withAssetFaults(t, { async rename(original, from, to) {
+    if (to === paths.synced.root) {
+      if (!from.endsWith(".previous")) throw Object.assign(new Error("promotion failed"), { code: "ENOSPC" });
+      if (++attempts === 1) throw Object.assign(new Error(), { code: "EACCES" });
+    }
+    return original(from, to);
+  } }, async () => {
+    const next = { ...paths, manifest: { ...paths.manifest, version: "2.0.0" } };
+    await assert.rejects(syncBundledAssets(next, { platform: "win32" }), /promotion failed/);
+    assert.equal(attempts, 2);
+    assert.equal(await readFile(join(paths.synced.promptsDir, ".build", "lead.pi.md"), "utf8"), "lead prompt\n");
+  });
 });

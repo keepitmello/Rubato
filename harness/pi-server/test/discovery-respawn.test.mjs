@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import lockfile from 'proper-lockfile';
+import { perfProfile } from '../../rubato-pi/src/perf-profile.mjs';
 import { restartProfileEngine } from '../../scripts/restart-profile-engine.mjs';
 import { ensureProfileEngine, socketAlive } from '../src/discovery.mjs';
 
@@ -48,7 +49,7 @@ test('an engine that exits at once on a held profile lock is started again witho
   const descriptorPath = path.join(serverDir, 'connection.json');
   const env = { ...process.env, HOME: root, RUBATO_STOCK_ENGINE_DIR: path.join(root, 'no-engine') };
   // The same lock the engine takes (profile-server.mjs), held the way the old engine holds it.
-  const release = await lockfile.lock(root, { lockfilePath: path.join(serverDir, 'owner.lock'), stale: 15000, update: 5000, retries: 0 });
+  const release = await lockfile.lock(root, { lockfilePath: path.join(serverDir, 'owner.lock'), stale: perfProfile().ownerStaleMs, update: 5000, retries: 0 });
   setTimeout(() => { void release(); }, 400);
   const started = Date.now();
   const descriptor = await ensureProfileEngine({ descriptorPath, runtimeRoot: null, env, timeoutMs: 20000 });

@@ -16,6 +16,8 @@
 //   on), detached workers end, and T3's backends and tunnels stop. A record of the install lets
 //   the next launch say when it did not apply.
 
+import { availableParallelism, totalmem } from "node:os";
+
 export type RubatoReleasePhase =
   | "disabled"
   | "idle"
@@ -98,6 +100,11 @@ export interface RubatoReleaseUpdaterDeps {
 }
 
 export const RUBATO_RELEASE_STARTUP_DELAY_MS = 45_000;
+// Discovery immediately starts a download. On small Windows machines wait
+// until both cold startup and the initial retirement pass have settled.
+export function releaseStartupDelay(platform: string, cores = availableParallelism(), memory = totalmem()): number {
+  return platform === "win32" && (cores <= 4 || memory <= 8 * 1024 ** 3) ? 5 * 60_000 : RUBATO_RELEASE_STARTUP_DELAY_MS;
+}
 export const RUBATO_RELEASE_POLL_INTERVAL_MS = 4 * 60 * 60_000;
 export const RUBATO_RELEASE_MAC_INSTALL_TIMEOUT_MS = 5 * 60_000;
 
@@ -272,7 +279,7 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
         void check(reason).finally(() => schedule(deps.pollIntervalMs ?? RUBATO_RELEASE_POLL_INTERVAL_MS, "poll"));
       }, ms);
     };
-    schedule(deps.startupDelayMs ?? RUBATO_RELEASE_STARTUP_DELAY_MS, "startup");
+    schedule(deps.startupDelayMs ?? releaseStartupDelay(deps.platform), "startup");
   }
 
   async function readNotApplied() {

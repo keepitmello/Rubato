@@ -16,14 +16,16 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { builtinModules } from "node:module";
+import { builtinModules, createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CALL_VENDOR, callAssets } from "./call-runtime.mjs";
+import { collapsePureJsPackages } from "./collapse-windows-packages.mjs";
 import { buildPromptsInto } from "../../prompts/manifest.mjs";
+import { ASSET_HASH_FILE, bundledAssetHashes } from "../../rubato-pi/src/runtime-paths.mjs";
 import { buildLibrary } from "../../scripts/library.mjs";
 
 export { buildPromptsInto };
@@ -266,6 +268,24 @@ async function countTree(dir) {
   return { files, bytes };
 }
 
+// A shrinkwrapped package can install private JS leaves even when the next
+// Node lookup would find the same bytes. Compare the *nearest* copy, not
+// necessarily the root: e.g. engine/pi can shadow the root's typebox.
+async function identicalJsTree(local, fallback) {
+  const entries = await readdir(local, { withFileTypes: true });
+  const other = new Map((await readdir(fallback, { withFileTypes: true })).map((item) => [item.name, item]));
+  if (entries.length !== other.size) return false;
+  for (const entry of entries) {
+    const peer = other.get(entry.name);
+    const a = path.join(local, entry.name), b = path.join(fallback, entry.name);
+    if (entry.name === "node_modules" || /\.(?:node|dll|exe|wasm)$/i.test(entry.name)) return false;
+    if (entry.isDirectory() && peer?.isDirectory()) {
+      if (!await identicalJsTree(a, b)) return false;
+    } else if (!entry.isFile() || !peer?.isFile() || !(await readFile(a)).equals(await readFile(b))) return false;
+  }
+  return true;
+}
+
 /**
  * Removes packages inside sub-package node_modules (engine/pi, pi-server, call-agent) when an
  * identical name+version already exists in Resources/rubato/node_modules, relying on standard
@@ -273,7 +293,7 @@ async function countTree(dir) {
  * rubato-pi-stage.json, carry nested node_modules, or depend on a sub-package version that does
  * not match Resources/rubato/node_modules.
  */
-export async function dedupeSubNodeModules(resolvedOutput, stats = null, protectedPaths = null) {
+export async function dedupeSubNodeModules(resolvedOutput, stats = null, protectedPaths = null, platform = process.platform) {
   const rootNm = path.join(resolvedOutput, "node_modules");
   if (!existsSync(rootNm)) return { packages: 0, files: 0, bytes: 0 };
 
@@ -361,6 +381,27 @@ export async function dedupeSubNodeModules(resolvedOutput, stats = null, protect
     for (const scopeDir of touchedScopes) {
       const remaining = await readdir(scopeDir).catch(() => []);
       if (remaining.length === 0) await rm(scopeDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  if (platform === "win32") {
+    // Only private pure JS leaves. Never collapse a patched package itself,
+    // native payload, bin shim, or a dependency/peer resolution boundary.
+    const owner = path.join(resolvedOutput, "engine/pi/node_modules/@earendil-works/pi-coding-agent");
+    const lookup = createRequire(path.join(owner, "package.json"));
+    for (const pkg of await collectTopLevel(path.join(owner, "node_modules"))) {
+      if (pkg.name.startsWith("@") || protectedPaths?.has(path.relative(resolvedOutput, pkg.dir).split(path.sep).join("/"))) continue;
+      const meta = await readPackageMeta(pkg.dir);
+      if (!meta || meta.name !== pkg.name || meta.deps.length) continue;
+      if (JSON.parse(await readFile(path.join(pkg.dir, "package.json"), "utf8")).bin) continue;
+      const fallback = lookup.resolve.paths(pkg.name)?.map((dir) => path.join(dir, pkg.name))
+        .find((dir) => dir !== pkg.dir && dir.startsWith(resolvedOutput + path.sep) && existsSync(dir));
+      if (!fallback || !(await lstat(fallback)).isDirectory() || !await identicalJsTree(pkg.dir, fallback)) continue;
+      const removed = await countTree(pkg.dir);
+      await rm(pkg.dir, { recursive: true, force: true });
+      packages++;
+      files += removed.files;
+      bytes += removed.bytes;
     }
   }
 
@@ -736,7 +777,14 @@ async function pullRuntimeNpmPackages({ resolvedRepo, resolvedOutput, targetPlat
     seenFiles.add(file);
     if (!/\.(m?js|cjs|ts)$/.test(file) || file.includes(`${path.sep}node_modules${path.sep}`)) continue;
     const text = await readFile(file, "utf8").catch(() => "");
-    for (const pkg of extractBarePackages(text)) pkgQueue.push(pkg);
+    for (const pkg of extractBarePackages(text)) {
+      // The call worker already ships its closed npm install. Copying its SDK
+      // again at root also pulls a different protobuf major from pi-runtime.
+      const calls = path.join(resolvedOutput, "harness/companion/call-agent");
+      if (targetPlatform === "win32" && file.startsWith(calls + path.sep) &&
+          existsSync(path.join(calls, "node_modules", pkg, "package.json"))) continue;
+      pkgQueue.push(pkg);
+    }
     for (const spec of extractRelativeSpecifiers(text)) {
       const target = path.resolve(path.dirname(file), spec);
       if (target.startsWith(resolvedOutput + path.sep) && existsSync(target)) fileStack.push(target);
@@ -1112,7 +1160,10 @@ export async function stageRubatoBundle({
     stats,
   });
   const engineProtected = await readEngineReceiptProtectedPaths(path.join(resolvedOutput, "engine/pi"));
-  await dedupeSubNodeModules(resolvedOutput, stats, engineProtected.withAncestors);
+  await dedupeSubNodeModules(resolvedOutput, stats, engineProtected.withAncestors, parsedTarget.platform);
+  if (parsedTarget.platform === "win32") {
+    await collapsePureJsPackages(resolvedOutput, { bun: findStagingBun(), protectedPaths: engineProtected.withAncestors });
+  }
 
   // 3. Prompts: copy runtime prompt pieces (excluding evals/) and synthesize fresh .build/
   const promptsSrc = path.join(resolvedRepo, "harness/prompts");
@@ -1124,6 +1175,11 @@ export async function stageRubatoBundle({
     rootPrefix: "harness/prompts",
   });
   await buildPromptsInto(promptsSrc, path.join(promptsDest, ".build"));
+
+  if (parsedTarget.platform === "win32") {
+    const harness = path.join(resolvedOutput, "harness");
+    await writeFile(path.join(harness, ASSET_HASH_FILE), JSON.stringify(await bundledAssetHashes(harness)));
+  }
 
   // 4. bundle.json (agreed layout contract)
   const bundle = {

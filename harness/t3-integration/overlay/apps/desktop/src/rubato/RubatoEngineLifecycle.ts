@@ -11,7 +11,9 @@
 // older engine still drains, and takes the stop over the IPC channel opened here, which works on
 // Windows too. If the app dies the channel closes and the engine drains and ends on its own.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
@@ -144,7 +146,7 @@ export interface EngineLifecycle {
 // Electron's pointer-compressed V8 cannot use a larger heap even with --max-old-space-size.
 // Use the release's own Node, never a PATH lookup. Set a ceiling, not a reservation, on
 // the shared engine alone; NODE_OPTIONS would also raise it for every spawned tool.
-export function engineLaunch(deps: EngineLifecycleDeps) {
+export function engineLaunch(deps: EngineLifecycleDeps, memoryBytes = NodeOS.totalmem()) {
   const node = deps.platform === "win32" && deps.resourcesPath
     ? NodePath.join(deps.resourcesPath, "engine", "node.exe") : undefined;
   const env: NodeJS.ProcessEnv = { ...deps.env, NODE_OPTIONS: `${deps.env.NODE_OPTIONS ?? ""} --experimental-strip-types`.trim() };
@@ -159,7 +161,9 @@ export function engineLaunch(deps: EngineLifecycleDeps) {
   // before capping old space at 4 GiB. Keep that x64 sizing rule without the cap.
   // On Windows Node 24 uses total physical memory, not the free RAM at app launch.
   if (!/--max[-_](?:old[-_]space|heap)[-_]size(?:[-_]percentage)?\b/.test(env.NODE_OPTIONS ?? "")) {
-    flags.push("--max-old-space-size-percentage=50");
+    const profile = env.RUBATO_PERF_PROFILE;
+    const small = profile === "constrained" || (profile !== "normal" && memoryBytes <= 8 * 1024 ** 3);
+    flags.push(`--max-old-space-size-percentage=${small ? 35 : 50}`);
   }
   return { command: node, flags, env };
 }
@@ -448,6 +452,57 @@ function runNodeScript(script: string, env: NodeJS.ProcessEnv): Promise<number |
   });
 }
 
+export function ownsGuiHome(home: string | undefined, t3Home: string, paths = NodePath) {
+  if (!home || !paths.isAbsolute(home)) return false;
+  const rel = paths.relative(home, t3Home);
+  return !paths.isAbsolute(rel) && !rel.startsWith("..");
+}
+
+// A stamp from a successful run of this exact bundle keeps the writer the only
+// authority for migrations, model ordering and defaults. Never trust paths alone.
+async function ensureGuiSettings(options: PackagedBootOptions, paths: RubatoRuntimePaths, env: NodeJS.ProcessEnv) {
+  const dir = NodePath.dirname(options.serverSettingsPath);
+  const stamp = NodePath.join(dir, ".rubato-wiring");
+  const integration = NodePath.join(paths.harnessDir, "t3-integration");
+  const snapshot = async () => {
+    const text = await NodeFS.promises.readFile(options.serverSettingsPath, "utf8");
+    const config = JSON.parse(text)?.providerInstances?.rubato?.config;
+    if (!paths.manifest || config?.bridgeModule !== env.RUBATO_GUI_BRIDGE ||
+        config?.descriptorPath !== env.RUBATO_GUI_DESCRIPTOR || config?.catalogueCwd !== env.RUBATO_GUI_CATALOGUE) return;
+    const revision = await NodeFS.promises.readFile(NodePath.join(dir, ".rubato-gui-settings"), "utf8");
+    const key = NodeCrypto.createHash("sha256").update(JSON.stringify([paths.manifest, revision, text])).digest("hex");
+    return { key, agy: config.agyBinaryPath };
+  };
+  try {
+    const saved = await snapshot();
+    if (saved && await NodeFS.promises.readFile(stamp, "utf8") === saved.key) {
+      // CLI discovery and repair of the user's AGY assets still run on a warm boot.
+      const lead = await import(/* @vite-ignore */ NodeURL.pathToFileURL(NodePath.join(integration, "agy-lead.mjs")).href);
+      const home = lead.agyHome(env);
+      const owned = ownsGuiHome(home, env.RUBATO_GUI_T3_HOME!);
+      const agy = owned ? await lead.findAgy(env) : undefined;
+      if ((agy ?? undefined) === saved.agy) {
+        if (agy) {
+          await NodeFS.promises.access(NodePath.join(dir, ".rubato-agy-lead"));
+          await lead.installLeadAgent(home, undefined, { env });
+          await lead.installLeadSkills(home);
+          await lead.installLeadMcp(home);
+        }
+        return;
+      }
+    }
+  } catch { /* Missing stamp, changed installation or failed repair: use the full writer. */ }
+  const code = await (options.runNode ?? runNodeScript)(NodePath.join(integration, "write-gui-settings.mjs"), env);
+  if (code !== 0) {
+    console.error(`rubato: writing the app's Rubato provider settings failed (exit ${code})`);
+    return;
+  }
+  try {
+    const saved = await snapshot();
+    if (saved) await NodeFS.promises.writeFile(stamp, saved.key);
+  } catch { /* A cache miss next time is harmless. */ }
+}
+
 /**
  * Before the T3 server starts: in a packaged app, resolve the bundle (its environment then reaches
  * the server), and write the server's Rubato provider wiring to the bundle's bridge
@@ -471,9 +526,7 @@ export async function bootPackagedRubato(options: PackagedBootOptions): Promise<
     RUBATO_GUI_DESCRIPTOR: NodePath.join(paths.agentDir, "server", "connection.json"),
     RUBATO_GUI_CATALOGUE: NodePath.dirname(paths.stateDir),
   };
-  const code = await (options.runNode ?? runNodeScript)(
-    NodePath.join(paths.harnessDir, "t3-integration", "write-gui-settings.mjs"), settingsEnv);
-  if (code !== 0) console.error(`rubato: writing the app's Rubato provider settings failed (exit ${code})`);
+  await ensureGuiSettings(options, paths, settingsEnv);
   const engineStarted = (async () => {
     try { await options.migrate?.(); } catch (error) { console.error(`rubato migration: ${String(error)}`); }
     return lifecycle.start();

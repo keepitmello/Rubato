@@ -369,3 +369,44 @@ test("a phone update never installs an older cached release after the newer down
   assert.deepEqual(events, ['prepare', 'record:0.1.49']);
   assert.equal(calls.quitAndInstall.length, 1);
 });
+
+test('Windows constrained hardware postpones only background discovery', async () => {
+  const { releaseStartupDelay, RUBATO_RELEASE_STARTUP_DELAY_MS } = await import('../overlay/apps/desktop/src/updates/RubatoReleaseUpdater.ts');
+  const gib = 1024 ** 3;
+  for (const [cores, ram] of [[4, 16], [8, 8]]) {
+    assert.ok(releaseStartupDelay('win32', cores, ram * gib) > 180_000);
+    assert.equal(releaseStartupDelay('darwin', cores, ram * gib), RUBATO_RELEASE_STARTUP_DELAY_MS);
+  }
+  assert.equal(releaseStartupDelay('win32', 8, 16 * gib), RUBATO_RELEASE_STARTUP_DELAY_MS);
+  const { updater, calls, timers } = makeUpdater({ platform: 'win32' });
+  updater.start();
+  assert.equal(timers[0].ms, releaseStartupDelay('win32'));
+  await updater.check('manual');
+  assert.equal(calls.download, 1);
+});
+
+test('remote updates serialize atomic publication, coalesce download ticks and cancel stale progress', async (t) => {
+  const { createRemoteStateWriter, REMOTE_UPDATER_STATE_FILE } = await import('../overlay/apps/desktop/src/updates/RubatoRemoteRestart.ts');
+  const { mkdtemp, readdir, readFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const directory = await mkdtemp(path.join(tmpdir(), 'rb-updater-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const updates = [];
+  const writer = createRemoteStateWriter(async (_, value) => updates.push(value.state), 10);
+  const progress = (downloadPercent) => writer.publish({ phase: 'downloading', downloadPercent }, { directory });
+  for (let i = 0; i <= 90; i++) progress(i);
+  assert.equal(updates.length, 0);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  await writer.settled();
+  assert.deepEqual(updates.map(x => x.downloadPercent), [0, 90]);
+  progress(99);
+  writer.publish({ phase: 'downloaded' }, { directory });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  await writer.settled();
+  assert.deepEqual(updates.map(x => x.phase), ['downloading', 'downloading', 'downloaded']);
+  const disk = createRemoteStateWriter();
+  for (const phase of ['checking', 'available', 'downloading', 'downloaded']) disk.publish({ phase }, { directory });
+  await disk.settled();
+  assert.deepEqual(await readdir(directory), [REMOTE_UPDATER_STATE_FILE]);
+  assert.equal(JSON.parse(await readFile(path.join(directory, REMOTE_UPDATER_STATE_FILE), 'utf8')).state.phase, 'downloaded');
+});

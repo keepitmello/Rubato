@@ -137,6 +137,18 @@ test('resolveApprovalBridgeNode finds an executable node in PATH and returns und
   assert.equal(wrapped.env?.ELECTRON_RUN_AS_NODE, '1');
 });
 
+test('agy update stays out of constrained cold starts without changing the regular cadence', async () => {
+  const { agyUpdateDelayMs, keepLocalAgyUpdated } = await import('../overlay/apps/server/src/provider/RubatoLocalAgy.ts');
+  const delays = [];
+  for (const [gb, cores, mode, minutes] of [[8, 8, 'auto', 15], [16, 4, undefined, 15], [16, 8, 'auto', 2],
+    [4, 2, 'normal', 2], [16, 8, 'constrained', 15]]) {
+    assert.equal(agyUpdateDelayMs(mode, gb * 1024 ** 3, cores), minutes * 60_000);
+  }
+  keepLocalAgyUpdated('/opt/agy-slow', '/home/me', { RUBATO_PERF_PROFILE: 'constrained' },
+    { schedule: (_, delay) => delays.push(delay) });
+  assert.deepEqual(delays, [15 * 60_000]);
+});
+
 test('agy update runs on the shared binary with only the system environment, once per binary', async () => {
   const { AGY_UPDATE_FIRST_DELAY_MS, AGY_UPDATE_INTERVAL_MS, keepLocalAgyUpdated } = await import('../overlay/apps/server/src/provider/RubatoLocalAgy.ts');
   const runs = [];
@@ -145,7 +157,7 @@ test('agy update runs on the shared binary with only the system environment, onc
     run: async (spawn) => { runs.push(spawn); },
     schedule: (run, delayMs) => { timers.push({ run, delayMs }); },
   };
-  const env = { PATH: '/usr/bin', HOME: '/isolated', T3_ACP_MCP_TOKEN: 'thread-only', GEMINI_API_KEY: 'secret' };
+  const env = { PATH: '/usr/bin', HOME: '/isolated', RUBATO_PERF_PROFILE: 'normal', T3_ACP_MCP_TOKEN: 'thread-only', GEMINI_API_KEY: 'secret' };
   assert.equal(keepLocalAgyUpdated('/opt/agy-update-test', '/home/me', env, deps), true);
   assert.equal(keepLocalAgyUpdated('/opt/agy-update-test', '/home/me', env, deps), false);
   assert.deepEqual(timers.map((timer) => timer.delayMs), [AGY_UPDATE_FIRST_DELAY_MS]);

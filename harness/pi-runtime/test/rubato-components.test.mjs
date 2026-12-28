@@ -10,9 +10,32 @@ import { buildRubatoComponents, rubatoComponentsFeature } from "../build-rubato.
 import { loadPiFeatures } from "../feature-catalog.mjs";
 import { CANDIDATE_FEATURE_NAMES } from "../features/rubato-components/candidate-main.mjs";
 import { stagePiRuntime } from "../stage-runtime.mjs";
+import { validateInBatches, validateCandidateStage } from "../features/rubato-components/validate-stage.mjs";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const run = promisify(execFile);
+
+test("validation caps concurrent reads, yields between batches and drains before returning the first failure", async () => {
+  for (const [profile, width] of [["normal", 4], ["constrained", 2]]) {
+    let active = 0, peak = 0, heartbeat = false;
+    const started = [];
+    const entries = Array.from({ length: 12 }, (_, i) => i);
+    await assert.rejects(validateInBatches(entries, async i => {
+      started.push(i);
+      peak = Math.max(peak, ++active);
+      if (i === 0) setImmediate(() => { heartbeat = true; });
+      if (i === width) assert.ok(heartbeat);
+      await Promise.resolve();
+      if (i === width) await yieldTurn();
+      active--;
+      if (i >= width) throw new Error(`bad entry ${i}`);
+    }, profile), new RegExp(`bad entry ${width}$`));
+    assert.equal(peak, width);
+    assert.equal(active, 0);
+    assert.deepEqual(started, entries.slice(0, width * 2));
+  }
+});
 
 test("current Rubato builds without Senpi and binds actual task/memory/MCP components in stock Pi", async (t) => {
   const scratch = await mkdtemp(join(tmpdir(), "rubato-component-integration-"));
@@ -26,6 +49,9 @@ test("current Rubato builds without Senpi and binds actual task/memory/MCP compo
   // bootstrap.mjs imports every candidate feature statically, so the staged subset must mirror the candidate list.
   const features = await loadPiFeatures(CANDIDATE_FEATURE_NAMES.filter((name) => name !== "runtime-factories"));
   const staged = await stagePiRuntime({ sourceRoot, outputRoot: join(scratch, "engine"), features: [...features, build.feature] });
+  await validateCandidateStage(staged.root, staged.receipt);
+  await assert.rejects(validateCandidateStage(staged.root, { ...staged.receipt, packageSha256: "0".repeat(64) }),
+    /hash mismatch: package.json/);
   const buildReceiptPath = join(build.root, "rubato-build.json");
   const receiptText = await readFile(buildReceiptPath, "utf8");
   for (const change of [

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { zstdCompressSync } from "node:zlib";
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import {
   BUNDLE_ARCHIVE_FILENAME,
   BUNDLE_ARCHIVE_MANIFEST,
@@ -323,9 +323,10 @@ test("source edits leave the dependency prefix intact and the manifest seals the
   const { randomBytes } = await import("node:crypto");
   await writeFile(path.join(src, "node_modules/dep/index.js"), randomBytes(768 * 1024));
   const build = async (v) => {
+    await writeFile(path.join(src, "engine/pi/rubato-task.js"), v.repeat(1024 * 1024 + 1));
     await writeFile(path.join(src, "a.js"), `export default '${v}'`);
     const archivePath = path.join(root, `${v}.zst`);
-    const { manifest } = await packBundleArchive(src, { archivePath });
+    const { manifest } = await packBundleArchive(src, { archivePath, manifestMeta: { platform: "win32" } });
     assert.ok(validateBundleArchiveManifest({ ...manifest, stageSha256: "bad" }).some((error) => error.includes("stageSha256")));
     assert.equal(manifest.stageSha256, createHash("sha256").update("{}").digest("hex"));
     await extractBundleArchive(archivePath, path.join(root, v), { expectedSha256: manifest.sha256 });
@@ -333,5 +334,11 @@ test("source edits leave the dependency prefix intact and the manifest seals the
     return readFile(archivePath);
   };
   const a = await build("a"), b = await build("a-longer-edit");
+  for (const bytes of [a, b]) {
+    assert.notDeepEqual(bytes.subarray(-9), zstdCompressSync(Buffer.alloc(0)), "no trailing empty zstd frame");
+  }
+  const tar = zstdDecompressSync(a);
+  const dep = tar.indexOf("node_modules/dep/index.js");
+  assert.ok(dep >= 0 && tar.indexOf("engine/pi/rubato-task.js") > dep);
   assert.deepEqual(a.subarray(0, 512 * 1024), b.subarray(0, 512 * 1024));
 });

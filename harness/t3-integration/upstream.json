@@ -348,6 +348,7 @@
     "apps/web/src/composer-logic.test.ts": "2345d34a071d97aec97036e9c6a5ec356d7314c63ae3e9f5df7f97d3fe116d3c",
     "apps/web/src/composer-logic.ts": "ad8144c9f3e718fc383aa0eb1f796df6c4f263bfa4c96bd345270e37caecf3ff",
     "apps/web/src/connection/clientMetadata.ts": "0e781b9bfeb5464dab77ced69cdaec230df1f7112013fd0ae1c99052302d9715",
+    "apps/web/src/components/DiffWorkerPoolProvider.tsx": "7f7a172b43259a3042ad9820103135801379be8bf19bf648df81a687ab0508f0",
     "apps/web/src/connection/platform.ts": "0dcbc744b3b5045f4ad64993b0ae0d646fc2b598e44d78b6777230813ca87425",
     "apps/web/src/contextMenuFallback.ts": "381cc6bda96b377289e6284b889b88bd3e24722986e4a4f203cc2e6490533424",
     "apps/web/src/environments/primary/auth.ts": "af88aade420b05ff1099a8513d357e5b6d949ea5306c1c6847c6f2141d3a064d",

@@ -3,6 +3,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -32,6 +33,14 @@ const spec: ServiceSpec = {
   name: "companion",
 };
 
+// SQL triggers schedule fixed windows an hour ahead. Explicit backfills can
+// become due immediately; keep one signal even if the worker is still busy.
+export const timelineIdleMs = (sql: SqlClient.SqlClient) =>
+  sql<{ seconds: number | null }>`
+    SELECT MIN(p.due) - unixepoch() AS seconds FROM rubato_companion_progress p
+    JOIN rubato_companion_rooms r ON p.thread_id=r.thread_id WHERE p.due IS NOT NULL
+  `.pipe(Effect.map(([row]) => Math.max(500, Math.min(30, row?.seconds ?? 30) * 1000)));
+
 export const rubatoCompanionRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth;
@@ -50,11 +59,13 @@ export const rubatoCompanionRouteLayer = Layer.unwrap(
             ),
           )
         : false;
+    const wake = yield* Queue.dropping<void>(1);
     if (timelineReady) {
       const work = Effect.gen(function* () {
         const bridge = yield* rubatoBridge();
         const busy = yield* runTimelineJob(sql, bridge);
-        yield* Effect.sleep(busy ? "500 millis" : "5 seconds");
+        if (busy) yield* Effect.sleep("500 millis");
+        else yield* Queue.take(wake).pipe(Effect.timeoutOption(yield* timelineIdleMs(sql)));
       });
       yield* Effect.forkScoped(Effect.forever(work.pipe(
         Effect.catchCause((cause) => Effect.logWarning("Companion timeline retry", { cause }).pipe(
@@ -84,7 +95,7 @@ export const rubatoCompanionRouteLayer = Layer.unwrap(
         if (action === "said") return yield* segnoSaid(request, sql);
         if (action === "timeline" || action === "timeline-backfill") {
           if (!timelineReady) return HttpServerResponse.empty({ status: 503 });
-          return yield* timelineRequest(request, action, sql, yield* rubatoBridge().pipe(Effect.provide(services)))
+          return yield* timelineRequest(request, action, sql, yield* rubatoBridge().pipe(Effect.provide(services)), wake)
             .pipe(Effect.provide(services));
         }
         return yield* answerFromService(spec, serverSettings, path, request);
@@ -107,6 +118,7 @@ const TimelineBody = Schema.Struct({
 export const timelineRequest = Effect.fn("RubatoCompanion.timeline")(function* (
   request: HttpServerRequest.HttpServerRequest, action: "timeline" | "timeline-backfill",
   sql: SqlClient.SqlClient, bridge: Pick<PiBridge, "companionSession" | "companionIdOf" | "roomCallWindows"> | null,
+  wake?: Queue.Enqueue<void>,
 ) {
   const error = (status: number, message: string) => HttpServerResponse.jsonUnsafe({ error: { message } }, { status });
   if (request.method !== "POST") return error(405, "Use POST.");
@@ -134,6 +146,7 @@ export const timelineRequest = Effect.fn("RubatoCompanion.timeline")(function* (
   }
   if (action === "timeline-backfill") {
     const queued = yield* queueBackfill(sql, threadId, input);
+    if (wake) Queue.offerUnsafe(wake, undefined);
     return HttpServerResponse.jsonUnsafe({ queued: true, days: queued.length, threadId });
   }
   const companion = known?.companionId ?? bridge?.companionIdOf?.(session.sessionId) ?? "segno";

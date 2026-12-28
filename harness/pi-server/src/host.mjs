@@ -449,7 +449,7 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
   if (resolvedAgyIdleMs !== null && (!Number.isFinite(resolvedAgyIdleMs) || resolvedAgyIdleMs < 0)) throw new TypeError('Invalid agyIdleMs');
   // `sessionIndexPath` keeps parsed session metadata across engine restarts (session-files.mjs).
   const files = new SessionFiles(sessionsDir, { SessionManager, indexPath: sessionIndexPath, onError });
-  const directory = replicatedState({ revision: 0, threadRequestsRevision: 0, sessions: [] });
+  const directory = replicatedState({ serverId, revision: 0, threadRequestsRevision: 0, sessions: [] });
   // What the app should do with a conversation's thread (thread-requests.mjs); kept across restarts
   // in `threadRequestsPath` so a closed app still applies them when it next runs.
   const threadRequests = createThreadRequests({ file: threadRequestsPath, onError,
@@ -656,7 +656,16 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
       attachClient(presentation) {
         let externalLead;
         return endpoint([
-          [Directory, { state: directory, list: async () => (await refresh()).sessions,
+          [Directory, { state: directory, list: async (options) => {
+            // A forced repair must not piggyback on a clean watcher poll already in flight.
+            if (options?.fresh === true && refreshing) await refreshing;
+            return (await refresh({ incremental: options?.fresh !== true })).sessions;
+          },
+            // One hovered thread needs an exact timestamp even before the filesystem event arrives.
+            lookup: async (id) => {
+              const row = await files.resolve(id);
+              return { sessionId: id, touchedAt: files.touchedAt(row.file), runtimeId: handles.get(id)?.worker.id ?? null };
+            },
             transcript: async (id, options) => wire(await files.transcript(id, options ?? {})), catalogue: async (cwd) => wire(await catalogue(cwd)) }],
           [Management, {
             choosePresentation: async choice => {

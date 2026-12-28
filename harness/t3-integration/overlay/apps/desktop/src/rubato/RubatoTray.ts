@@ -1,10 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalConsole:off -- A plain Electron-side helper, outside the Effect runtime.
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off globalConsole:off -- A plain Electron-side helper, outside the Effect runtime.
 // Closing Rubato's window does not quit Rubato. The companion, the nightly dream, scheduled tasks
 // and the phone's remote hub live in the engine the app owns (RubatoEngineLifecycle.ts), so the
 // window hides and a menu bar (macOS) or system tray (Windows) icon stays with Open Rubato, Check
 // for Updates and Quit Rubato. Quitting — from that menu, Cmd-Q, or an update installing — closes
 // the window for real.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher, type Dirent } from "node:fs";
+import { mkdirSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { access, readdir, readFile, rm } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { homedir } from "node:os";
 import * as NodePath from "node:path";
@@ -114,74 +115,109 @@ const reconcileOrphan: ReconcileOrphan = async (...args) => {
 function monitorDesktop(root: string, shortcuts: NonNullable<RubatoTrayElectron["globalShortcut"]>,
   render: (count: number, accelerator: string, stop: () => void) => void, reconcile: ReconcileOrphan) {
   const checking = new Set<string>();
+  const interrupted = new Set<string>();
   const accelerator = process.env.RUBATO_DESKTOP_STOP_SHORTCUT?.trim() || "CommandOrControl+Shift+.";
   mkdirSync(root, { recursive: true, mode: 0o700 });
   let registered = false;
-  let count = -1;
-  const active = () => {
+  let watcher: FSWatcher | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  let scanning = false;
+  let dirty = false;
+  let mailboxes: string[] = [];
+  const active = async () => {
     const names: string[] = [];
-    let files: Dirent[];
-    try { files = readdirSync(root, { withFileTypes: true }); }
-    catch { return names; }
-    for (const file of files) {
+    for (const file of await readdir(root, { withFileTypes: true })) {
+      if (disposed) break;
       if (!file.isFile() || !/^rubato-[0-9a-f]{32}\.json$/.test(file.name)) continue;
       const path = NodePath.join(root, file.name);
       try {
-        const { pid, born } = JSON.parse(readFileSync(path, "utf8"));
+        const { pid, born } = JSON.parse(await readFile(path, "utf8"));
         if (!Number.isSafeInteger(pid) || pid <= 0) continue;
         const mailbox = path.slice(0, -5) + ".stop";
         if (typeof born === "string") {
-          // A dead outer process may still own a detached provider. Keep its
-          // shortcut until the bundled runtime confirms both identities are gone.
+          // Never block registration on a slow process-table lookup. A dead worker can own a live provider.
           if (!checking.has(path)) {
             checking.add(path);
-            void reconcile(NodePath.dirname(root), file.name.slice(0, -5), existsSync(mailbox), { pid, born })
-              .then(live => {
-                if (live) return;
-                rmSync(path, { force: true });
-                rmSync(mailbox, { force: true });
-              }).catch(() => { /* retain Stop and retry on the next scan */ })
-              .finally(() => checking.delete(path));
+            void access(mailbox).then(() => true, () => false)
+              .then(stop => reconcile(NodePath.dirname(root), file.name.slice(0, -5), stop, { pid, born }))
+              .then(async live => {
+                if (live || disposed) return;
+                await rm(path, { force: true });
+                await rm(mailbox, { force: true });
+                refresh();
+              }).catch(() => { /* keep Stop available and retry on the next scan */ })
+              .finally(() => {
+                checking.delete(path);
+                if (interrupted.delete(path)) refresh();
+              });
           }
-        } else process.kill(pid, 0); // Legacy records are liveness-only.
+        } else process.kill(pid, 0);
         names.push(mailbox);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ESRCH") {
-          try { rmSync(path, { force: true }); } catch { /* retry on the next scan */ }
-        }
+        if ((error as NodeJS.ErrnoException).code === "ESRCH") await rm(path, { force: true }).catch(() => {});
       }
     }
     return names;
   };
-  function stop() {
-    for (const path of active()) {
+  function sendStop(paths: string[]) {
+    for (const path of paths) {
       try { writeFileSync(path, "", { flag: "wx", mode: 0o600 }); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") console.warn("Desktop stop request failed"); }
     }
   }
-  const refresh = () => {
-    const next = active().length;
-    if (next === count) return;
-    count = next;
-    if (count && !registered) {
-      try { registered = shortcuts.register(accelerator, stop); } catch { registered = false; }
-    } else if (!count && registered) {
-      shortcuts.unregister(accelerator);
-      registered = false;
+  function stop() {
+    const sent = new Set(mailboxes);
+    for (const path of checking) interrupted.add(path);
+    sendStop(mailboxes);
+    // Also catch jobs registered just before the shortcut, before fs.watch delivered the event.
+    void active().then(paths => sendStop(paths.filter(path => !sent.has(path)))).catch(() => {}).finally(refresh);
+  }
+  async function scan() {
+    try {
+      do {
+        dirty = false;
+        const next = await active();
+        if (disposed) return;
+        const changed = next.length !== mailboxes.length;
+        mailboxes = next;
+        if (!changed) continue;
+        if (next.length && !registered) {
+          try { registered = shortcuts.register(accelerator, stop); } catch { registered = false; }
+        } else if (!next.length && registered) {
+          shortcuts.unregister(accelerator);
+          registered = false;
+        }
+        render(next.length, registered ? accelerator : "", stop);
+      } while (dirty && !disposed);
+    } catch { /* Keep the last known shortcuts on transient registry errors. */ }
+    finally {
+      scanning = false;
+      if (!disposed && (mailboxes.length || !watcher)) {
+        timer = setTimeout(refresh, watcher ? 5000 : 2000);
+        timer.unref();
+      }
     }
-    render(count, registered ? accelerator : "", stop);
-  };
-  let watcher: FSWatcher | undefined;
-  try {
-    watcher = watch(root, refresh);
-    watcher.on("error", () => watcher?.close());
-  } catch { /* Periodic reconciliation remains available. */ }
-  const timer = setInterval(refresh, 1000);
-  timer.unref();
+  }
+  function refresh() {
+    if (disposed) return;
+    if (scanning) { dirty = true; return; }
+    clearTimeout(timer);
+    scanning = true;
+    if (!watcher) {
+      try {
+        watcher = watch(root, refresh);
+        watcher.on("error", () => { watcher?.close(); watcher = undefined; refresh(); });
+      } catch { /* Fall back until the registry can be watched. */ }
+    }
+    void scan();
+  }
+  render(0, "", stop);
   refresh();
   return () => {
+    disposed = true;
     watcher?.close();
-    clearInterval(timer);
+    clearTimeout(timer);
     if (registered) shortcuts.unregister(accelerator);
   };
 }

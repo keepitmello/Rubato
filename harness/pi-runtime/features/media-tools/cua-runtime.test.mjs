@@ -436,3 +436,38 @@ test('withDesktop passes through when an older driver does not support health_re
 	}, async () => ({ ok: true })), /Grant Cua Driver Accessibility/);
 	assert.equal(launches, 0);
 });
+
+test('a protected process reusing a verified Windows PID cannot wedge Stop', async () => {
+	const { trayLiveness } = await import('./src/research/desktop-process.mjs');
+	const worker = { pid: 12345, born: 'worker' };
+	let current = worker, inspections = 0;
+	const alive = trayLiveness({
+		probe() { if (current !== worker) throw Object.assign(new Error('protected'), { code: 'EPERM' }); },
+		inspect: async () => { inspections++; return new Map([[worker.pid, current]]); },
+	});
+	assert.equal(await alive([worker]), true);
+	current = { ...worker, born: 'system' };
+	assert.equal(await alive([worker]), false);
+	assert.equal(inspections, 2);
+});
+
+test('tray birth checks share a snapshot and never authorize Stop from a cached PID', async () => {
+	const { trayLiveness } = await import('./src/research/desktop-process.mjs');
+	const worker = { pid: 12345, born: 'first' };
+	let inspections = 0, probes = 0, current = worker;
+	const alive = trayLiveness({
+		probe() { probes++; if (!current) throw Object.assign(new Error('gone'), { code: 'ESRCH' }); },
+		inspect: async () => { inspections++; return new Map([[worker.pid, current]]); },
+	});
+	await Promise.all([alive([worker]), alive([worker])]);
+	for (let tick = 0; tick < 60; tick++) assert.equal(await alive([worker]), true);
+	assert.equal(inspections, 1);
+	assert.equal(probes, 62);
+	current = { ...worker, born: 'reused' };
+	assert.equal(await alive([worker], true), false);
+	assert.equal(inspections, 2);
+	assert.equal(await alive([current]), true);
+	current = null;
+	assert.equal(await alive([worker]), false);
+	assert.equal(inspections, 3);
+});

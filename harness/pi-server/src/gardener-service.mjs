@@ -1,5 +1,6 @@
 // The profile's only Dream clock. Companion editors stay in their own claimed
 // workers; neither a slow home nor a slow project holds up another home.
+import { perfProfile } from '../../rubato-pi/src/perf-profile.mjs';
 import { existsSync, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -117,7 +118,15 @@ export function gardenerClock({ companions, run, stamp, now = Date.now, onError,
 
 export function start(ctx) {
   const env = { ...ctx.env, RUBATO_PI_CODING_AGENT_DIR: ctx.agentDir };
-  async function run(flag, ...args) {
+  // Only CLI launches share a lane. Home checks, proposal delivery and their failures stay independent.
+  let tail = Promise.resolve();
+  let closed = false;
+  function run(...args) {
+    const task = tail.then(() => { if (!closed && !ctx.signal.aborted) return launch(...args); });
+    tail = task.catch(() => {});
+    return task;
+  }
+  async function launch(flag, ...args) {
     if (env.PI_OFFLINE === '1' || env.NODE_ENV === 'test') return;
     // The CLI checks installed-copy/profile authority before *any* write.
     const child = resolveMemoryCliInvocation('dream', [flag, ...args], { env });
@@ -133,8 +142,12 @@ export function start(ctx) {
     run, stamp: () => inboxStamp(env), onError: ctx.onError, maintain: () => maintainProposals({ ...ctx, env }),
   });
   const tick = () => void clock.check().catch(ctx.onError);
-  const timer = setInterval(tick, MINUTE);
-  timer.unref?.();
-  tick();
-  return { check: clock.check, close() { clearInterval(timer); clock.close(); } };
+  let timer;
+  const startup = setTimeout(() => {
+    tick();
+    timer = setInterval(tick, MINUTE);
+    timer.unref();
+  }, perfProfile({ env }).gardenerDelayMs);
+  startup.unref();
+  return { check: clock.check, close() { closed = true; clearTimeout(startup); clearInterval(timer); clock.close(); } };
 }

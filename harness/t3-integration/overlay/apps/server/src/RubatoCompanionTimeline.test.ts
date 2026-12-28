@@ -5,6 +5,7 @@ import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import { HttpServerRequest } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as EventSink from "./orchestration-v2/EventSink.ts";
@@ -13,7 +14,7 @@ import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import { buildBoundedThreadProjection } from "./orchestration-v2/threadHistoryPaging.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as Importer from "./provider/RubatoThreadImporter.ts";
-import { timelineRequest } from "./RubatoCompanion.ts";
+import { timelineIdleMs, timelineRequest } from "./RubatoCompanion.ts";
 import { decideEvent, eventLimit, parseDecision, type RoomEvent } from "./RubatoCompanionEvents.ts";
 import { installTimeline, readEvents, readTimeline, registerRoom, WINDOW_SECONDS } from "./RubatoCompanionTimeline.ts";
 import { queueBackfill, runTimelineJob } from "./RubatoCompanionTimelineWorker.ts";
@@ -78,6 +79,18 @@ describe("sparse landmarks", () => {
     }
   });
 });
+
+it.live("backs off empty timelines but wakes for the next fixed deadline", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* installTimeline(sql);
+    expect(yield* timelineIdleMs(sql)).toBe(30_000);
+    yield* seed(sql);
+    yield* sql`UPDATE rubato_companion_progress SET due=unixepoch()+4`;
+    expect(yield* timelineIdleMs(sql)).toBeLessThanOrEqual(4000);
+    yield* settle(sql);
+    expect(yield* timelineIdleMs(sql)).toBe(500);
+  }).pipe(Effect.provide(db)));
 
 it.live("classifies fixed windows; sends only new text and events; continue and rename keep one anchor", () =>
   Effect.gen(function* () {
@@ -193,10 +206,11 @@ for (const model of ["native", "agy/main/test"]) {
       }
       const bridge = { companionSession: async (id: string) => id === "session-room",
         roomCallWindows: () => [{ from: at(8, 2, 1), to: at(8, 4, 1) }] };
+      const wake = yield* Queue.dropping<void>(1);
       const request = (action: "timeline" | "timeline-backfill", body: unknown) =>
         timelineRequest(HttpServerRequest.fromWeb(new Request(`http://localhost/rubato/companion/${action}`, {
           method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-        })), action, sql, bridge);
+        })), action, sql, bridge, wake);
       expect((yield* request("timeline", { threadId: "ordinary" })).status).toBe(404);
       expect((yield* request("timeline-backfill", { sessionId: "session-ordinary" })).status).toBe(404);
       expect((yield* request("timeline", { sessionId: "session-room", query: "회의" })).status).toBe(200);
@@ -223,7 +237,9 @@ for (const model of ["native", "agy/main/test"]) {
       const reply = yield* store.getThreadHistoryPage(threadId, bounded.historyCursor!, assistant.entryId, true);
       expect(reply.items.some(({ item }) => item.type === "assistant_message" &&
         item.id !== assistant.entryId && item.messageId === assistant.entryId)).toBe(true);
+      expect(Queue.takeUnsafe(wake)).toBeUndefined();
       expect((yield* request("timeline-backfill", { sessionId: "session-room", overnight: true })).status).toBe(200);
+      expect(Queue.takeUnsafe(wake)).toBeDefined();
       expect(yield* sql`SELECT * FROM rubato_companion_progress`).toHaveLength(10);
       expect(yield* queueBackfill(sql, threadId, { dayKey: older.dayKey, force: true })).toHaveLength(1);
       expect(yield* queueBackfill(sql, threadId, { force: true })).toHaveLength(10);

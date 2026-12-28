@@ -455,18 +455,64 @@ test('detached polling only parses changed folds and follows replacement, remova
 
   // Same-length id, same timestamp, fresh inode, just like writeState's rename.
   const stamp = new Date('2026-01-01T12:00:00Z');
+  // Directory change notifications may arrive over several I/O turns (notably FSEvents).
+  const observe = async predicate => {
+    const end = Date.now() + 3000;
+    do {
+      await bridge.backfillDetached();
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    } while (Date.now() < end);
+    assert.fail(`binding changes did not arrive: ${JSON.stringify(seen)}`);
+  };
+  const prior = reads;
   utimesSync(first, stamp, stamp);
-  await bridge.backfillDetached();
+  await observe(() => reads > prior);
   const before = reads;
   save(first + '.tmp', 'cc'); utimesSync(first + '.tmp', stamp, stamp); renameSync(first + '.tmp', first);
   rmSync(second);
-  await bridge.backfillDetached();
+  await observe(() => seen.T1 === 'fixture-cc' && !seen.T2);
   assert.deepEqual(seen, { T1: 'fixture-cc' });
   assert.equal(reads, before + 1);
   writeFileSync(first, '{bad');
-  await bridge.backfillDetached();
+  await observe(() => !seen.T1);
   assert.deepEqual(seen, {}, 'a failed read must not reuse the previous id');
   save(first, 'restored'); save(second, 'new');
-  await bridge.backfillDetached();
+  await observe(() => seen.T1 === 'fixture-restored' && !!seen.T2);
   assert.deepEqual(seen, { T1: 'fixture-restored', T2: 'fixture-new' });
+});
+
+test('5,000 unchanged bindings and inventory share one live directory, no synchronous stats or list RPCs', async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rb-index-'));
+  const bridge = new RubatoPiBridge({ instanceId: 'fixture', sessionStateDir: dir, backfillMs: 60_000, shows: () => true });
+  t.after(async () => { await bridge.close(); rmSync(dir, { recursive: true, force: true }); });
+  const sessions = Array.from({ length: 5000 }, (_, i) => ({ sessionId: `S${i}` }));
+  for (const row of sessions) writeFileSync(path.join(dir, `${row.sessionId}.json`), JSON.stringify(row));
+  const client = { list: t.mock.fn(async () => sessions) };
+  bridge.viaInventory = async call => call(client);
+  bridge.acceptDirectory(client, { serverId: 'server', revision: 5, sessions });
+  await bridge.backfillDetached();
+  assert.equal(bridge.backfillBindings.size, sessions.length);
+  await bridge.backfillDetached(); // drain notifications already queued while the watcher opened
+  const fs = (await import('node:fs')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const stats = t.mock.method(fs, 'statSync');
+  const asyncStats = t.mock.method(fs.promises, 'stat');
+  syncBuiltinESMExports();
+  try {
+    bridge.acceptDirectory(client, { serverId: 'server', revision: 4, sessions: [] });
+    await bridge.backfillDetached();
+    assert.equal((await bridge.inventory()).length, sessions.length);
+    assert.equal(client.list.mock.callCount(), 0);
+    assert.equal(stats.mock.calls.filter(call => String(call.arguments[0]).startsWith(dir)).length, 0);
+    assert.equal(asyncStats.mock.calls.filter(call => String(call.arguments[0]).startsWith(dir)).length, 0);
+    const next = { list: t.mock.fn(async () => []) };
+    bridge.directorySnapshot = bridge.directorySessions = undefined;
+    bridge.viaInventory = async call => call(next);
+    assert.deepEqual(await bridge.inventory(), []);
+    assert.deepEqual(bridge.directorySessions, []);
+    bridge.acceptDirectory(next, { serverId: 'server', revision: 0, sessions: sessions.slice(0, 1) });
+    assert.equal((await bridge.inventory()).length, 1);
+    assert.equal(next.list.mock.callCount(), 1);
+  } finally { stats.mock.restore(); asyncStats.mock.restore(); syncBuiltinESMExports(); }
 });

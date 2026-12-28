@@ -51,6 +51,11 @@ ${If} ${FileExists} "$INSTDIR\*.*"
   ${EndIf}
 ${EndIf}
 
+; Update work competes with the foreground on slow Windows machines.
+${If} ${Silent}
+${AndIf} ${isUpdated}
+  System::Call 'kernel32::SetPriorityClass(p -1, i 0x00004000)i'
+${EndIf}
 ClearErrors
 SetOutPath "$INSTDIR"
 IfErrors installFailed
@@ -119,23 +124,25 @@ ${If} $previousSlot != ""
     System::Call 'kernel32::GetTickCount()i.r2'
     GetFullPathName $1 "$INSTDIR\.."
     StrCpy $retiredSlot "$1\.rubato-old-bundle-$pid-$2"
-    ClearErrors
-    Rename "$previousSlot" "$retiredSlot"
-    ${IfNot} ${Errors}
-    ${AndIf} $INSTDIR != $canonicalSlot
+    ; When installing directly to canonical, the .rb slot stays bootable
+    ; until registry and shortcuts have switched. Otherwise keep these two
+    ; renames adjacent and restore the old slot on a failed promotion.
+    ${If} $INSTDIR != $canonicalSlot
       ClearErrors
-      Rename "$INSTDIR" "$canonicalSlot"
-      ${If} ${Errors}
-        Rename "$retiredSlot" "$previousSlot"
-        Goto installFailed
+      Rename "$previousSlot" "$retiredSlot"
+      ${IfNot} ${Errors}
+        ClearErrors
+        Rename "$INSTDIR" "$canonicalSlot"
+        ${If} ${Errors}
+          Rename "$retiredSlot" "$previousSlot"
+          Goto installFailed
+        ${EndIf}
+        StrCpy $INSTDIR "$canonicalSlot"
       ${EndIf}
-      StrCpy $INSTDIR "$canonicalSlot"
     ${EndIf}
     ClearErrors
 ${EndIf}
 StrCpy $appExe "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
-; Preserve electron-updater's cached old installer for differential download.
-!insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}"
 ClearErrors
 !insertmacro registryAddInstallInfo
 Var /GLOBAL keepShortcuts
@@ -146,6 +153,16 @@ ${OrIf} ${FileExists} "$newDesktopLink"
   !insertmacro addDesktopLink $keepShortcuts
 ${EndIf}
 !insertmacro customInstall
+${If} $previousSlot != ""
+${AndIf} $previousSlot != $canonicalSlot
+  ReadRegStr $4 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+  ${If} $4 == $INSTDIR
+    Rename "$previousSlot" "$retiredSlot"
+  ${EndIf}
+${EndIf}
+; Preserve electron-updater's cached old installer for differential download.
+!insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}"
+ClearErrors
 StrCpy $launchLink "$appExe"
 ${If} ${FileExists} "$newStartMenuLink"
   StrCpy $launchLink "$newStartMenuLink"
@@ -153,6 +170,10 @@ ${EndIf}
 ${IfNot} ${Silent}
 ${OrIf} ${isForceRun}
   HideWindow
+  ${If} ${Silent}
+  ${AndIf} ${isUpdated}
+    System::Call 'kernel32::SetPriorityClass(p -1, i 0x00000020)i'
+  ${EndIf}
   !insertmacro StartApp
 ${EndIf}
 !insertmacro quitSuccess

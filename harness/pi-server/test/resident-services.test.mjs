@@ -276,3 +276,31 @@ test('remove and removeCompanion stop only that companion services and wait for 
   assert.deepEqual(await lines(compDream), ['start', 'closed']);
   assert.deepEqual(await lines(keepMarker), ['start']);
 });
+
+test('Windows resident set omits the simulator and lazily follows hub specs, registry and settings', async t => {
+  const { watchResidentFiles } = await import('../src/profile-server.mjs');
+  const { defaultPaths } = await import('../../../scripts/remote-release/constants.mjs');
+  const home = await mkdtemp(path.join(tmpdir(), 'rb-resident-watch-'));
+  const env = { HOME: home, USERPROFILE: home, RUBATO_COMPANIONS_FILE: path.join(home, 'companions.json') };
+  const paths = defaultPaths(home);
+  const specs = residentServices(env, undefined, 'win32');
+  assert.equal(specs.some(s => s.name === 'hub' || s.name === 'simulator-watch'), false);
+  assert.ok(residentServices(env, undefined, 'darwin').some(s => s.name === 'simulator-watch'));
+  const active = new Map(specs.map(s => [s.name, s]));
+  const failures = [];
+  const stop = watchResidentFiles({
+    has: name => active.has(name), add: spec => active.set(spec.name, spec), remove: async name => active.delete(name),
+    companionEntries: () => [...active.values()].filter(s => s.options?.claim),
+  }, error => failures.push(error), env, paths);
+  t.after(async () => { await stop(); await rm(home, { recursive: true, force: true }); });
+  await mkdir(paths.state, { recursive: true });
+  await writeFile(paths.service, '{}');
+  await until(() => active.has('hub'), 'hub added', 3000);
+  await rm(paths.service);
+  await until(() => !active.has('hub'), 'hub removed', 3000);
+  await writeFile(env.RUBATO_COMPANIONS_FILE, JSON.stringify({ default: { call: { enabled: false } }, companions: [] }));
+  await until(() => !active.has('call'), 'registry changed', 3000);
+  writeSettings({ enabled: true }, env);
+  await until(() => active.has('companion'), 'settings changed', 3000);
+  assert.deepEqual(failures, []);
+});

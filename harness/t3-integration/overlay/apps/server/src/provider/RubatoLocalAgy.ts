@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { access, copyFile, lstat, mkdir, readlink, rm, stat, symlink } from "node:fs/promises";
 import path from "node:path";
+import { availableParallelism, totalmem } from "node:os";
 
 export const LOCAL_AGY_AGENT = "RUBATO_LOCAL_AGY_AGENT";
 export const LOCAL_AGY_ISOLATED = "RUBATO_LOCAL_AGY_ISOLATED";
@@ -127,6 +128,11 @@ export function localAgySpawn(
 
 /** Startup delay and interval for `agy update`; the new binary is used from the next launch. */
 export const AGY_UPDATE_FIRST_DELAY_MS = 2 * 60 * 1000;
+export function agyUpdateDelayMs(profile: string | undefined, memoryBytes = totalmem(), cores = availableParallelism()) {
+  const constrained = profile === "constrained" ||
+    (profile !== "normal" && (memoryBytes <= 8 * 1024 ** 3 || cores <= 4));
+  return constrained ? 15 * 60 * 1000 : AGY_UPDATE_FIRST_DELAY_MS;
+}
 export const AGY_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const AGY_UPDATE_TIMEOUT_MS = 10 * 60 * 1000;
 const agyUpdateBinaries = new Set<string>();
@@ -169,7 +175,7 @@ export function keepLocalAgyUpdated(
   const tick = () => {
     void run(spawn).catch(() => undefined).finally(() => schedule(tick, AGY_UPDATE_INTERVAL_MS));
   };
-  schedule(tick, AGY_UPDATE_FIRST_DELAY_MS);
+  schedule(tick, agyUpdateDelayMs(environment.RUBATO_PERF_PROFILE));
   return true;
 }
 

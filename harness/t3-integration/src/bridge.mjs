@@ -1,3 +1,4 @@
+import { Directory } from '../../pi-server/src/contracts.mjs';
 import { SessionClient } from '../../pi-server/src/client.mjs';
 import { readDescriptor } from '../../pi-server/src/descriptor.mjs';
 import { ensureProfileEngine } from '../../pi-server/src/discovery.mjs';
@@ -16,8 +17,9 @@ import { RubatoRpcConnection, transportFailure, ENGINE_RUN_TEXT, STEP_CONTINUE_T
 import { SessionStateFold, readSessionCache } from './session-state.mjs';
 import { resolveSessionPrompt, SessionPromptError } from './session-prompts.mjs';
 import { normalizeAutoCompactSettings } from '../../pi-runtime/features/compaction/auto-compact.mjs';
-import { readFile, rename, writeFile } from 'node:fs/promises';
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
+import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { perfProfile } from '../../rubato-pi/src/perf-profile.mjs';
+import { watch, appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { runPrint, stockEngineLaunch } from './stats/stories.mjs';
@@ -477,14 +479,17 @@ export class RubatoPiBridge {
     if (this.inventoryClient?.client.connected) return this.inventoryClient;
     if (this.connecting) return this.connecting;
     this.connecting = (async () => {
+      this.directorySnapshot = this.directorySessions = undefined;
       await this.inventoryClient?.close();
       t3BridgeLog('ensureDescriptor', this.descriptorPath);
       this.descriptor = await this.findEngine(this.descriptorPath);
       t3BridgeLog('connect', this.descriptor?.socketPath);
       this.inventoryClient = await new SessionClient({ ...this.descriptor, onError: this.onError }).connect();
       let seenRequestsRevision = null;
-      this.inventoryClient.subscribeDirectory?.((state) => {
-        if (Array.isArray(state?.sessions)) this.directorySessions = state.sessions;
+      const client = this.inventoryClient;
+      client.subscribeDirectory?.((state) => {
+        if (this.closed || this.inventoryClient !== client) return;
+        this.acceptDirectory(client, state);
         const revision = state?.threadRequestsRevision;
         if (typeof revision !== 'number') return;
         if (seenRequestsRevision === null) { seenRequestsRevision = revision; return; }
@@ -514,7 +519,7 @@ export class RubatoPiBridge {
         if (this.closed || !transportFailure(error)) throw error;
         // A concurrent request may have replaced the dead socket already.
         if (client && client === this.inventoryClient) {
-          this.inventoryClient = undefined;
+          this.inventoryClient = this.directorySessions = this.directorySnapshot = undefined;
           await client.abandon().catch(() => {});
         }
         if (attempt >= 2 || (client && !replay)) throw error;
@@ -576,10 +581,11 @@ export class RubatoPiBridge {
     const fold = this.sessionStates.get(threadId);
     if (!fold) return;
     try {
-      mkdirSync(path.dirname(file), { recursive: true });
+      await mkdir(path.dirname(file), { recursive: true });
       const temporary = `${file}.${process.pid}.tmp`;
       await writeFile(temporary, JSON.stringify(fold.saved()));
       await rename(temporary, file);
+      this.bindingDirty?.add(path.basename(file));
     } catch (error) { this.onError(error); }
   }
   trackWrite(write) {
@@ -642,8 +648,8 @@ export class RubatoPiBridge {
     if (!cache) {
       const sessionId = this.knownState(threadId)?.sessionId;
       if (!sessionId || !this.inventoryClient?.client.connected) return false;
-      const entry = (await this.viaInventory((client) => client.list()).catch(() => []))
-        .find((session) => session.sessionId === sessionId);
+      const entry = await this.viaInventory(client => client.call(Directory, 'lookup', [sessionId]))
+        .catch(async () => (await this.directoryRows().catch(() => [])).find(row => row.sessionId === sessionId));
       if (!entry) return false;
       if (!entry.runtimeId && typeof entry.touchedAt === 'number' && Date.now() - entry.touchedAt > LONGEST_CACHE_MS) return true;
       cache = await this.probeCache(threadId, sessionId);
@@ -686,8 +692,10 @@ export class RubatoPiBridge {
     if (typeof sessionId !== 'string' || !sessionId) return false;
     if (marked()) return true;
     for (let attempt = 1; attempt <= attempts; attempt++) {
-      const rows = await this.viaInventory((client) => client.list()).catch(() => null);
+      const rows = await (attempt === 1 ? this.directoryRows() : this.viaInventory(client => client.list())).catch(() => null);
       if (Array.isArray(rows)) {
+        if (rows === this.markedRows && !waitForMark) return false;
+        this.markedRows = rows;
         this.companionSessions ??= new Map();
         this.companionLeads ??= new Set();
         for (const row of rows) {
@@ -787,10 +795,31 @@ export class RubatoPiBridge {
     if (typeof sessionId !== 'string' || !sessionId) return;
     await this.viaInventory((client) => client.unload(sessionId, options));
   }
+  // A profile reuses its serverId on restart. Scope revisions to the actual connection too.
+  acceptDirectory(client, state) {
+    if (!Array.isArray(state?.sessions) || !Number.isSafeInteger(state.revision)) return;
+    const previous = this.directorySnapshot;
+    if (previous?.client === client && previous.serverId === state.serverId && previous.revision >= state.revision) return;
+    this.directorySessions = state.sessions;
+    this.directorySnapshot = { client, serverId: state.serverId, revision: state.revision, sessions: state.sessions };
+  }
+  directoryRows() {
+    return this.viaInventory((client) => {
+      if (this.directorySnapshot?.client === client) return this.directorySnapshot.sessions;
+      // Initial subscription handshake, older engine or failed subscription: single-flight fallback.
+      if (this.listing?.client === client) return this.listing.rows;
+      const rows = Promise.resolve(client.list()).then((value) => {
+        if (this.directorySnapshot?.client === client) return this.directorySnapshot.sessions;
+        if (!this.directorySnapshot && this.listing?.client === client) this.directorySessions = value;
+        return value;
+      }).finally(() => { if (this.listing?.rows === rows) this.listing = undefined; });
+      this.listing = { client, rows };
+      return rows;
+    });
+  }
   // 앱에 실어 보내는 목록. 앱이 만든 세션은 정책과 무관하게 앱의 것이다.
   async inventory() {
-    const sessions = await this.viaInventory((client) => client.list());
-    this.directorySessions = sessions;
+    const sessions = await this.directoryRows();
     // A side chat belongs to the thread it was opened from, never to the sidebar: its thread is
     // made by /rubato/side-chat, so the inventory must not import a second one.
     return sessions.filter((entry) => !entry.sideChatOf && (this.claimed.has(entry.sessionId) || this.shows(entry)));
@@ -1254,6 +1283,60 @@ export class RubatoPiBridge {
       context.session.status = next; this.stateEvent(context);
     }
   }
+  // The bridge and external writers replace folds atomically. Watch the directory, never an inode.
+  async refreshBindings() {
+    const dir = this.sessionStateDir;
+    const bindingName = name => name.endsWith('.json') && !name.startsWith('.') && path.basename(name) === name;
+    const dirty = this.bindingDirty ??= new Set();
+    if (!this.bindingWatch && !this.closed) {
+      try {
+        const watcher = watch(dir, { persistent: false }, (_event, name) => {
+          if (!name || name === path.basename(dir) || dirty.size > 200) this.bindingSweep = 0;
+          else if (bindingName(name)) dirty.add(name);
+        });
+        watcher.on('error', () => { watcher.close(); this.bindingWatch = undefined; this.bindingSweep = 0; });
+        this.bindingWatch = watcher;
+        this.bindingSweep = 0;
+      } catch { /* Missing store or unsupported watch: poll asynchronously until it can be watched. */ }
+    }
+    let names = [...dirty];
+    dirty.clear();
+    if (!this.bindingWatch || !this.bindingSweep || Date.now() >= this.bindingSweep) {
+      this.bindingSweep = Date.now() + 600_000;
+      try { names = (await readdir(dir)).filter(bindingName); }
+      catch (error) {
+        this.bindingSweep = 0;
+        if (error.code !== 'ENOENT') throw error;
+        this.bindingWatch?.close(); this.bindingWatch = undefined;
+        names = [];
+      }
+      const live = new Set(names);
+      for (const name of this.backfillBindings.keys()) if (!live.has(name)) this.backfillBindings.delete(name);
+    }
+    if (!names.length) return;
+    let cursor = 0;
+    await Promise.all(Array.from({ length: Math.min(names.length, perfProfile().ioConcurrency) }, async () => {
+      while (!this.closed && cursor < names.length) {
+        const name = names[cursor++];
+        const file = path.join(dir, name);
+        try {
+          const { dev, ino, size, mtimeNs, ctimeNs } = await stat(file, { bigint: true });
+          const key = `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`;
+          if (this.backfillBindings.get(name)?.key === key) continue;
+          const threadId = decodeURIComponent(name.slice(0, -5));
+          const sessionId = JSON.parse(await readFile(file, 'utf8'))?.sessionId;
+          if (this.backfillBindings.get(name)?.sessionId !== sessionId) {
+            this.backfilled?.delete(threadId);
+            this.lostChecked?.delete(threadId);
+          }
+          this.backfillBindings.set(name, { key, threadId, sessionId });
+        } catch (error) {
+          this.backfillBindings.delete(name);
+          if (error.code !== 'ENOENT') dirty.add(name);
+        }
+      }
+    }));
+  }
   /**
    * One backfill pass (backfill.mjs) over every thread this server streamed before (its saved
    * session state names the session) and has no stream on now. A thread is looked at the first pass
@@ -1266,34 +1349,13 @@ export class RubatoPiBridge {
   backfillDetached() {
     if (this.closed || !this.sessionStateDir) return Promise.resolve();
     return (this.backfilling ??= (async () => {
-      let names;
-      // A fresh T3 home has no saved session state until a thread first streams; a companion made
-      // in the app before that must still get its first words into its room.
-      try { names = readdirSync(this.sessionStateDir).filter((name) => name.endsWith('.json') && !name.startsWith('.')); }
-      catch (error) { if (error?.code !== 'ENOENT') return; names = []; }
-      // With nothing saved, only companion conversations are looked at, and this pass never opens
-      // the engine connection for them: the inventory opens it within seconds of startup.
-      if (!names.length && !this.inventoryClient?.client.connected) { this.backfillBindings.clear(); return; }
-      const rows = new Map((await this.viaInventory((client) => client.list())).map((row) => [row.sessionId, row]));
+      await this.refreshBindings();
+      // Only the inventory opens the first connection for a brand-new home.
+      if (!this.backfillBindings.size && !this.bindingDirty.size && !this.inventoryClient?.client.connected) return;
+      const sessions = await this.directoryRows();
+      const rows = new Map(sessions.map(row => [row.sessionId, row]));
       const threads = new Map();
-      // The saved fold can contain a whole agent board; this five-second pass only needs its
-      // session id. Re-read after an atomic replacement or an in-place edit, not on every tick.
-      const nextBindings = new Map();
-      for (const name of names) {
-        const file = path.join(this.sessionStateDir, name);
-        let binding = this.backfillBindings.get(name);
-        try {
-          const { dev, ino, size, mtimeNs, ctimeNs } = statSync(file, { bigint: true });
-          if (!binding || binding.dev !== dev || binding.ino !== ino || binding.size !== size ||
-              binding.mtimeNs !== mtimeNs || binding.ctimeNs !== ctimeNs) {
-            const sessionId = JSON.parse(readFileSync(file, 'utf8'))?.sessionId;
-            binding = { dev, ino, size, mtimeNs, ctimeNs, sessionId };
-          }
-        } catch { continue; } // Disappeared or not yet readable: retry on the next pass.
-        nextBindings.set(name, binding);
-        threads.set(decodeURIComponent(name.slice(0, -'.json'.length)), binding.sessionId);
-      }
-      this.backfillBindings = nextBindings;
+      for (const [name, binding] of this.backfillBindings) threads.set(binding.threadId, binding.sessionId);
       // A companion's conversation the control tower made has a thread from the inventory and no stream until
       // the person writes to it, so no saved state names it: Segno's replies to a new conversation
       // reached nothing (2026-11-01). Its thread has the inventory's id (RubatoPiSessions.ts importedPiThreadId).
@@ -2155,6 +2217,7 @@ export class RubatoPiBridge {
   }
   async close() {
     if (this.closed) return;
+    this.bindingWatch?.close();
     this.closed = true; clearInterval(this.retryTimer); clearInterval(this.backfillTimer); liveBridges.delete(this);
     this.forgetCompanionRuns();
     this.forgetThreadReplies();

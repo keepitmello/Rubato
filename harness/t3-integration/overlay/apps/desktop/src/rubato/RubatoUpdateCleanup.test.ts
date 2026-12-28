@@ -1,10 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off -- A plain vitest file for a plain Electron-side helper.
 import * as NodeFS from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { READY_MARKER, STALE_LOCK_MS } from "./RubatoBundleUnpack.ts";
+import { READY_MARKER, STALE_LOCK_MS, treeRemover } from "./RubatoBundleUnpack.ts";
 import { cleanupRubatoUpdateLeftovers, isRubatoNsisTemp, NSIS_TEMP_MIN_AGE_MS, scheduleRubatoUpdateCleanup } from "./RubatoUpdateCleanup.ts";
 
 const roots: string[] = [];
@@ -213,4 +214,55 @@ describe("scheduleRubatoUpdateCleanup", () => {
     expect(scheduleRubatoUpdateCleanup({ activeDir: null, platform: "darwin" })).toBe(false);
     expect(scheduleRubatoUpdateCleanup({ activeDir: null, platform: "linux" })).toBe(false);
   });
+});
+
+it("retires before the first paced batch, walks post-order and never follows a junction", async () => {
+  const m = machine();
+  const active = m.runtime("aaaaaaaaaaaa"), old = m.runtime("bbbbbbbbbbbb");
+  for (let i = 0; i < 10; i++) put(NodePath.join(old, "nested", String(i)));
+  NodeFS.symlinkSync(active, NodePath.join(old, "linked"), "junction");
+  const pauses: number[] = [];
+  const report = await cleanupRubatoUpdateLeftovers({
+    env: { LOCALAPPDATA: m.local }, activeDir: active, installDir: m.installDir, tempDir: m.temp, platform: "win32",
+    removal: { batchSize: 3, paceMs: 11, pause: async (ms) => {
+      pauses.push(ms);
+      expect(NodeFS.existsSync(old)).toBe(false);
+      expect(NodeFS.readdirSync(m.rt).some((name) => name.startsWith(".trash-"))).toBe(true);
+    } },
+  });
+  expect(pauses).toEqual([11, 11, 11, 11]);
+  expect(report.failed).toEqual([]);
+  expect(NodeFS.readdirSync(m.rt)).toEqual(["aaaaaaaaaaaa"]);
+  expect(NodeFS.existsSync(NodePath.join(active, "bundle.json"))).toBe(true);
+});
+
+it("retries transient lstat and readdir failures on a retired tree", async () => {
+  const m = machine();
+  const old = m.runtime("cccccccccccc");
+  const stat = vi.spyOn(NodeFS.promises, "lstat").mockRejectedValueOnce(Object.assign(new Error("busy"), { code: "EBUSY" }));
+  const list = vi.spyOn(NodeFS.promises, "readdir").mockRejectedValueOnce(Object.assign(new Error("locked"), { code: "EACCES" }));
+  syncBuiltinESMExports();
+  try {
+    await treeRemover("win32")(old);
+    expect(stat.mock.calls.filter(([file]) => file === old)).toHaveLength(2);
+    expect(list.mock.calls.filter(([file]) => file === old)).toHaveLength(2);
+    expect(NodeFS.existsSync(old)).toBe(false);
+  } finally {
+    stat.mockRestore(); list.mockRestore(); syncBuiltinESMExports();
+  }
+});
+
+it("bounds the default cleanup slice by elapsed time or 128 entries, not both", async () => {
+  const m = machine();
+  for (const step of [0, 8]) {
+    const old = m.runtime("dddddddddddd");
+    // Root and its two markers already account for three visits.
+    for (let i = 0; i < 126; i++) put(NodePath.join(old, `file-${i}`));
+    const pauses: number[] = [];
+    let elapsed = 0;
+    await treeRemover("win32", {
+      now: () => (elapsed += step), pause: async (ms) => { pauses.push(ms); },
+    })(old);
+    expect(pauses).toEqual(Array(step === 0 ? 1 : 64).fill(8));
+  }
 });

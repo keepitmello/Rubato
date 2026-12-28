@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { resolveRuntimePaths } from "../../rubato-pi/src/runtime-paths.mjs";
+import { ASSET_HASH_FILE, bundledAssetHashes, resolveRuntimePaths } from "../../rubato-pi/src/runtime-paths.mjs";
 import { createPromptFixture, promptSourceRoot } from "../../rubato-pi/test/helpers/prompt-fixture.mjs";
 import { LEAD_PIECES, TEAMMATE_PIECES, WORKER_PIECES } from "../agy-lead.mjs";
 
@@ -416,6 +416,10 @@ test("stage-rubato-bundle: stages full Resources/rubato layout for desktop and W
       assert.equal(bundle.t3Commit, "def5678");
       const nativeTarget = target === "wsl-x64" ? "linux-x64" : target;
       assert.equal(bundle.platform, nativeTarget.split("-")[0]);
+      const harness = path.join(outDir, "harness");
+      const hashes = path.join(harness, ASSET_HASH_FILE);
+      if (bundle.platform === "win32") assert.deepEqual(JSON.parse(await readFile(hashes, "utf8")), await bundledAssetHashes(harness));
+      else assert.equal(existsSync(hashes), false);
       assert.equal(CALL_VENDOR, "harness/companion/call-agent/vendor");
       const files = [target === "win32-x64" ? "livekit/livekit-server.exe" : "livekit/livekit-server"];
       if (target === "darwin-arm64") files.push("node/node");
@@ -1422,4 +1426,30 @@ test("warm macOS dependencies without downloading an exact CocoaPods cache", asy
   assert.match(fallback, /if:.*steps\.cache-pods\.outcome == 'success'.*steps\.cache-pods\.outputs\.cache-hit != 'true'/);
   assert.match(fallback, /path: \*pods-path/);
   assert.match(fallback, /key: \*pods-key/);
+});
+
+test("Windows dedupes only identical private JS leaves at the actual next Node lookup", async (t) => {
+  const root = realpathSync(await mkdtemp(path.join(tmpdir(), "rb-private-deps-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const owner = "engine/pi/node_modules/@earendil-works/pi-coding-agent";
+  const local = `${owner}/node_modules`;
+  const put = async (nm, name, source = "module.exports = 42;") => {
+    const dir = path.join(root, nm, name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0",
+      ...(name === "peer" ? { peerDependencies: { zod: "*" } } : {}) }));
+    await writeFile(path.join(dir, "index.js"), source);
+  };
+  for (const name of ["leaf", "sealed", "shadow", "peer", "patched"]) {
+    await put("node_modules", name);
+    await put(local, name, name === "patched" ? "module.exports = 43;" : undefined);
+  }
+  await put("engine/pi/node_modules", "shadow", "module.exports = 0;");
+  const protectedPaths = new Set([`${local}/sealed`, "engine/pi/node_modules/shadow"]);
+  assert.equal((await dedupeSubNodeModules(root, null, protectedPaths, "darwin")).packages, 0);
+  assert.equal((await dedupeSubNodeModules(root, null, protectedPaths, "win32")).packages, 1);
+  const { createRequire } = await import("node:module");
+  const lookup = createRequire(path.join(root, owner, "main.js"));
+  assert.equal(lookup.resolve("leaf"), path.join(root, "node_modules/leaf/index.js"));
+  for (const name of ["sealed", "shadow", "peer", "patched"]) assert.equal(lookup.resolve(name), path.join(root, local, name, "index.js"));
 });

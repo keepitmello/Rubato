@@ -515,17 +515,22 @@ export async function packBundleArchive(
   // Put stable dependencies and large assets BEFORE volatile source, receipts
   // and build metadata. A JS edit can only disturb the tail of the stream. Use
   // one zstd frame: some Node decoders silently stop at the first frame.
-  const stable = (entry) => /(^|\/)node_modules(\/|$)/.test(entry.relPosix) || entry.size > LARGE_FILE_MANIFEST_THRESHOLD;
+  // Size alone puts generated JS (rubato-task.js) before half the dependencies.
+  const stable = (entry) => /(^|\/)node_modules(\/|$)/.test(entry.relPosix) ||
+    (entry.size > LARGE_FILE_MANIFEST_THRESHOLD && /\.(?:exe|dll|node|bin|wasm|onnx|gguf|ttf|otf|woff2?|ico|icns)$/i.test(entry.relPosix));
   const ordered = [...entries.filter(stable), ...entries.filter((entry) => !stable(entry))];
+  const merged = { ...bundleJsonMeta, ...manifestMeta };
+  // Node 24/26 can finish both a queued last chunk and the final flush,
+  // appending an empty second frame. Drain the tar terminator before end().
+  const pressure = merged.platform === "win32" ? { writableHighWaterMark: END_OF_ARCHIVE_BLOCKS.length } : {};
   await pipeline(
     Readable.from(generateTarBlocks(ordered), { objectMode: false }),
-    createZstdCompress({ params: zstdParams }),
+    createZstdCompress({ params: zstdParams, ...pressure }),
     digestAndCount,
     createWriteStream(resolvedArchive),
   );
 
   const sha256 = hash.digest("hex");
-  const merged = { ...bundleJsonMeta, ...manifestMeta };
   const manifest = {
     schema: BUNDLE_ARCHIVE_SCHEMA,
     archive: path.basename(resolvedArchive),

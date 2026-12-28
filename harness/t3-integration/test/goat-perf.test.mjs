@@ -4,8 +4,16 @@ import { readFile } from 'node:fs/promises';
 import { goatPerfEdits } from '../goat-perf-edits.mjs';
 import { integrationEdits } from '../apply.mjs';
 
-test('goatPerfEdits registers all 4 Rubato-unique target files into integrationEdits', () => {
+test('diff views use a single worker through four logical cores', () => {
+  const [, body, mode] = goatPerfEdits['apps/web/src/components/DiffWorkerPoolProvider.tsx'][0];
+  assert.equal(mode, 'replace');
+  const size = Function('cores', body);
+  assert.deepEqual([1, 2, 4, 5, 8, 24].map(size), [1, 1, 1, 2, 4, 6]);
+});
+
+test('goatPerfEdits registers all target files into integrationEdits', () => {
   const expected = [
+    'apps/web/src/components/DiffWorkerPoolProvider.tsx',
     'apps/web/src/connection/platform.ts',
     'apps/web/src/state/threads.ts',
     'apps/server/src/orchestration-v2/threadHistoryPaging.ts',

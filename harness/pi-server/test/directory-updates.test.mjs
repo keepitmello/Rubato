@@ -170,3 +170,29 @@ test('a direct session read does not hide a newly discovered conversation from d
   assert.deepEqual((await call('list')).map(s => s.sessionId), [external.id]);
   assert.deepEqual(host.directory.value.sessions.map(s => s.sessionId), [external.id]);
 });
+
+test('watched lists reuse the revision, fresh RPC repairs explicitly, and resolve verifies identity', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-dir-cache-'));
+  const files = new SessionFiles(root);
+  const original = await files.create({ cwd: root });
+  const host = createSessionHost({ sessionsDir: root, serverId: 'stable', pollMs: 60_000 });
+  const endpoint = host.serverServices.attachClient({});
+  t.after(async () => { endpoint.release(); await host.close(); await files.close(); await rm(root, { recursive: true, force: true }); });
+  await host.start();
+  const list = (...args) => endpoint.invokeService({ serviceId: Directory.id, member: 'list', args }, () => {}, BACKGROUND_CONTEXT);
+  const { lists } = host.metrics;
+  const { serverId, revision } = host.directory.value;
+  assert.equal(serverId, 'stable');
+  await list(); await list();
+  assert.equal(host.metrics.lists, lists);
+  await list({ fresh: true });
+  assert.equal(host.metrics.lists, lists + 1);
+  assert.equal(host.directory.value.revision, revision);
+  await files.startWatch(); await files.list();
+  const reads = t.mock.method(files, 'list');
+  assert.equal((await files.resolve(original.id)).id, original.id);
+  assert.equal(reads.mock.callCount(), 0);
+  await rm(original.file);
+  await assert.rejects(files.resolve(original.id));
+  assert.equal(reads.mock.callCount(), 1);
+});

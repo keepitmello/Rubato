@@ -41,7 +41,7 @@
   ${ElseIf} ${isForceRun}
   ${AndIfNot} ${isUpdated}
     !insertmacro rubatoInstallLiveKitFirewall 2
-  ${Else}
+  ${ElseIfNot} ${isUpdated}
     !insertmacro rubatoInstallLiveKitFirewall 0
   ${EndIf}
 !macroend

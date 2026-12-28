@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir, totalmem } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -36,7 +36,7 @@ test("the Windows shared engine gets headroom, without passing a heap override t
     process.send({ args: process.argv.slice(2), heap: getHeapStatistics().heap_size_limit / 2**20,
       options: process.env.NODE_OPTIONS, electron: process.env.ELECTRON_RUN_AS_NODE });
   `);
-  const env = { ...process.env, RUBATO_BUNDLE_DIR: root, ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--no-warnings" };
+  const env = { ...process.env, RUBATO_PERF_PROFILE: "normal", RUBATO_BUNDLE_DIR: root, ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--no-warnings" };
   const calls = [];
   const deps = {
     env, platform: "win32", resourcesPath, execPath: "Rubato.exe",
@@ -55,6 +55,10 @@ test("the Windows shared engine gets headroom, without passing a heap override t
   await writeFile(bin, "staged executable");
   assert.equal(launch({ ...deps, platform: "darwin" }).command, deps.execPath);
   assert.deepEqual(launch(deps).flags, ["--max-old-space-size-percentage=50"]);
+  for (const [gb, profile, expected] of [[8, "auto", 35], [16, "auto", 50], [4, "normal", 50], [16, "constrained", 35]]) {
+    assert.deepEqual(launch({ ...deps, env: { RUBATO_PERF_PROFILE: profile } }, gb * 1024 ** 3).flags,
+      [`--max-old-space-size-percentage=${expected}`]);
+  }
   for (const option of ["--max_old_space_size=3072", "--max-old-space-size-percentage=25", "--max_old_space_size_percentage=25", "--max-heap-size=3072"]) {
     assert.deepEqual(launch({ ...deps, env: { NODE_OPTIONS: option } }).flags, []);
   }
@@ -84,4 +88,40 @@ test("the Windows shared engine gets headroom, without passing a heap override t
   assert.equal(actual.electron, undefined);
   assert.equal(env.ELECTRON_RUN_AS_NODE, "1");
   assert.deepEqual(await engine.stop(), { stopped: true, killed: false });
+});
+
+test("warm AGY repair only operates within the user home on the same Windows volume", () => {
+  const owned = location => lifecycle.ownsGuiHome("C:\\Users\\me", location, path.win32);
+  assert.equal(owned("C:\\Users\\me\\.rubato"), true);
+  assert.equal(owned("C:\\Users\\other"), false);
+  assert.equal(owned("D:\\Users\\me\\.rubato"), false);
+});
+
+test("warm packaged boot skips the settings subprocess, but repairs wiring and runs migrations on upgrade", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "rubato-win-settings-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const serverSettingsPath = path.join(root, "userdata", "settings.json");
+  const paths = { manifest: { version: "1", commit: "abc" }, stateDir: root, agentDir: root,
+    harnessDir: path.resolve(import.meta.dirname, "../.."), bridgeModule: path.join(root, "bridge.mjs") };
+  let runs = 0;
+  const boot = () => lifecycle.bootPackagedRubato({
+    serverSettingsPath, env: { HOME: root, USERPROFILE: root, PATH: root },
+    lifecycle: { prepare: async () => paths, start: async () => null },
+    runNode: async (script, env) => { runs++; execFileSync(process.execPath, [script], { env }); return 0; },
+  });
+  await boot();
+  await boot();
+  assert.equal(runs, 1);
+  paths.bridgeModule += ".new";
+  await boot();
+  assert.equal(JSON.parse(await readFile(serverSettingsPath)).providerInstances.rubato.config.bridgeModule, paths.bridgeModule);
+  paths.manifest.version = "2";
+  await boot();
+  assert.equal(runs, 3);
+  const agy = path.join(root, process.platform === "win32" ? "agy.exe" : "agy");
+  await writeFile(agy, "", { mode: 0o700 });
+  await boot();
+  assert.equal(JSON.parse(await readFile(serverSettingsPath)).providerInstances.rubato.config.agyBinaryPath, agy);
+  await boot();
+  assert.equal(runs, 4, "new AGY installation triggers the writer once, not on every boot");
 });

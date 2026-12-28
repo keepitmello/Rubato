@@ -6,7 +6,7 @@
 // (RubatoReleaseUpdater.ts updateNow). The app that comes up next finds that "running" from a pid
 // that is gone and marks it "succeeded" (an update only when this app is the release it went to),
 // which the phone reads as done. updater.json carries the updater's live state for update-status.
-import { mkdirSync, renameSync, watch, writeFileSync } from "node:fs";
+import { watch } from "node:fs";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -82,29 +82,48 @@ function isNewerRelease(current: string, from: string): boolean {
   return false;
 }
 
-/**
- * The updater's live state for the phone (service.mjs update-status). Written synchronously and
- * whole, so the server never reads half a file; failures only cost the phone a progress line.
- */
-export function writeRemoteUpdaterState(
-  state: unknown,
-  options: { readonly directory?: string; readonly pid?: number; readonly now?: () => number } = {},
-): void {
-  const directory = options.directory ?? remoteRestartDirectory();
-  const file = path.join(directory, REMOTE_UPDATER_STATE_FILE);
-  try {
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const temporary = `${file}.${process.pid}.tmp`;
-    writeFileSync(
-      temporary,
-      JSON.stringify({ state, pid: options.pid ?? process.pid, at: new Date((options.now ?? Date.now)()).toISOString() }),
-      { mode: 0o600 },
-    );
-    renameSync(temporary, file);
-  } catch (error) {
-    console.warn("RubatoRemoteRestart: could not write the updater state:", error);
-  }
+interface RemoteStateOptions { readonly directory?: string; readonly pid?: number; readonly now?: () => number }
+
+/** One writer owns the temporary name. Phase changes bypass the progress
+ * timer; an older queued percentage can never overwrite a terminal state. */
+export function createRemoteStateWriter(write = writeJson, intervalMs = 1_000) {
+  let tail = Promise.resolve();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let progress: (() => void) | undefined;
+  let lastFile: string | undefined;
+  let downloading = false;
+  const publish = (state: { readonly phase?: string }, options: RemoteStateOptions = {}) => {
+    const directory = options.directory ?? remoteRestartDirectory();
+    const file = path.join(directory, REMOTE_UPDATER_STATE_FILE);
+    const value = { state, pid: options.pid ?? process.pid, at: new Date((options.now ?? Date.now)()).toISOString() };
+    const enqueue = () => {
+      tail = tail.then(async () => {
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        await write(file, value);
+      }).catch((error) => console.warn("RubatoRemoteRestart: could not write the updater state:", error));
+    };
+    if (state.phase === "downloading" && downloading && lastFile === file) {
+      progress = enqueue;
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        progress?.();
+        progress = undefined;
+      }, intervalMs);
+      timer.unref?.();
+      return;
+    }
+    clearTimeout(timer);
+    timer = undefined;
+    progress = undefined;
+    lastFile = file;
+    downloading = state.phase === "downloading";
+    enqueue();
+  };
+  return { publish, settled: () => tail };
 }
+
+const remoteState = createRemoteStateWriter();
+export const writeRemoteUpdaterState = remoteState.publish;
 
 export function watchRemoteRestart(options: {
   readonly restart: () => Promise<{ readonly accepted: boolean; readonly reason?: string }>;
@@ -174,6 +193,8 @@ export function watchRemoteRestart(options: {
       } catch (error) {
         answer = { accepted: false, reason: error instanceof Error ? error.message : String(error) };
       }
+      // Once the phone sees the accepted request, its phase is already visible.
+      if (kind === "update") await remoteState.settled();
       if (!answer.accepted)
         await result(request.token, kind, "failed", answer.reason ?? (kind === "update" ? "Rubato did not update." : "Rubato did not restart."));
     } catch (error) {

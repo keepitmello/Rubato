@@ -1,10 +1,27 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
+import { availableParallelism, totalmem } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { setImmediate } from "node:timers/promises";
 
 const factoryHooks = ["dist/main.js", "dist/main.d.ts", "dist/core/agent-session-services.js", "dist/core/agent-session-services.d.ts"];
 const codingPackage = "node_modules/@earendil-works/pi-coding-agent/";
+
+// This stage also runs standalone before the harness is available. Limit live
+// buffers, yield to the lock heartbeat and drain all reads before reporting the
+// first error in manifest order (the caller may start repairing the stage).
+export async function validateInBatches(entries, validate, profile = process.env.RUBATO_PERF_PROFILE) {
+  const small = profile === "constrained" ||
+    (profile !== "normal" && (totalmem() <= 8 * 1024 ** 3 || availableParallelism() <= 4));
+  const width = small ? 2 : 4;
+  for (let i = 0; i < entries.length; i += width) {
+    if (i) await setImmediate();
+    const results = await Promise.allSettled(entries.slice(i, i + width).map(async entry => validate(entry)));
+    const failure = results.find(result => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
+}
 
 /** Detect incomplete/stale selected payloads before importing stock main. This
  * validates the local build receipt, not an externally signed trust chain.
@@ -32,7 +49,7 @@ export async function validateCandidateStage(root, receipt) {
     ...receipt.binShims,
   ];
   const seen = new Set();
-  for (const entry of entries) {
+  await validateInBatches(entries, async entry => {
     const path = entry?.path;
     if (typeof path !== "string" || !path || isAbsolute(path) || path.split(/[\\/]/).includes("..") ||
         seen.has(path) || !/^[a-f0-9]{64}$/.test(entry.sha256)) {
@@ -47,8 +64,8 @@ export async function validateCandidateStage(root, receipt) {
     const bytes = await readFile(resolved);
     const hash = createHash("sha256").update(bytes).digest("hex");
     if (hash !== entry.sha256) {
-      if (isPackagedBundle && NATIVE_BINARY_RE.test(path) && bytes.length > 0) continue;
+      if (isPackagedBundle && NATIVE_BINARY_RE.test(path) && bytes.length > 0) return;
       throw new Error(`Candidate stage payload hash mismatch: ${path}`);
     }
-  }
+  });
 }
