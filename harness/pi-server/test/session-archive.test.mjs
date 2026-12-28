@@ -301,3 +301,27 @@ test('a full ordinary-thread rewind never treats the oldest hot prompt as the st
   assert.equal(findRewindTarget(hot, { keep: [messageFingerprint(lastReply.message)] }), userIdsByWindow.get(14).uId);
   assert.throws(() => findRewindTarget(hot, { keep: [] }), /archived/i);
 });
+
+test('directory polling never publishes a new archive segment as a second conversation', async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rb-directory-archive-'));
+  const sf = new SessionFiles(dir);
+  t.after(async () => { await sf.close(); rmSync(dir, { recursive: true, force: true }); });
+  const input = { dir, sessionId: 'test-watched', cwd: dir };
+  const first = buildSyntheticCompanionSession({ ...input, windowCount: 15 });
+  assert.equal(archiveSessionFile(first.file, { keepWindows: 10, triggerWindows: 11 }).archived, true);
+  if (!await sf.startWatch()) return t.skip('recursive file watching unavailable');
+  assert.equal((await sf.poll()).records.length, 1);
+  const active = readFileSync(first.file, 'utf8').trim().split('\n');
+  const next = buildSyntheticCompanionSession({ ...input, windowCount: 4, startWindow: 15,
+    existingLines: active, prevId: JSON.parse(active.at(-1)).id, win: first.currentWin });
+  assert.equal(archiveSessionFile(next.file, { keepWindows: 10, triggerWindows: 11 }).segment, '0002.jsonl');
+  // Watch delivery is asynchronous. Wait for the updated live conversation without forcing a full scan.
+  const deadline = Date.now() + 3000;
+  do {
+    await new Promise(r => setTimeout(r, 15));
+    const rows = (await sf.poll()).records;
+    assert.deepEqual(rows.map(row => path.basename(row.file)), [path.basename(first.file)]);
+    if (rows[0]?.messageCount === 38) return;
+  } while (Date.now() < deadline);
+  assert.fail('updated conversation never reached the directory');
+});
