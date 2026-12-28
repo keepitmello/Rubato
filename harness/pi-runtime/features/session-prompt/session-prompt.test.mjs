@@ -317,3 +317,143 @@ test("a wake from Rubato's clock reaches the request as a system message after t
       [["assistant", "done-1"], ["user", SYSTEM_ANCHOR], ["system", heartbeat]]);
   } finally { await session.dispose(); }
 });
+
+test("restoring an archived session replays the compaction systemMessage snapshot and keeps built-in read/bash active", async () => {
+  const cwd = join(scratchRoot, "archive-restore");
+  const agentDir = join(cwd, "agent");
+  const sessionsDir = join(cwd, "sessions");
+  mkdirSync(agentDir, { recursive: true });
+  mkdirSync(sessionsDir, { recursive: true });
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({
+    providers: { "sp-test": { baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", apiKey: "unused",
+      models: [{ id: "fake-model", input: ["text"] }] } },
+  }));
+  const toolStub = (name) => ({ name, description: name, parameters: { type: "object", properties: {} } });
+  const sessionFile = join(sessionsDir, "archived-healthy.jsonl");
+  // Simulates a post-archive file: no pre-compaction role=system message, compaction carries
+  // the full snapshot (including read & bash), followed by an incremental role=system delta.
+  const entries = [
+    { type: "session", version: 3, id: "arch-healthy-1", timestamp: "2026-12-23T00:00:00.000Z", cwd },
+    { type: "custom", customType: "rubato.archive", id: "a1", parentId: null, timestamp: "2026-12-23T00:00:01.000Z", data: { v: 1, segment: "0001.jsonl", previousParentId: "old0" } },
+    {
+      type: "compaction", id: "c1", parentId: "a1", timestamp: "2026-12-23T00:00:02.000Z",
+      summary: "window 1", firstKeptEntryId: "c1", tokensBefore: 1000,
+      systemMessage: { role: "system", content: "base", toolsAdded: [toolStub("read"), toolStub("bash"), toolStub("edit"), toolStub("write")], timestamp: 1 },
+    },
+    {
+      type: "message", id: "s1", parentId: "c1", timestamp: "2026-12-23T00:00:03.000Z",
+      message: { role: "system", content: "", toolsAdded: [toolStub("probe")], toolsRemoved: [], timestamp: 2 },
+    },
+    { type: "message", id: "u1", parentId: "s1", timestamp: "2026-12-23T00:00:04.000Z", message: { role: "user", content: "hello", timestamp: 3 } },
+    { type: "message", id: "as1", parentId: "u1", timestamp: "2026-12-23T00:00:05.000Z", message: assistant([{ type: "text", text: "hi" }]) },
+  ];
+  writeFileSync(sessionFile, `${entries.map((e) => JSON.stringify(e)).join("\n")}\n`);
+
+  const settingsManager = sdk.SettingsManager.inMemory();
+  const resourceLoader = new sdk.DefaultResourceLoader({
+    cwd, agentDir, settingsManager,
+    extensionFactories: [{ name: "probe", factory: (pi) => {
+      pi.registerTool({ name: "probe", label: "probe", description: "probe", parameters: { type: "object", properties: {} }, async execute() { return { content: [{ type: "text", text: "ok" }], details: {} }; } });
+    } }],
+    noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+  });
+  await resourceLoader.reload();
+  const manager = sdk.SessionManager.open(sessionFile, sessionsDir);
+  const { session } = await sdk.createAgentSession({ cwd, agentDir, settingsManager, resourceLoader, sessionManager: manager });
+  try {
+    const active = session.getActiveToolNames();
+    assert.ok(active.includes("read"), `read must stay active across archive restore: ${JSON.stringify(active)}`);
+    assert.ok(active.includes("bash"), `bash must stay active across archive restore: ${JSON.stringify(active)}`);
+    assert.ok(active.includes("probe"), `post-compaction added tool must stay active: ${JSON.stringify(active)}`);
+    session.agent.streamFunction = () => streamOf(assistant([{ type: "text", text: "still works" }]));
+    await session.prompt("next");
+    const newSys = manager.getBranch().filter((e) => e.type === "message" && e.message.role === "system" && e.id !== "s1");
+    for (const entry of newSys) {
+      const removed = (entry.message.toolsRemoved ?? []).map((t) => t.name);
+      const added = (entry.message.toolsAdded ?? []).map((t) => t.name);
+      assert.equal(removed.includes("read") && !added.includes("read"), false, "next turn must not net-remove read");
+      assert.equal(removed.includes("bash") && !added.includes("bash"), false, "next turn must not net-remove bash");
+    }
+    assert.ok(session.getActiveToolNames().includes("read"));
+    assert.ok(session.getActiveToolNames().includes("bash"));
+  } finally { await session.dispose(); }
+});
+
+test("restoring an already-damaged archived session self-heals read/bash while honoring explicit tool restrictions and unarchived transcripts", async () => {
+  const cwd = join(scratchRoot, "archive-self-heal");
+  const agentDir = join(cwd, "agent");
+  const sessionsDir = join(cwd, "sessions");
+  mkdirSync(agentDir, { recursive: true });
+  mkdirSync(sessionsDir, { recursive: true });
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({
+    providers: { "sp-test": { baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", apiKey: "unused",
+      models: [{ id: "fake-model", input: ["text"] }] } },
+  }));
+  const toolStub = (name) => ({ name, description: name, parameters: { type: "object", properties: {} } });
+  const settingsManager = sdk.SettingsManager.inMemory();
+  const resourceLoader = new sdk.DefaultResourceLoader({
+    cwd, agentDir, settingsManager,
+    noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+  });
+  await resourceLoader.reload();
+
+  // 1. Already-damaged archived session: compaction snapshot lost read & bash after prior buggy restore.
+  const damagedFile = join(sessionsDir, "archived-damaged.jsonl");
+  const damagedEntries = [
+    { type: "session", version: 3, id: "arch-damaged-1", timestamp: "2026-12-27T00:00:00.000Z", cwd },
+    { type: "custom", customType: "rubato.archive", id: "a1", parentId: null, timestamp: "2026-12-27T00:00:01.000Z", data: { v: 1, segment: "0002.jsonl", previousParentId: "old0" } },
+    {
+      type: "compaction", id: "c1", parentId: "a1", timestamp: "2026-12-27T00:00:02.000Z",
+      summary: "window 2", firstKeptEntryId: "c1", tokensBefore: 1000,
+      systemMessage: { role: "system", content: "base", toolsAdded: [toolStub("edit"), toolStub("write")], timestamp: 1 },
+    },
+    {
+      type: "message", id: "s1", parentId: "c1", timestamp: "2026-12-27T00:00:03.000Z",
+      message: { role: "system", content: "", toolsRemoved: [toolStub("read"), toolStub("bash")], timestamp: 2 },
+    },
+  ];
+  writeFileSync(damagedFile, `${damagedEntries.map((e) => JSON.stringify(e)).join("\n")}\n`);
+
+  const healed = await sdk.createAgentSession({
+    cwd, agentDir, settingsManager, resourceLoader,
+    sessionManager: sdk.SessionManager.open(damagedFile, sessionsDir),
+  });
+  try {
+    assert.ok(healed.session.getActiveToolNames().includes("read"), "damaged archived session self-heals read");
+    assert.ok(healed.session.getActiveToolNames().includes("bash"), "damaged archived session self-heals bash");
+  } finally { await healed.session.dispose(); }
+
+  // 2. Explicit --tools restriction (bash only) must NOT self-heal disallowed read.
+  const restricted = await sdk.createAgentSession({
+    cwd, agentDir, settingsManager, resourceLoader,
+    tools: ["bash"],
+    sessionManager: sdk.SessionManager.open(damagedFile, sessionsDir),
+  });
+  try {
+    assert.equal(restricted.session.getActiveToolNames().includes("read"), false, "explicit tool restriction is respected");
+    assert.ok(restricted.session.getActiveToolNames().includes("bash"));
+  } finally { await restricted.session.dispose(); }
+
+  // 3. Unarchived session that intentionally removed read keeps read inactive.
+  const unarchivedFile = join(sessionsDir, "unarchived-no-read.jsonl");
+  const unarchivedEntries = [
+    { type: "session", version: 3, id: "unarch-1", timestamp: "2026-12-27T00:00:00.000Z", cwd },
+    {
+      type: "message", id: "s0", parentId: null, timestamp: "2026-12-27T00:00:01.000Z",
+      message: { role: "system", content: "base", toolsAdded: [toolStub("read"), toolStub("bash")], timestamp: 1 },
+    },
+    {
+      type: "message", id: "s1", parentId: "s0", timestamp: "2026-12-27T00:00:02.000Z",
+      message: { role: "system", content: "", toolsRemoved: [toolStub("read")], timestamp: 2 },
+    },
+  ];
+  writeFileSync(unarchivedFile, `${unarchivedEntries.map((e) => JSON.stringify(e)).join("\n")}\n`);
+  const intentional = await sdk.createAgentSession({
+    cwd, agentDir, settingsManager, resourceLoader,
+    sessionManager: sdk.SessionManager.open(unarchivedFile, sessionsDir),
+  });
+  try {
+    assert.equal(intentional.session.getActiveToolNames().includes("read"), false, "unarchived intentional read removal stays inactive");
+    assert.ok(intentional.session.getActiveToolNames().includes("bash"));
+  } finally { await intentional.session.dispose(); }
+});

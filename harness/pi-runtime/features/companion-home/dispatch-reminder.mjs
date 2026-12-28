@@ -202,16 +202,17 @@ export function installDispatchReminder(pi, { env = process.env, sessionLink, re
       if (!dispatched) return { block: true, reason: SEND_DISPATCH_BLOCK };
       return undefined;
     }
-    for (const skill of SKILLS) if (opensSkillCall(event, skill)) reading.set(event.toolCallId, skill);
+    const matched = SKILLS.filter((skill) => opensSkillCall(event, skill));
+    if (matched.length > 0) reading.set(event.toolCallId, new Set(matched));
     return undefined;
   });
   // A read that failed has not opened the skill.
   pi.on("tool_result", (event) => {
-    const skill = reading.get(event?.toolCallId);
+    const skills = reading.get(event?.toolCallId);
     reading.delete(event?.toolCallId);
     if (event?.isError) return undefined;
-    if (skill === DISPATCH_SKILL || evalReadSkill(event, DISPATCH_SKILL)) read.add(DISPATCH_SKILL);
-    if (skill === MODEL_SKILL || evalReadSkill(event, MODEL_SKILL)) {
+    if (skills?.has(DISPATCH_SKILL) || evalReadSkill(event, DISPATCH_SKILL)) read.add(DISPATCH_SKILL);
+    if (skills?.has(MODEL_SKILL) || evalReadSkill(event, MODEL_SKILL)) {
       read.add(MODEL_SKILL);
       modelGuideStamp = event.details?.modelGuideAllocationStamp ?? allocationConfigStamp({ env });
     }

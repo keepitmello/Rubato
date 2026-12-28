@@ -353,6 +353,96 @@ export function patchAgentSession(source) {
   );
   next = replaceOnce(
     next,
+    `    _restoreToolsFromTranscript(modifiers = []) {
+        this._pendingToolNames.clear();
+        this._restoredToolNames.clear();
+        // All system messages on the branch, including those before a compaction. Compaction snapshots
+        // are derived from these, so replaying them gives the current loadout.
+        const systemMessages = this.sessionManager
+            .getBranch()
+            .flatMap((entry) => (entry.type === "message" && entry.message.role === "system" ? [entry.message] : []));
+        // No recorded loadout: keep the current tools.
+        if (systemMessages.length === 0)
+            return;
+        // Tools the branch ever added or removed. Removed tools stay inactive.
+        const mentioned = new Set(systemMessages
+            .flatMap((message) => [...(message.toolsAdded ?? []), ...(message.toolsRemoved ?? [])])
+            .map((tool) => tool.name));
+        // Extension tools the branch never mentioned were registered after it recorded its loadout, so
+        // they are activated like newly registered tools. Built-in tools follow \`defaultTools\` instead.
+        const newTools = [...this._toolRegistry.keys()].filter((name) => !mentioned.has(name) && !this._baseToolDefinitions.has(name) && this._isActivatedOnRegistration(name));
+        // The recorded loadout plus the new tools, with \`--tools +name\`/\`-name\` applied.
+        const names = applyToolModifiers([...getCurrentTools(systemMessages).map((tool) => tool.name), ...newTools], modifiers);
+        // Recorded tools that are not registered yet, such as MCP tools of servers still connecting, are
+        // activated when they register. Excluded tools never register, so they are not kept pending.
+        this._pendingToolNames = new Set(names.filter((name) => this._isAllowedTool(name)));
+        this._restoredToolNames = new Set(applyToolModifiers(getCurrentTools(systemMessages).map((tool) => tool.name), modifiers));
+        // Ignores names that are not registered.
+        this._setActiveTools(names);
+    }`,
+    `    _restoreToolsFromTranscript(modifiers = []) {
+        this._pendingToolNames.clear();
+        this._restoredToolNames.clear();
+        // Archived sessions move pre-compaction system messages into read-only segments, leaving the
+        // latest compaction's systemMessage snapshot as the canonical loadout base (matching
+        // SessionManager.buildContextEntries). Replay from that snapshot when present, while
+        // collecting \`mentioned\` across all branch system messages and compaction snapshots.
+        const branch = this.sessionManager.getBranch();
+        let lastCompactionIdx = -1;
+        for (let i = branch.length - 1; i >= 0; i--) {
+            if (branch[i]?.type === "compaction" && branch[i].systemMessage?.role === "system") {
+                lastCompactionIdx = i;
+                break;
+            }
+        }
+        const systemMessages = [];
+        if (lastCompactionIdx >= 0) {
+            systemMessages.push(branch[lastCompactionIdx].systemMessage);
+        }
+        for (let i = lastCompactionIdx + 1; i < branch.length; i++) {
+            const entry = branch[i];
+            if (entry.type === "message" && entry.message.role === "system") {
+                systemMessages.push(entry.message);
+            }
+        }
+        // No recorded loadout: keep the current tools.
+        if (systemMessages.length === 0)
+            return;
+        // Tools the branch ever added or removed. Removed tools stay inactive.
+        const mentioned = new Set(branch
+            .flatMap((entry) => {
+                if (entry.type === "message" && entry.message.role === "system")
+                    return [entry.message];
+                if (entry.type === "compaction" && entry.systemMessage?.role === "system")
+                    return [entry.systemMessage];
+                return [];
+            })
+            .flatMap((message) => [...(message.toolsAdded ?? []), ...(message.toolsRemoved ?? [])])
+            .map((tool) => tool.name));
+        // Extension tools the branch never mentioned were registered after it recorded its loadout, so
+        // they are activated like newly registered tools. Built-in tools follow \`defaultTools\` instead.
+        const newTools = [...this._toolRegistry.keys()].filter((name) => !mentioned.has(name) && !this._baseToolDefinitions.has(name) && this._isActivatedOnRegistration(name));
+        // Self-heal archived sessions whose built-in core tools (\`read\`, \`bash\`) were dropped by
+        // earlier transcript restores that ignored compaction snapshots. Never re-enable a tool
+        // disallowed by \`--tools\`/\`--exclude-tools\` or explicitly removed by \`modifiers\`.
+        const restoredBase = getCurrentTools(systemMessages).map((tool) => tool.name);
+        const isArchived = branch.some((entry) => entry?.type === "custom" && entry.customType === "rubato.archive");
+        const healedBuiltins = isArchived
+            ? ["read", "bash"].filter((name) => !restoredBase.includes(name) && this._toolRegistry.has(name) && this._isAllowedTool(name) && this._isActivatable(name) && this._isActivatedOnRegistration(name))
+            : [];
+        // The recorded loadout plus the new tools, with \`--tools +name\`/\`-name\` applied.
+        const names = applyToolModifiers([...restoredBase, ...healedBuiltins, ...newTools], modifiers);
+        // Recorded tools that are not registered yet, such as MCP tools of servers still connecting, are
+        // activated when they register. Excluded tools never register, so they are not kept pending.
+        this._pendingToolNames = new Set(names.filter((name) => this._isAllowedTool(name)));
+        this._restoredToolNames = new Set(applyToolModifiers([...restoredBase, ...healedBuiltins], modifiers));
+        // Ignores names that are not registered.
+        this._setActiveTools(names);
+    }`,
+    "restore-tools-from-compaction-snapshot",
+  );
+  next = replaceOnce(
+    next,
     `        this._pendingToolNames.clear();
         try {
             await this.agent.prompt(messages);`,

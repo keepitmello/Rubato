@@ -42,7 +42,7 @@ export const WORKER_MODEL_GUIDE_REFRESH_BLOCK =
 
 const GATED_SPAWN_TOOLS = new Set(["Agent", "team_create", "session_create"]);
 const WORKER_GUIDE_ONLY_TOOLS = new Set(["browser_agent", "computer_use"]);
-const SHELL_READER = /^\s*(?:cat|head|tail|less|more|nl|bat|sed\s+-n|rg|grep|type|get-content)\b[^|;&<>]*/i;
+const SHELL_READER = /^\s*(?:cat|head|tail|less|more|nl|bat|sed\s+-n|rg|grep|type|get-content)\b[^|;&<>\r\n]*/i;
 
 const NOTE_KEYWORDS = Object.freeze([
   "model", "allocation", "note", "preference", "memory", "model-guide", "effort", "seat", "standing", "rule",
@@ -72,9 +72,18 @@ export function opensSkillCall(event, skillName) {
   if (event?.toolName === "bash") {
     const command = String(event.input?.command ?? "");
     const pattern = skillName === DISPATCH_SKILL ? DISPATCH_PATTERN : skillName === MODEL_GUIDE_SKILL ? MODEL_GUIDE_PATTERN : skillPattern(skillName);
-    return pattern.test(command.match(SHELL_READER)?.[0] ?? "");
+    return command
+      .split(/(?:&&|\|\||[;\r\n])+/)
+      .some((segment) => pattern.test(segment.match(SHELL_READER)?.[0] ?? ""));
   }
   return false;
+}
+
+function openedCoreSkills(event) {
+  const skills = new Set();
+  if (opensSkillCall(event, DISPATCH_SKILL)) skills.add(DISPATCH_SKILL);
+  if (opensSkillCall(event, MODEL_GUIDE_SKILL)) skills.add(MODEL_GUIDE_SKILL);
+  return skills;
 }
 
 // The eval prelude reads files itself. Only successful kernel reads are evidence,
@@ -113,13 +122,13 @@ export function currentSkillWindow(ctx, { env = process.env, configPath, knownBo
       for (const block of message.content) {
         if (block?.type !== "toolCall") continue;
         const call = { toolName: block.name, input: block.arguments };
-        if (opensSkillCall(call, DISPATCH_SKILL)) opened.set(block.id, DISPATCH_SKILL);
-        else if (opensSkillCall(call, MODEL_GUIDE_SKILL)) opened.set(block.id, MODEL_GUIDE_SKILL);
+        const skills = openedCoreSkills(call);
+        if (skills.size > 0) opened.set(block.id, skills);
       }
     } else if (message?.role === "toolResult" && !message.isError) {
-      const skill = opened.get(message.toolCallId);
-      if (skill === DISPATCH_SKILL || evalReadSkill(message, DISPATCH_SKILL)) dispatching = true;
-      if (skill === MODEL_GUIDE_SKILL || evalReadSkill(message, MODEL_GUIDE_SKILL)) {
+      const skills = opened.get(message.toolCallId);
+      if (skills?.has(DISPATCH_SKILL) || evalReadSkill(message, DISPATCH_SKILL)) dispatching = true;
+      if (skills?.has(MODEL_GUIDE_SKILL) || evalReadSkill(message, MODEL_GUIDE_SKILL)) {
         const recorded = message.details?.modelGuideAllocationStamp;
         if (typeof recorded === "string") modelGuideStamp = recorded;
         else if (!message.details?.nativeRead && message.toolName !== "eval") {
@@ -198,7 +207,7 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
   let readModelGuideStamp = null;
   let windowBoundary;
   let remoteGeneration;
-  const reading = new Map(); // toolCallId -> "dispatching" | "model-guide"
+  const reading = new Map(); // toolCallId -> Set<"dispatching" | "model-guide">
   let nativeManager;
 
   // ACP reads don't go through Pi's tool_result. Bind only to the active session;
@@ -302,17 +311,17 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
       if (guideStale) return { block: true, reason: worker ? WORKER_MODEL_GUIDE_REFRESH_BLOCK : MODEL_GUIDE_REFRESH_BLOCK };
       return undefined;
     }
-    if (opensSkillCall(event, DISPATCH_SKILL)) reading.set(event.toolCallId, DISPATCH_SKILL);
-    else if (opensSkillCall(event, MODEL_GUIDE_SKILL)) reading.set(event.toolCallId, MODEL_GUIDE_SKILL);
+    const skills = openedCoreSkills(event);
+    if (skills.size > 0) reading.set(event.toolCallId, skills);
     return undefined;
   });
 
   pi.on("tool_result", (event) => {
-    const skill = reading.get(event?.toolCallId);
+    const skills = reading.get(event?.toolCallId);
     reading.delete(event?.toolCallId);
     if (event?.isError) return undefined;
-    if (skill === DISPATCH_SKILL || evalReadSkill(event, DISPATCH_SKILL)) readDispatching = true;
-    if (skill !== MODEL_GUIDE_SKILL && !evalReadSkill(event, MODEL_GUIDE_SKILL)) return undefined;
+    if (skills?.has(DISPATCH_SKILL) || evalReadSkill(event, DISPATCH_SKILL)) readDispatching = true;
+    if (!skills?.has(MODEL_GUIDE_SKILL) && !evalReadSkill(event, MODEL_GUIDE_SKILL)) return undefined;
     const stamp = allocationConfigStamp({ env, configPath });
     readModelGuideStamp = stamp;
     let allocation;
@@ -333,7 +342,7 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
     });
     // A helper may return just a slice, or save the text in its persistent kernel.
     // In either case the caller still needs the current model rules before dispatch.
-    if (!changed && event.toolName === "eval") {
+    if (!changed && (event.toolName === "eval" || event.toolName === "bash")) {
       nextContent.push({ type: "text", text: renderLiveAllocationForModelGuide(allocation, { quotaLine }) });
       changed = true;
     }

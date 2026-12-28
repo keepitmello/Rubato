@@ -355,3 +355,67 @@ test('a relative folder resolves against the session folder, and a new context w
   await readBoth(run);
   assert.match(await run.call('session_create', { cwd: '/repo/demo-site', text: long }), /L-run/);
 });
+
+test('a single multi-line or chained bash read of both dispatching and model-guide unblocks session_create and injects live allocation', async (t) => {
+  const { mkdtempSync, rmSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { installModelGuideRuntime } = await import('../../pi-runtime/features/session-link/model-guide-runtime.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'rubato-multi-skill-bash-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const configPath = join(dir, 'agent-allocation.json');
+  const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: configPath };
+  const rawGuide = readFileSync(new URL('../../skills/model-guide/SKILL.md', import.meta.url), 'utf8');
+
+  const buildCombo = () => {
+    const handlers = {};
+    const pi = { on: (name, handler) => (handlers[name] ??= []).push(handler), registerTool() {} };
+    installModelGuideRuntime(pi, { env, configPath, companion: true });
+    installDispatchReminder(pi, { env, readPanel: () => ({ leads: [], finished: [] }) });
+    const ctx = { sessionManager: { getBranch: () => [] } };
+    for (const h of handlers.agent_start ?? []) h({}, ctx);
+    let seq = 0;
+    const runCall = async (toolName, input, text = 'ok') => {
+      const id = `c${++seq}`;
+      for (const h of handlers.tool_call ?? []) {
+        const verdict = await h({ toolCallId: id, toolName, input }, ctx);
+        if (verdict?.block) return { blocked: verdict.reason };
+      }
+      let details = {};
+      let content = [{ type: 'text', text }];
+      for (const h of handlers.tool_result ?? []) {
+        const patch = h({ toolCallId: id, toolName, input, isError: false, content, details }, ctx);
+        if (patch?.content) content = patch.content;
+        if (patch?.details) details = { ...details, ...patch.details };
+      }
+      return { blocked: undefined, content, details };
+    };
+    return { runCall };
+  };
+
+  // Exact multiline pattern Segno ran: cat dispatching \n echo ... \n cat model-guide
+  const multiline = buildCombo();
+  const res1 = await multiline.runCall(
+    'bash',
+    { command: `cat ${DISPATCHING}\necho "=== MODEL GUIDE ==="\ncat ${MODEL_GUIDE}` },
+    `dispatching text\n=== MODEL GUIDE ===\n${rawGuide}`,
+  );
+  assert.ok(res1.details.modelGuideAllocationStamp, 'model-guide allocation stamp must be recorded');
+  assert.equal((await multiline.runCall('session_create', { cwd: '/repo/empty', text: long })).blocked, undefined);
+
+  // Chained && pattern with truncated output still appends live allocation and unblocks.
+  const chained = buildCombo();
+  const res2 = await chained.runCall(
+    'bash',
+    { command: `cat ${DISPATCHING} && cat ${MODEL_GUIDE}` },
+    'short truncated output without markers',
+  );
+  assert.ok(res2.details.modelGuideAllocationStamp);
+  assert.ok(res2.content.length >= 2, 'live allocation appended when bash output lacked markers');
+  assert.equal((await chained.runCall('session_create', { cwd: '/repo/empty', text: long })).blocked, undefined);
+
+  // Non-reader echo after a benign cat must NOT count as reading the skill.
+  const fake = buildCombo();
+  await fake.runCall('bash', { command: `cat /tmp/other.txt\necho ${DISPATCHING}\necho ${MODEL_GUIDE}` }, 'fake');
+  assert.equal((await fake.runCall('session_create', { cwd: '/repo/empty', text: long })).blocked, DISPATCH_BLOCK);
+});
