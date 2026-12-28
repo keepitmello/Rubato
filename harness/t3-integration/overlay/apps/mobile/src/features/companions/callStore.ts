@@ -744,8 +744,10 @@ function onIncoming(info: RubatoCallInfo) {
 
 /** The person answered on the system call screen, maybe before the app had reached any Mac. */
 async function onAnswer(info: RubatoCallInfo) {
-  const ring: Ring = rings.get(info.uuid) ?? info;
-  rings.set(info.uuid, { ...ring, state: "answering" });
+  const existing = rings.get(info.uuid);
+  if (existing?.state === "answering") return;
+  const ring: Ring = { ...(existing ?? info), state: "answering" };
+  rings.set(info.uuid, ring);
   if (!ring.callId) {
     rings.delete(info.uuid);
     RubatoCall?.endCall(info.uuid, "failed");
@@ -753,17 +755,23 @@ async function onAnswer(info: RubatoCallInfo) {
   }
   const until = Date.now() + ANSWER_WAIT_MS;
   let lastError: unknown = null;
-  while (Date.now() < until) {
+  while (rings.get(info.uuid) === ring && Date.now() < until) {
     const order = [ring.environmentId, ...pairedEnvironmentIds()].filter(
       (id, index, all): id is EnvironmentId => id !== undefined && all.indexOf(id) === index,
     );
     for (const environmentId of order) {
       try {
         const joined = await callApi.answer(environmentId, ring.callId);
+        // CallKit can end the call while the Mac is still returning its answer.
+        if (rings.get(info.uuid) !== ring) {
+          await callApi.hangup(environmentId, joined.call.id).catch(() => undefined);
+          return;
+        }
         rings.delete(info.uuid);
         await join(environmentId, { ...joined, call: { ...joined.call, uuid: joined.call.uuid ?? info.uuid } }, true);
         return;
       } catch (error) {
+        if (rings.get(info.uuid) !== ring) return;
         lastError = error;
         if (isRubatoRequestError(error) && error.status === 409) {
           // Taken on another device, or over: the ring here ends with that reason.
@@ -777,6 +785,7 @@ async function onAnswer(info: RubatoCallInfo) {
     }
     await wait(800);
   }
+  if (rings.get(info.uuid) !== ring) return;
   rings.delete(info.uuid);
   RubatoCall?.endCall(info.uuid, "failed");
   publish({ error: lastError ? message(lastError) : copy.callFailed });
