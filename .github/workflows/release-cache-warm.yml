@@ -68,15 +68,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-npm-electron-
 
-      - name: Restore CocoaPods and React Native caches
+      - name: Check for an exact CocoaPods and React Native cache
         id: cache-pods
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.warm_ios_pods }}
         uses: actions/cache/restore@v4
         with:
-          path: |
+          path: &pods-path |
             ~/Library/Caches/CocoaPods
             ~/Library/Caches/ReactNative
-          key: ios-cocoapods-rn-${{ steps.meta.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+          key: &pods-key ios-cocoapods-rn-${{ steps.meta.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+          lookup-only: true
+
+      - name: Restore a fallback before warming CocoaPods and React Native
+        if: ${{ steps.cache-pods.outcome == 'success' && steps.cache-pods.outputs.cache-hit != 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: *pods-path
+          key: *pods-key
           restore-keys: |
             ios-cocoapods-rn-${{ steps.meta.outputs.t3_pin }}-
             ios-cocoapods-
@@ -144,10 +152,8 @@ jobs:
         if: ${{ (github.event_name != 'workflow_dispatch' || inputs.warm_ios_pods) && steps.cache-pods.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
-          path: |
-            ~/Library/Caches/CocoaPods
-            ~/Library/Caches/ReactNative
-          key: ios-cocoapods-rn-${{ steps.meta.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+          path: *pods-path
+          key: *pods-key
 
   warm-windows:
     name: Warm Windows (pnpm & Electron)

@@ -1411,3 +1411,15 @@ test("server archive prioritizes stable binaries and dependencies before changin
   assert.deepEqual(serverAsarOrder(files), expected);
   assert.deepEqual(serverAsarOrder(files.reverse().map((file) => file.replaceAll("/", "\\"))), expected.map((file) => file.replaceAll("/", "\\")));
 });
+
+test("warm macOS dependencies without downloading an exact CocoaPods cache", async () => {
+  const warm = await readFile(path.join(REPO_ROOT, ".github/workflows/release-cache-warm.yml"), "utf8");
+  const blocks = warm.split(/^      - /m);
+  const probe = blocks.find(step => step.includes("id: cache-pods\n"));
+  assert.match(probe, /lookup-only: true/);
+  assert.ok(!probe.includes("restore-keys:"), "only an exact key can skip warming Pods");
+  const fallback = blocks.find(step => step.includes("restore-keys:") && step.includes("ios-cocoapods-rn-"));
+  assert.match(fallback, /if:.*steps\.cache-pods\.outcome == 'success'.*steps\.cache-pods\.outputs\.cache-hit != 'true'/);
+  assert.match(fallback, /path: \*pods-path/);
+  assert.match(fallback, /key: \*pods-key/);
+});
