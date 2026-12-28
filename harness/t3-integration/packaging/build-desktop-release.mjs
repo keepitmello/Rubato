@@ -17,9 +17,7 @@ import { DEFAULT_REPO_ROOT, parseTarget, pruneStagedNodeModules, stageRubatoBund
 import { prepareCallRuntime } from "./call-runtime.mjs";
 import { verifyDesktopPackage } from "./verify-desktop-package.mjs";
 import {
-  BUNDLE_ARCHIVE_FILENAME,
-  BUNDLE_ARCHIVE_MANIFEST,
-  packBundleArchive,
+  packWindowsBundleV2,
 } from "../../rubato-pi/src/bundle-archive.mjs";
 
 function runCommand(cmd, args, { cwd, env }) {
@@ -83,17 +81,13 @@ export function assertIsolatedT3Dir(t3Dir) {
   }
 }
 
-/**
- * The release version goes on the desktop app and on the server it starts. The server reports its
- * package version to paired phones, and a phone that asked the desktop to update waits for the
- * server to come back on the version the desktop downloaded; left on T3's own version, that wait
- * never ends and the phone calls a finished update a failure.
- */
-export async function stampReleasePackageJsons(t3Dir, version) {
+/** Windows reports the effective version at runtime. Keep volatile release metadata out of
+ * compiled JS; stageElectronAppRoot still gives both archive roots the real release version. */
+export async function stampReleasePackageJsons(t3Dir, version, platform) {
   const stamp = async (rel, fields) => {
     const pkgPath = path.join(t3Dir, rel, "package.json");
     const pkg = JSON.parse(await readFile(pkgPath, "utf8"));
-    Object.assign(pkg, { version }, fields);
+    Object.assign(pkg, platform === "win32" ? {} : { version }, fields);
     await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
     return pkgPath;
   };
@@ -165,6 +159,16 @@ export async function applyRubatoBuiltClientIcons(repoRoot, t3Dir) {
     }
   }
 }
+// Vite appends worker entries as each compiler finishes. Sort the index before packaging;
+// preserve each entry (including the order of imports, chunks and styles) exactly as emitted.
+export async function stabilizeWindowsClientManifest(t3Dir) {
+  const file = path.join(t3Dir, "apps/server/dist/client/.vite/manifest.json");
+  if (!existsSync(file)) return;
+  const manifest = JSON.parse(await readFile(file, "utf8"));
+  const sorted = Object.fromEntries(Object.keys(manifest).sort().map(key => [key, manifest[key]]));
+  await writeFile(file, `${JSON.stringify(sorted, null, 2)}\n`, "utf8");
+}
+
 function resolveUnpackedAppPath(outputDir, platform, arch) {
   if (platform === "darwin") {
     const dirName = arch === "x64" ? "mac" : `mac-${arch}`;
@@ -625,17 +629,24 @@ export async function buildDesktopRelease({
   await applyRubatoBrandIcons(resolvedRepo, resolvedT3);
 
   const desktopDir = path.join(resolvedT3, "apps/desktop");
-  await stampReleasePackageJsons(resolvedT3, resolvedVersion);
+  await stampReleasePackageJsons(resolvedT3, resolvedVersion, parsed.platform);
 
   if (!skipT3Build) {
     const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+    const buildEnv = { ...cleanEnv };
+    if (parsed.platform === "win32") {
+      // T3 Vite config also consults APP_VERSION when compiling the server and web client.
+      delete buildEnv.APP_VERSION;
+      delete buildEnv.RUBATO_RELEASE_VERSION;
+    }
     runCommand(pnpmBin, ["run", "build:desktop"], {
       cwd: resolvedT3,
-      env: cleanEnv,
+      env: buildEnv,
     });
   }
 
   await applyRubatoBuiltClientIcons(resolvedRepo, resolvedT3);
+  if (parsed.platform === "win32") await stabilizeWindowsClientManifest(resolvedT3);
 
   await rm(resolvedOutput, { recursive: true, force: true });
   await mkdir(resolvedStage, { recursive: true });
@@ -655,9 +666,8 @@ export async function buildDesktopRelease({
     rubatoArchiveDir = path.join(resolvedStage, "rubato-archive");
     await rm(rubatoArchiveDir, { recursive: true, force: true });
     await mkdir(rubatoArchiveDir, { recursive: true });
-    archive = await packBundleArchive(stagedRubatoDir, {
-      archivePath: path.join(rubatoArchiveDir, BUNDLE_ARCHIVE_FILENAME),
-      manifestPath: path.join(rubatoArchiveDir, BUNDLE_ARCHIVE_MANIFEST),
+    archive = await packWindowsBundleV2(stagedRubatoDir, {
+      outputDir: rubatoArchiveDir,
       manifestMeta: staged.bundle,
     });
   }

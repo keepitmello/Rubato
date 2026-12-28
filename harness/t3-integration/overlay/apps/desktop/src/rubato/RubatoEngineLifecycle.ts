@@ -17,7 +17,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { ARCHIVE_MANIFEST, planArchivedBundle, unpackArchivedBundle } from "./RubatoBundleUnpack.ts";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+import { openInstalledWindowsPatch, type WindowsPatchSession } from "../updates/RubatoFastPatch.ts";
+import { ARCHIVE_MANIFEST, archiveInput, planArchivedBundle, unpackArchivedBundle } from "./RubatoBundleUnpack.ts";
 
 /** What runtime-paths.mjs answers for a bundle (only the parts used here). */
 export interface RubatoRuntimePaths {
@@ -33,7 +36,7 @@ export interface RubatoRuntimePaths {
 
 export interface RubatoRuntimePathsModule {
   readonly resolveRuntimePaths: (options: { env: NodeJS.ProcessEnv; resourcesPath?: string }) => RubatoRuntimePaths;
-  readonly packagedRuntimeEnv: (paths: RubatoRuntimePaths) => Record<string, string>;
+  readonly packagedRuntimeEnv: (paths: RubatoRuntimePaths, options?: { env: NodeJS.ProcessEnv }) => Record<string, string>;
   readonly syncBundledAssets: (paths: RubatoRuntimePaths, options?: { platform?: NodeJS.Platform }) => Promise<unknown>;
 }
 
@@ -204,9 +207,11 @@ export function createEngineLifecycle(deps: EngineLifecycleDeps): EngineLifecycl
       const resolved = resolver.resolveRuntimePaths({ env: { ...deps.env, [BUNDLE_DIR_ENV]: bundleDir } });
       // Every process the app starts from here on (the T3 server, the engine, what they start)
       // finds the bundle the same way.
-      Object.assign(deps.env, resolver.packagedRuntimeEnv(resolved));
+      Object.assign(deps.env, resolver.packagedRuntimeEnv(resolved, { env: deps.env }));
+      const assetStart = performance.now();
       try { await resolver.syncBundledAssets(resolved, { platform: deps.platform }); }
       catch (error) { deps.log(`rubato engine: syncing bundled prompts and skills failed: ${String(error)}`); }
+      if (deps.platform === "win32") deps.log(JSON.stringify({ event: "rubato.update", phase: "assets", ms: Math.round(performance.now() - assetStart) }));
       return resolved;
     })();
     return preparing;
@@ -269,7 +274,7 @@ export function createEngineLifecycle(deps: EngineLifecycleDeps): EngineLifecycl
                 };
                 report(`re-extracting ${plan.bundleDir}: ${reason}`);
                 void unpackArchivedBundle({ ...plan, kind: "unpack", baseDir: NodePath.dirname(plan.bundleDir),
-                  archivePath: NodePath.join(resourcesPath, plan.manifest.archive) }, { forceFresh: true, skipDonor: true })
+                  archivePath: archiveInput(resourcesPath, plan.manifest) }, { forceFresh: true, skipDonor: true })
                   .then(() => {
                     repairing = false;
                     failures = 0;
@@ -512,6 +517,7 @@ async function ensureGuiSettings(options: PackagedBootOptions, paths: RubatoRunt
 export async function bootPackagedRubato(options: PackagedBootOptions): Promise<PackagedBoot> {
   const lifecycle = options.lifecycle ?? rubatoEngineLifecycle();
   const env = options.env ?? process.env;
+  const bootStart = performance.now();
   const paths = await lifecycle.prepare();
   if (!paths) return { mode: "dev", engineStarted: Promise.resolve(null) };
   const stateDir = NodePath.dirname(options.serverSettingsPath);
@@ -526,11 +532,114 @@ export async function bootPackagedRubato(options: PackagedBootOptions): Promise<
     RUBATO_GUI_DESCRIPTOR: NodePath.join(paths.agentDir, "server", "connection.json"),
     RUBATO_GUI_CATALOGUE: NodePath.dirname(paths.stateDir),
   };
+  const settingsStart = performance.now();
   await ensureGuiSettings(options, paths, settingsEnv);
+  if (process.platform === "win32") console.info(JSON.stringify({ event: "rubato.update", phase: "boot-prepared",
+    settingsMs: Math.round(performance.now() - settingsStart), ms: Math.round(performance.now() - bootStart) }));
   const engineStarted = (async () => {
     try { await options.migrate?.(); } catch (error) { console.error(`rubato migration: ${String(error)}`); }
     return lifecycle.start();
   })();
+  const patch = currentRubatoPatch();
+  if (patch?.pending && patch.bundleDir === paths.bundleDir) {
+    const rpc = engineStarted.then(async (engine) => {
+      if (!engine?.pid) throw new Error("No supervised engine");
+      await verifyPatchEngine(paths, engine.pid, lifecycle.state, options.serverSettingsPath);
+    });
+    void patch.confirm(rpc).catch(() => console.warn("rubato: fast patch did not pass startup health checks"));
+  }
   try { options.onBooted?.(paths); } catch (error) { console.error(`rubato: after boot: ${String(error)}`); }
   return { mode: "packaged", engineStarted };
+}
+
+let patchSession: WindowsPatchSession | undefined;
+export const currentRubatoPatch = () => patchSession;
+
+/** This runs once, after DesktopClerk has acquired the lock, before any bundle resolution. */
+export async function initializeRubatoPatch(app: Pick<Electron.App, "isPackaged" | "hasSingleInstanceLock" | "getVersion">) {
+  if (process.platform !== "win32" || process.arch !== "x64" || !app.isPackaged || !app.hasSingleInstanceLock()) return;
+  const resources = process.resourcesPath;
+  // The native backend inherits this environment. Never inherit another launch's signed version.
+  process.env.RUBATO_EFFECTIVE_VERSION = app.getVersion();
+  if (!NodeFS.existsSync(NodePath.join(resources, ARCHIVE_MANIFEST))) return;
+  // A relaunch can inherit a pin from the previous process. It must not override this launch's decision.
+  delete process.env[BUNDLE_DIR_ENV];
+  try {
+    patchSession = await openInstalledWindowsPatch(resources, app.getVersion());
+    if (patchSession.bundleDir) process.env[BUNDLE_DIR_ENV] = patchSession.bundleDir;
+    process.env.RUBATO_EFFECTIVE_VERSION = patchSession.fastPatch.effectiveVersion;
+  } catch (error) {
+    const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    console.warn(`rubato: fixed-shell verification unavailable (${detail}); using the installed runtime and installer`);
+  }
+}
+
+/** The connecting splash and the HTML boot placeholder are not a healthy renderer. */
+export function attachPatchRenderer(contents: Pick<Electron.WebContents, "getURL" | "isDestroyed" | "executeJavaScript"> & {
+  on(event: "did-finish-load", listener: () => void): unknown;
+}, applicationUrl: string, patch: Pick<WindowsPatchSession, "pending" | "rendererReady"> | undefined = currentRubatoPatch()) {
+  if (!patch?.pending) return;
+  const target = new URL(applicationUrl);
+  const isMain = () => {
+    if (contents.isDestroyed()) return false;
+    const url = new URL(contents.getURL());
+    return url.protocol === target.protocol && url.host === target.host;
+  };
+  contents.on("did-finish-load", () => {
+    void (async () => {
+      for (let i = 0; i < 240 && isMain(); i++) {
+        if (await contents.executeJavaScript('Boolean(document.querySelector("#root > :not(#boot-shell)") && !document.getElementById("boot-shell"))') === true) {
+          if (isMain()) patch.rendererReady();
+          return;
+        }
+        await sleep(500);
+      }
+    })().catch(() => {}); // navigation or a crashed renderer leaves this boot unconfirmed
+  });
+}
+
+// Probe through the selected bridge with the same standalone Node and module-resolution flags
+// as the engine. Do not discover/start another profile if this one fails to answer.
+const PATCH_RPC = `
+  import { readFile } from 'node:fs/promises';
+  const { RubatoPiBridge } = await import(process.argv[1]);
+  const bridge = new RubatoPiBridge({ descriptorPath: process.argv[2], instanceId: 'rubato',
+    findEngine: async file => JSON.parse(await readFile(file, 'utf8')) });
+  try {
+    const value = await bridge.viaInventory(client => client.catalogue(process.cwd()), { replay: false });
+    if (!Array.isArray(value?.models)) throw new Error('Invalid catalogue response');
+    process.stdout.write('rubato-rpc-ok');
+  } finally { await bridge.close(); }
+`;
+
+export async function verifyPatchEngine(paths: RubatoRuntimePaths, pid: number, state: () => EngineState,
+  settingsPath: string, node = NodePath.join(process.resourcesPath, "engine", "node.exe"), timeoutMs = 120_000) {
+  const server = NodePath.join(paths.agentDir, "server");
+  const descriptor = NodePath.join(server, "connection.json");
+  const json = async (file: string) => JSON.parse(await NodeFS.promises.readFile(file, "utf8"));
+  const wired = (await json(settingsPath))?.providerInstances?.rubato?.config;
+  if (!paths.bundleDir || wired?.bridgeModule !== paths.bridgeModule || wired?.descriptorPath !== descriptor) {
+    throw new Error("Wrong bridge configuration");
+  }
+  const root = await NodeFS.promises.realpath(NodePath.join(paths.bundleDir, "engine", "pi"));
+  const ownsEngine = async () => {
+    const owner = await json(NodePath.join(server, "owner.pid"));
+    const lock = await NodeFS.promises.stat(NodePath.join(server, "owner.lock"), { bigint: true });
+    const connection = await json(descriptor);
+    return owner.pid === pid && owner.lockIno === String(lock.ino) && owner.lockBirthNs === String(lock.birthtimeNs) &&
+      connection.runtimeRoot === root && state().pid === pid && state().status === "running";
+  };
+  const deadline = Date.now() + timeoutMs;
+  while (state().pid === pid && Date.now() < deadline) {
+    if (await ownsEngine().catch(() => false)) {
+      const { stdout } = await promisify(NodeChildProcess.execFile)(node,
+        ["--input-type=module", "-e", PATCH_RPC, NodeURL.pathToFileURL(paths.bridgeModule).href, descriptor],
+        { cwd: paths.stateDir, windowsHide: true, timeout: Math.max(1, deadline - Date.now()), encoding: "utf8",
+          env: { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --experimental-strip-types`.trim() } });
+      if (stdout.endsWith("rubato-rpc-ok") && await ownsEngine()) return;
+      break;
+    }
+    await sleep(500);
+  }
+  throw new Error("The selected engine did not answer RPC");
 }

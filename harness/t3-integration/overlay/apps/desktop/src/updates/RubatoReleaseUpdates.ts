@@ -4,7 +4,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type * as Electron from "electron";
 import { autoUpdater } from "electron-updater";
-import { canRestartNow, startBundledEngine, stopBundledEngine } from "../rubato/RubatoEngineLifecycle.ts";
+import { canRestartNow, currentRubatoPatch, startBundledEngine, stopBundledEngine } from "../rubato/RubatoEngineLifecycle.ts";
 import { watchRemoteRestart, writeRemoteUpdaterState } from "./RubatoRemoteRestart.ts";
 import {
   createRubatoReleaseUpdater,
@@ -12,6 +12,7 @@ import {
   type ReleaseUpdaterBackend,
   type RubatoReleaseState,
   type RubatoReleaseUpdater,
+  type WindowsFastPatch,
 } from "./RubatoReleaseUpdater.ts";
 
 export interface RubatoUpdateEventSource {
@@ -35,6 +36,7 @@ export const RUBATO_RELEASE_INSTALL_CHANNEL = "rubato:release:install";
 export const RUBATO_RELEASE_INSTALL_RECORD_FILE = "rubato-release-install.json";
 
 export interface RubatoReleaseLifecycleHooks {
+  fastPatch?: Omit<WindowsFastPatch, "relaunch">;
   canRestartNow?: () => boolean | Promise<boolean> | { ok: boolean; reason?: string } | Promise<{ ok: boolean; reason?: string }>;
   stopBundledEngine?: (options: { drain: boolean }) => Promise<unknown> | unknown;
   terminateDetachedWorkers?: () => Promise<unknown> | unknown;
@@ -422,6 +424,10 @@ export function createPackagedReleaseUpdater(
     updater: backend,
     feed: RUBATO_GITHUB_RELEASE_FEED,
     currentVersion: electron.app.getVersion(),
+    ...(hooks?.fastPatch && process.platform === "win32" ? { fastPatch: {
+      ...hooks.fastPatch,
+      relaunch: () => { electron.app.relaunch(); electron.app.quit(); },
+    } } : {}),
     platform: process.platform,
     disabledReason:
       process.platform === "darwin" || process.platform === "win32"
@@ -526,14 +532,15 @@ export function attachRubatoReleaseIpc(electron: ReleaseElectron, hooks?: Rubato
   if (packaged) {
     // Both electron-updater installers announce the quit on Electron's native autoUpdater.
     registerBeforeQuitForUpdateHook(electron.autoUpdater as unknown as RubatoUpdateEventSource | undefined, hooks);
-    sharedUpdater = createPackagedReleaseUpdater(electron, hooks);
+    const fastPatch = hooks?.fastPatch ?? currentRubatoPatch()?.fastPatch;
+    sharedUpdater = createPackagedReleaseUpdater(electron, fastPatch ? { ...hooks, fastPatch } : hooks);
     sharedUpdater.start();
   }
   const updater = sharedUpdater;
 
   electron.ipcMain.handle(RUBATO_RELEASE_INFO_CHANNEL, (): RubatoReleaseInfo => ({
     isPackaged: packaged,
-    version: electron.app.getVersion(),
+    version: updater?.getState().currentVersion ?? electron.app.getVersion(),
   }));
   electron.ipcMain.handle(RUBATO_RELEASE_GET_STATE_CHANNEL, () => updater?.getState() ?? null);
   electron.ipcMain.handle(RUBATO_RELEASE_CHECK_CHANNEL, async () => (updater ? updater.check("manual") : null));
@@ -547,7 +554,7 @@ export function attachRubatoReleaseIpc(electron: ReleaseElectron, hooks?: Rubato
   // A paired phone's restart or update: the same calls as Settings > About's.
   if (packaged && updater) {
     watchRemoteRestart({
-      version: electron.app.getVersion(),
+      version: updater.getState().currentVersion,
       restart: () => restartPackagedRubatoApp(electron.app, hooks),
       update: () => installFromPhone(updater),
     });

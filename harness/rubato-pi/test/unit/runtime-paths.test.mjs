@@ -242,6 +242,7 @@ test("syncCliShims writes cross-platform ELECTRON_RUN_AS_NODE wrappers for onboa
   assert.equal(winRes.written.length, 2);
   const winCmd = await readFile(join(winBin, "rubato-onboard.cmd"), "utf8");
   assert.match(winCmd, /set ELECTRON_RUN_AS_NODE=1/);
+  assert.match(winCmd, /--preserve-symlinks --preserve-symlinks-main/);
   assert.match(winCmd, /Rubato\.exe/);
   assert.match(winCmd, /rubato-onboard\.mjs/);
 

@@ -551,6 +551,12 @@ jobs:
             import { statSync } from "node:fs";
             import { createRequire } from "node:module";
             import path from "node:path";
+            import { pathToFileURL } from "node:url";
+            const fixed = path.join(process.argv[1], "win-unpacked", "resources", "app.asar", "rubato-fixed", "fast-patch-manifest.mjs");
+            const verifier = await import(pathToFileURL(fixed).href);
+            if (typeof verifier.verifyFastPatchManifest !== "function" || !verifier.FAST_PATCH_KEYS[verifier.FAST_PATCH_KEY_ID]) {
+              throw new Error("Fixed Windows verifier unavailable");
+            }
             const serverAsar = path.join(process.argv[1], "win-unpacked", "resources", "server.asar");
             const req = createRequire(path.join(serverAsar, "package.json"));
             const pkg = req("./package.json");
@@ -592,6 +598,18 @@ jobs:
           # Use one directory so the publish job receives files, not subdirectories.
           cp -- "${RUNNER_TEMP}/wsl/wsl-runtime.tar.gz"{,.sha256} "${RUNNER_TEMP}/release-windows/"
 
+      - name: Sign Windows fast-patch assets
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          RUBATO_FAST_PATCH_SIGNING_KEY: ${{ secrets.RUBATO_FAST_PATCH_SIGNING_KEY }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          node harness/t3-integration/packaging/sign-fast-patch.mjs \
+            --version "${RELEASE_VERSION}" --sequence "${GITHUB_RUN_NUMBER}" \
+            --resources "${RUNNER_TEMP}/release-windows/win-unpacked/resources" \
+            --output "${RUNNER_TEMP}/release-windows"
+
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -601,6 +619,8 @@ jobs:
             ${{ runner.temp }}/release-windows/*.exe
             ${{ runner.temp }}/release-windows/*.blockmap
             ${{ runner.temp }}/release-windows/latest.yml
+            ${{ runner.temp }}/release-windows/windows-fast-patch*.json
+            ${{ runner.temp }}/release-windows/rubato-*.tar.zst
             ${{ runner.temp }}/release-windows/wsl-runtime.tar.gz
             ${{ runner.temp }}/release-windows/wsl-runtime.tar.gz.sha256
           if-no-files-found: error

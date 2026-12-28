@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
+  attachPatchRenderer,
   bootPackagedRubato,
   createEngineLifecycle,
   ENGINE_STOP_MESSAGE,
@@ -344,4 +345,30 @@ it("keeps the existing directory and stops if the repair archive is corrupt", as
   expect(f.spawned).toHaveLength(1);
   expect(NodeFS.existsSync(NodePath.join(f.paths.bundleDir!, "broken"))).toBe(true);
   expect(NodeFS.readFileSync(NodePath.join(f.paths.agentDir, "logs", "pi-server.log"), "utf8")).toContain("self-heal failed");
+});
+
+it("confirms only a loaded main renderer after its boot placeholder is gone", async () => {
+  const main = "t3://desktop/";
+  let url = "about:blank";
+  let healthy = false;
+  let rendered = false;
+  let loaded = () => {};
+  let checks = 0;
+  attachPatchRenderer({
+    getURL: () => url, isDestroyed: () => false,
+    on: (_, listener) => { loaded = listener; },
+    executeJavaScript: async code => {
+      checks++;
+      expect(code).toContain("boot-shell");
+      return rendered;
+    },
+  }, main, { pending: true, rendererReady: () => { healthy = true; } });
+  loaded();
+  expect(checks).toBe(0);
+  url = main;
+  loaded();
+  expect(checks).toBe(1);
+  expect(healthy).toBe(false);
+  rendered = true;
+  expect(await waitFor(() => healthy)).toBe(true);
 });

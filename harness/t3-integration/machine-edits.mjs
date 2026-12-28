@@ -21,7 +21,7 @@ export const machineEdits = {
 }
 
 `],
-    ['    serverVersion: packageJson.version,', '    ...desktopMachineIdentity(serverConfig.mode, hostPlatform, yield* HostProcess.Environment, windowsDrivePaths),\n'],
+    ['    orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,', '    ...desktopMachineIdentity(serverConfig.mode, hostPlatform, yield* HostProcess.Environment, windowsDrivePaths),\n'],
   ],
   'apps/server/src/environment/ServerEnvironment.test.ts': [
     ['const layerServerEnvironment = ', `it("pairs only managed Windows and WSL servers by their non-secret desktop host scope", () => {

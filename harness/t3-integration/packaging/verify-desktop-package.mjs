@@ -374,14 +374,13 @@ export async function verifyDesktopPackage({
       const looseRubatoDir = path.join(resourcesDir, "rubato");
       if (await exists(looseRubatoDir)) {
         errors.push(
-          `Unexpected loose rubato directory in Windows package (must ship single archive only): ${looseRubatoDir}`,
+          `Unexpected loose rubato directory in Windows package (must ship archives only): ${looseRubatoDir}`,
         );
       } else {
         checks.push("Windows package has zero loose resources/rubato directory");
       }
 
       const archiveManifestPath = path.join(resourcesDir, BUNDLE_ARCHIVE_MANIFEST);
-      const defaultArchivePath = path.join(resourcesDir, BUNDLE_ARCHIVE_FILENAME);
       if (!(await exists(archiveManifestPath))) {
         errors.push(`Missing Windows bundle archive manifest: ${archiveManifestPath}`);
       } else {
@@ -391,7 +390,7 @@ export async function verifyDesktopPackage({
           for (const err of manifestErrors) {
             errors.push(`rubato-bundle.json: ${err}`);
           }
-          if (archiveManifest.archive !== BUNDLE_ARCHIVE_FILENAME) {
+          if (archiveManifest.schema === 1 && archiveManifest.archive !== BUNDLE_ARCHIVE_FILENAME) {
             errors.push(
               `rubato-bundle.json archive mismatch: expected ${BUNDLE_ARCHIVE_FILENAME}, got ${archiveManifest.archive}`,
             );
@@ -412,44 +411,29 @@ export async function verifyDesktopPackage({
         }
       }
 
-      const archivePath =
-        archiveManifest && typeof archiveManifest.archive === "string"
-          ? path.join(resourcesDir, archiveManifest.archive)
-          : defaultArchivePath;
-      if (!(await exists(archivePath))) {
-        errors.push(`Missing Windows bundle archive: ${archivePath}`);
-      } else if (archiveManifest) {
-        const archiveStat = await stat(archivePath);
-        if (archiveStat.size !== archiveManifest.archiveBytes) {
-          errors.push(
-            `rubato-bundle.json archiveBytes mismatch: expected ${archiveManifest.archiveBytes}, got ${archiveStat.size}`,
-          );
-        }
+      if (archiveManifest && !validateBundleArchiveManifest(archiveManifest).length) {
         tempExtractDir = await mkdtemp(path.join(tmpdir(), "rubato-verify-bundle-"));
         try {
-          const extracted = await extractBundleArchive(archivePath, tempExtractDir, {
-            expectedSha256: archiveManifest.sha256,
-            totalFiles: archiveManifest.fileCount,
-            totalBytes: archiveManifest.unpackedBytes,
-          });
-          if (extracted.filesExtracted !== archiveManifest.fileCount) {
-            errors.push(
-              `rubato-bundle.json fileCount mismatch: expected ${archiveManifest.fileCount}, extracted ${extracted.filesExtracted}`,
-            );
+          const packs = archiveManifest.schema === 2 ? archiveManifest.packs : [{ ...archiveManifest, file: BUNDLE_ARCHIVE_FILENAME }];
+          for (const pack of packs) {
+            const archivePath = path.join(resourcesDir, pack.file);
+            if (!(await exists(archivePath))) throw new Error(`Missing Windows bundle archive: ${archivePath}`);
+            if ((await stat(archivePath)).size !== pack.archiveBytes) throw new Error(`${pack.file} archiveBytes mismatch`);
+            const extracted = await extractBundleArchive(archivePath, tempExtractDir, {
+              expectedSha256: pack.sha256, totalFiles: pack.fileCount, totalBytes: pack.unpackedBytes, packKind: pack.kind,
+            });
+            if (extracted.filesExtracted !== pack.fileCount || extracted.bytesExtracted !== pack.unpackedBytes) {
+              throw new Error(`${pack.file} fileCount or unpackedBytes mismatch`);
+            }
           }
-          if (extracted.bytesExtracted !== archiveManifest.unpackedBytes) {
-            errors.push(
-              `rubato-bundle.json unpackedBytes mismatch: expected ${archiveManifest.unpackedBytes}, extracted ${extracted.bytesExtracted}`,
-            );
+          if (archiveManifest.schema === 2) {
+            const receipt = await readFile(path.join(tempExtractDir, "engine/pi/rubato-pi-stage.json"));
+            if (createHash("sha256").update(receipt).digest("hex") !== archiveManifest.stageSha256) throw new Error("Stage digest mismatch");
           }
           rubatoDir = tempExtractDir;
-          checks.push(
-            `Windows bundle archive verified & extracted (${extracted.filesExtracted} files, ${archiveManifest.archiveBytes} bytes, sha256=${archiveManifest.sha256.slice(0, 12)})`,
-          );
+          checks.push(`Windows bundle archive verified & extracted (${archiveManifest.fileCount} files, ${archiveManifest.archiveBytes} bytes, sha256=${archiveManifest.sha256.slice(0, 12)})`);
         } catch (err) {
-          errors.push(
-            `Windows bundle archive extraction/integrity failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
+          errors.push(`Windows bundle archive extraction/integrity failed: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
     } else {

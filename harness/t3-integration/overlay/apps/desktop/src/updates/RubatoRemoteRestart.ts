@@ -129,7 +129,7 @@ export function watchRemoteRestart(options: {
   readonly restart: () => Promise<{ readonly accepted: boolean; readonly reason?: string }>;
   /** Check, download and install the newest release; absent where the app cannot update itself. */
   readonly update?: () => Promise<{ readonly accepted: boolean; readonly reason?: string }>;
-  /** This app's release, to tell an update that applied from one that reopened the old app. */
+  /** Effective release selected at launch, not the version of the fixed Electron shell. */
   readonly version?: string;
   readonly directory?: string;
   readonly pid?: number;

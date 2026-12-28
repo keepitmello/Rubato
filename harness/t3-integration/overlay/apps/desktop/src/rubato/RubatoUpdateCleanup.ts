@@ -12,13 +12,17 @@
 //      680 MB each: only folders older than an hour that hold Rubato's own files (Rubato.exe plus
 //      a file only Rubato ships). Another program's installer folder is never touched.
 //   4. Superseded WSL runtime downloads that could not be retired during the 24-hour grace period.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { WSL_ARCHIVE_FILENAME, wslCacheDir } from "./RubatoWslArchive.ts";
-import { isProcessAlive, treeRemover, type RemovalBudget, runtimeBaseDir, STALE_LOCK_MS } from "./RubatoBundleUnpack.ts";
+import {
+  checkedPacks, generationName, isProcessAlive, packName, packStore, PACK_RECEIPT,
+  READY_MARKER, type RemovalBudget, runtimeBaseDir, STALE_LOCK_MS, treeRemover, withPackLock,
+} from "./RubatoBundleUnpack.ts";
 
 /** An NSIS work folder younger than this may belong to an installer that is still running. */
 export const NSIS_TEMP_MIN_AGE_MS = 60 * 60_000;
@@ -135,6 +139,69 @@ export async function cleanupRubatoUpdateLeftovers(options: CleanupOptions): Pro
     if (name.startsWith(".trash-")) await remove(path);
   }
 
+  // Only retire complete, unreferenced generations. Treat an unreadable pin
+  // or receipt as an unknown reference, not an invitation to delete packs.
+  // Rename under the publisher's lock, do the slow post-order removal outside it.
+  const store = packStore(base);
+  if (options.activeDir && await realDirectory(base) && await realDirectory(store)) {
+    const trash: string[] = [];
+    await withPackLock(base, async () => {
+      const generation = /^v2-[a-f0-9]{12}$/;
+      const pack = /^(?:deps|engine-deps|assets)-[a-f0-9]{12}$/;
+      const live = new Set<string>([NodePath.basename(options.activeDir!)]);
+      const refs = new Set<string>();
+      const names = await NodeFSP.readdir(base);
+      const pin = (name: string) => {
+        if (!generation.test(name)) throw new Error("Invalid generation pin");
+        live.add(name);
+      };
+      for (const name of names) {
+        const path = NodePath.join(base, name);
+        const lease = /^\.v2-lease-(\d+)$/.exec(name);
+        if (lease && !isAlive(Number(lease[1]))) { await NodeFSP.unlink(path); continue; }
+        if (lease || name === ".v2-pending") pin(await NodeFSP.readFile(path, "utf8"));
+        if (name === ".v2-history") {
+          const history: string[] = JSON.parse(await NodeFSP.readFile(path, "utf8"));
+          history.forEach(pin);
+        }
+      }
+      // A fast-patch pointer can only *protect* a local generation. Never use
+      // its paths as deletion candidates, even after a failed activation.
+      const state = await NodeFSP.readFile(NodePath.join(base, "../fast-patch/fast-patch-state.json"), "utf8")
+        .catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; return null; });
+      if (state !== null) {
+        const slots = JSON.parse(state);
+        for (const slot of [slots.current, slots.previous, slots.pending]) if (slot) pin(NodePath.basename(slot.bundleDir));
+      }
+      const retireV2 = async (path: string) => {
+        const to = NodePath.join(NodePath.dirname(path), `.retired-${NodeCrypto.randomUUID()}`);
+        try { await NodeFSP.rename(path, to); trash.push(to); return true; }
+        catch { report.kept.push({ path, reason: "in use" }); return false; }
+      };
+      for (const name of names) {
+        const path = NodePath.join(base, name);
+        if (/^\.retired-[a-f0-9-]{36}$|^\.prepare-v2-[a-f0-9]{12}-[a-z0-9]{6}$/i.test(name)) trash.push(path);
+        if (!generation.test(name)) continue;
+        if (!(await realDirectory(path))) throw new Error("Redirected generation");
+        const ready = JSON.parse(await NodeFSP.readFile(NodePath.join(path, READY_MARKER), "utf8"));
+        const manifest = checkedPacks(ready.manifest);
+        if (generationName(manifest) !== name || ready.sha256 !== manifest.sha256 || typeof ready.mounted !== "boolean") {
+          throw new Error("Invalid generation receipt");
+        }
+        if (!live.has(name) && await retireV2(path)) continue;
+        if (ready.mounted) for (const p of manifest.packs) refs.add(packName(p));
+      }
+      for (const name of await NodeFSP.readdir(store)) {
+        const dir = NodePath.join(store, name);
+        if (/^\.retired-[a-f0-9-]{36}$|^\.prepare-[a-z0-9]{6}$/i.test(name)) trash.push(dir);
+        if (!pack.test(name) || refs.has(name) || !(await realDirectory(dir))) continue;
+        const receipt = JSON.parse(await NodeFSP.readFile(NodePath.join(dir, PACK_RECEIPT), "utf8"));
+        if (receipt.schema === 2 && /^[a-f0-9]{64}$/.test(receipt.sha256) && packName(receipt) === name) await retireV2(dir);
+      }
+    }, false).catch(error => report.failed.push({ path: store, error: String(error) }));
+    for (const path of trash) await remove(path);
+  }
+
   // 2. The old runtime folder the installer moved aside, next to the install folder.
   const installParent = NodePath.dirname(options.installDir);
   for (const name of await list(installParent)) {
@@ -194,9 +261,11 @@ export function scheduleRubatoUpdateCleanup(options: {
   if ((options.platform ?? process.platform) !== "win32") return false;
   const log = options.log ?? ((line: string) => console.log(`${new Date().toISOString()} ${line}`));
   const timer = setTimeout(() => {
+    const started = performance.now();
     void cleanupRubatoUpdateLeftovers({
       env: process.env, activeDir: options.activeDir, installDir: NodePath.dirname(process.execPath),
     }).then((report) => {
+      log(JSON.stringify({ event: "rubato.update", phase: "cleanup", ms: Math.round(performance.now() - started), removed: report.removed.length, failed: report.failed.length }));
       if (report.removed.length || report.failed.length) {
         log(`rubato cleanup: removed ${report.removed.length} (${report.removed.join(", ")}); failed ${report.failed.length}${
           report.failed.length ? ` (${report.failed.map((entry) => `${entry.path}: ${entry.error}`).join("; ")})` : ""}`);

@@ -1,16 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off globalConsole:off extendsNativeError:off -- A plain Electron-side helper, outside the Effect runtime.
-// A Windows build ships Rubato's runtime as one archive (`resources/rubato-bundle.tar.zst` with
-// `resources/rubato-bundle.json`) so NSIS installs ~110 files instead of ~28,000. On the first
-// launch of that build the app unpacks it once into `%LOCALAPPDATA%\Rubato\rt\<12-char hash>`,
-// a short path well under Windows' 260-character limit, and points RUBATO_BUNDLE_DIR there; every
-// later launch checks its sealed stage before starting.
-//
-// The unpack never leaves a half runtime behind: it extracts into `.staging-<hash>-<pid>`, checks
-// the archive's SHA-256 and `bundle.json`, writes `.rubato-bundle-ready.json`, and only then renames
-// the staging folder into place. A power cut mid-unpack leaves Rubato.exe and the archive intact,
-// and the next launch starts over. One process unpacks at a time (`.extract-<hash>.lock`); another
-// one waits for the ready marker.
-//
+// Windows v2 installs four independent archives. An app slot in rt/v2-<hash>
+// mounts verified immutable trees in the sibling packs/ store. Older installers
+// still supply one archive extracted to rt/<hash> using the v1 donor path.
+// Publication by rename keeps partially written generations invisible.
 // The archive format is packaging's (harness/rubato-pi/src/bundle-archive.mjs): a POSIX/PAX tar
 // compressed with zstd, entries relative to the bundle root. This reader lives in the Electron main
 // bundle because that module is inside the archive it reads.
@@ -42,7 +34,7 @@ export interface FileDigestMeta {
   readonly sha256: string;
 }
 
-export interface ArchivedBundleManifest {
+interface SingleArchiveManifest {
   readonly schema: 1;
   /** The archive's file name beside the manifest in `resources`. */
   readonly archive: string;
@@ -58,6 +50,66 @@ export interface ArchivedBundleManifest {
   /** Optional SHA-256 index for files > 1 MiB so incremental updates can hardlink them without writing. */
   readonly largeFiles?: Readonly<Record<string, FileDigestMeta>>;
 }
+
+// Electron cannot import the runtime archive code before it is extracted.
+// Keep this allowlist and the generation tuple in sync with bundle-archive.mjs.
+export const WINDOWS_PACK_MOUNTS = {
+  deps: ["node_modules", "harness/pi-server/node_modules", "harness/companion/call-agent/node_modules",
+    "packages/rubato-config-core/node_modules", "harness/companion/call-agent/vendor"],
+  "engine-deps": ["engine/pi/node_modules"],
+  assets: ["harness/skills", "harness/prompts"],
+  app: [],
+} as const;
+type PackKind = keyof typeof WINDOWS_PACK_MOUNTS;
+export interface WindowsPack {
+  readonly kind: PackKind;
+  readonly file: string;
+  readonly sha256: string;
+  readonly archiveBytes: number;
+  readonly fileCount: number;
+  readonly unpackedBytes: number;
+  readonly mountPoints: readonly string[];
+}
+export interface WindowsBundleV2 {
+  readonly schema: 2;
+  readonly platform: "win32";
+  readonly arch: "x64";
+  readonly nodeAbi: string;
+  readonly version: string;
+  readonly commit: string;
+  readonly sha256: string;
+  readonly stageSha256: string;
+  readonly archiveBytes: number;
+  readonly fileCount: number;
+  readonly unpackedBytes: number;
+  readonly packs: readonly WindowsPack[];
+}
+export type ArchivedBundleManifest = SingleArchiveManifest | WindowsBundleV2;
+
+export function generationDigest(m: Omit<WindowsBundleV2, "sha256">): string {
+  return NodeCrypto.createHash("sha256").update(JSON.stringify([2, m.platform, m.arch, m.nodeAbi, m.version, m.commit,
+    m.stageSha256, m.packs.map(p => [p.kind, p.sha256, p.archiveBytes, p.fileCount, p.unpackedBytes])])).digest("hex");
+}
+
+export function checkedPacks(value: unknown): WindowsBundleV2 {
+  const m = value as WindowsBundleV2;
+  const kinds = Object.keys(WINDOWS_PACK_MOUNTS) as PackKind[];
+  const counts = ["archiveBytes", "fileCount", "unpackedBytes"] as const;
+  if (m?.schema !== 2 || m.platform !== "win32" || m.arch !== "x64" || !nonEmpty(m.version) || !nonEmpty(m.commit) ||
+      !nonEmpty(m.nodeAbi) || !/^\d+$/.test(m.nodeAbi) || !nonEmpty(m.stageSha256) || !/^[0-9a-f]{64}$/.test(m.stageSha256) ||
+      !Array.isArray(m.packs) || m.packs.length !== kinds.length || kinds.some((kind, i) => {
+        const p = m.packs[i];
+        return p?.kind !== kind || p.file !== `rubato-${kind}.tar.zst` || !nonEmpty(p.sha256) || !/^[0-9a-f]{64}$/.test(p.sha256) ||
+          JSON.stringify(p.mountPoints) !== JSON.stringify(WINDOWS_PACK_MOUNTS[kind]) || counts.some(key => count(p[key]) === null);
+      }) || counts.some(key => count(m[key]) === null || m[key] !== m.packs.reduce((n, p) => n + p[key], 0)) ||
+      m.sha256 !== generationDigest(m)) {
+    throw new BundleArchiveError("corrupt", "Invalid Windows v2 pack manifest, mount layout or generation digest");
+  }
+  return m;
+}
+
+export const archiveInput = (resourcesPath: string, manifest: ArchivedBundleManifest) =>
+  manifest.schema === 2 ? resourcesPath : NodePath.join(resourcesPath, manifest.archive);
 
 export type ArchivedBundlePlan =
   /** No archive: a macOS or legacy build with `resources/rubato`, a pinned RUBATO_BUNDLE_DIR, or a source checkout. */
@@ -105,6 +157,7 @@ export function readArchivedBundleManifest(resourcesPath: string): ArchivedBundl
   try { value = JSON.parse(text) as Record<string, unknown>; } catch (error) {
     throw new BundleArchiveError("corrupt", `${file} is not JSON: ${(error as Error).message}`);
   }
+  if (value.schema === 2) return checkedPacks(value);
   const archive = value.archive;
   if (value.schema !== 1) throw new BundleArchiveError("corrupt", `${file} has schema ${String(value.schema)}, expected 1`);
   if (!nonEmpty(archive) || archive !== NodePath.basename(archive) || /[\\/:]|^\.\.?$/.test(archive)) {
@@ -160,9 +213,9 @@ export function planArchivedBundle(options: {
   const manifest = readArchivedBundleManifest(resourcesPath);
   if (!manifest) return { kind: "none" };
   const baseDir = runtimeBaseDir(env, options.home);
-  const bundleDir = NodePath.join(baseDir, shortHash(manifest.sha256));
+  const bundleDir = NodePath.join(baseDir, manifest.schema === 2 ? generationName(manifest) : shortHash(manifest.sha256));
   if (isReadyBundleDir(bundleDir, manifest.sha256)) return { kind: "ready", manifest, bundleDir };
-  return { kind: "unpack", manifest, archivePath: NodePath.join(resourcesPath, manifest.archive), baseDir, bundleDir };
+  return { kind: "unpack", manifest, archivePath: archiveInput(resourcesPath, manifest), baseDir, bundleDir };
 }
 
 
@@ -396,7 +449,9 @@ export function unpackBudget(platform: NodeJS.Platform = process.platform, env =
 // Keep in step with validate-stage.mjs. Electron cannot load a validator from the
 // runtime it is still extracting. Signing changes native binary hashes after staging.
 const STAGE_RECEIPT = "engine/pi/rubato-pi-stage.json";
-export async function verifyUnpackedStageIntegrity(bundleDir: string, expectedReceipt?: string): Promise<void> {
+export async function verifyUnpackedStageIntegrity(bundleDir: string, expectedReceipt?: string, expected?: WindowsBundleV2): Promise<void> {
+  const verified = await verifiedGenerationMounts(bundleDir, expected);
+  const mountedModules = verified?.mounts["engine/pi/node_modules"];
   const root = NodePath.join(bundleDir, "engine", "pi");
   let text: string;
   try { text = await NodeFSP.readFile(NodePath.join(bundleDir, STAGE_RECEIPT), "utf8"); }
@@ -409,12 +464,14 @@ export async function verifyUnpackedStageIntegrity(bundleDir: string, expectedRe
     if (!index.files?.[STAGE_RECEIPT]) return;
     throw new Error(`Candidate stage is missing ${STAGE_RECEIPT}`);
   }
+  expectedReceipt ??= verified?.manifest.stageSha256;
   if (expectedReceipt && NodeCrypto.createHash("sha256").update(text).digest("hex") !== expectedReceipt) {
     throw new Error(`Candidate stage payload hash mismatch: ${STAGE_RECEIPT}`);
   }
   type Payload = { path: string; sha256: string };
   const receipt = JSON.parse(text) as {
     packageSha256: string; lockSha256: string;
+    deployed?: { schema: number; files: Payload[] };
     files: Array<{ path: string; after: string; patches: string[] }>;
     addedFiles: Payload[]; binShims: Payload[];
   };
@@ -429,7 +486,14 @@ export async function verifyUnpackedStageIntegrity(bundleDir: string, expectedRe
   if (!inside(await NodeFSP.realpath(bundleDir), canonical)) throw new Error("Candidate stage payload escaped runtime: engine/pi");
   const packaged = NodeFS.existsSync(NodePath.join(canonical, "..", "..", BUNDLE_MANIFEST));
   const seen = new Set<string>();
-  const entries = [
+  const deployed = receipt.deployed;
+  const generation = await NodeFSP.realpath(bundleDir);
+  if (deployed !== undefined && (deployed?.schema !== 2 || !Array.isArray(deployed.files) || !deployed.files.length ||
+      (verified && deployed.files.length + 1 !== verified.manifest.fileCount) ||
+      NodePath.relative(NodePath.join(generation, STAGE_RECEIPT), await NodeFSP.realpath(NodePath.join(generation, STAGE_RECEIPT))))) {
+    throw new Error("Invalid deployed stage seal");
+  }
+  const entries = deployed?.files ?? [
     { path: "package.json", sha256: receipt.packageSha256 },
     { path: "package-lock.json", sha256: receipt.lockSha256 },
     ...receipt.files.map((file) => ({ path: file?.path, sha256: file?.after })),
@@ -442,9 +506,26 @@ export async function verifyUnpackedStageIntegrity(bundleDir: string, expectedRe
       throw new Error(`Invalid candidate stage payload record: ${String(path)}`);
     }
     seen.add(path);
+    if (deployed) {
+      if (/[:\\\0]/.test(path) || path.split("/").some(p => !p || p === "." || p === "..")) throw new Error(`Invalid deployed stage path: ${path}`);
+      const mount = Object.keys(verified?.mounts ?? {}).find(key => path.startsWith(`${key}/`));
+      const target = mount && verified ? NodePath.join(verified.mounts[mount]!, path.slice(mount.length + 1)) : NodePath.join(generation, path);
+      const resolved = await NodeFSP.realpath(NodePath.join(generation, path));
+      if (NodePath.relative(target, resolved)) throw new Error(`Candidate stage payload escaped runtime: ${path}`);
+      let data: Buffer | string = await NodeFSP.readFile(resolved);
+      if (path === "engine/pi/rubato-install.json") {
+        const install = JSON.parse(data.toString());
+        if (install.hashes?.stageReceipt !== NodeCrypto.createHash("sha256").update(text).digest("hex")) throw new Error("Candidate stage install digest mismatch");
+        install.hashes.stageReceipt = "";
+        data = JSON.stringify(install);
+      }
+      if (NodeCrypto.createHash("sha256").update(data).digest("hex") !== entry.sha256) throw new Error(`Candidate stage payload hash mismatch: ${path}`);
+      return;
+    }
     const resolved = await NodeFSP.realpath(NodePath.join(canonical, path));
     const stat = await NodeFSP.stat(resolved);
-    if (!inside(canonical, resolved) || !stat.isFile()) throw new Error(`Candidate stage payload escaped runtime: ${path}`);
+    const owner = mountedModules && path.startsWith("node_modules/") ? mountedModules : canonical;
+    if (!inside(owner, resolved) || !stat.isFile()) throw new Error(`Candidate stage payload escaped runtime: ${path}`);
     if (packaged && /\.(?:node|dylib|dll|exe)$/i.test(path) && stat.size > 0 && !expectedReceipt) return;
     if (NodeCrypto.createHash("sha256").update(await NodeFSP.readFile(resolved)).digest("hex") !== entry.sha256) {
       throw new Error(`Candidate stage payload hash mismatch: ${path}`);
@@ -457,6 +538,11 @@ export async function verifyUnpackedStageIntegrity(bundleDir: string, expectedRe
     if (i > 0) await yieldToLoop();
     const results = await Promise.allSettled(entries.slice(i, i + concurrency).map(verify));
     for (const result of results) if (result.status === "rejected") throw result.reason;
+  }
+  if (deployed) {
+    for (const key of ["engine/pi/rubato-install.json", "engine/pi/rubato-features/rubato-components/bootstrap.mjs", "bundle.json"]) {
+      if (!seen.has(key)) throw new Error(`Missing deployed stage output: ${key}`);
+    }
   }
 }
 
@@ -502,6 +588,7 @@ export interface DonorRuntime {
 }
 
 export interface ExtractOptions {
+  readonly packKind?: PackKind;
   /** Called with the running totals as entries finish (not throttled). */
   readonly onEntry?: (stats: Readonly<ExtractStats>) => void;
   /** Files at most this big are buffered and written in parallel; larger ones stream. */
@@ -684,6 +771,15 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
 
     if (++entries % 64 === 0) await yieldToLoop();
     const relative = safeEntryPath(name);
+    if (options.packKind) {
+      const lower = relative.toLowerCase();
+      const owner = Object.entries(WINDOWS_PACK_MOUNTS).find(([, paths]) => paths.some(path =>
+        lower === path || lower.startsWith(`${path}/`)))?.[0] ?? "app";
+      if (type === "1" || type === "2" || owner !== options.packKind || !relative ||
+          relative.split("/").some(segment => /[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(segment))) {
+        throw corrupt(`Invalid entry in ${options.packKind} pack: ${relative}`);
+      }
+    }
     const at = relative === "" ? root : NodePath.join(root, ...relative.split("/"));
     if (!inside(root, at)) throw new BundleArchiveError("corrupt", `unsafe path in archive: ${JSON.stringify(name)}`);
 
@@ -814,6 +910,274 @@ export const defaultUnpackDeps = (): UnpackDeps => ({
 const lockPath = (baseDir: string, hash: string) => NodePath.join(baseDir, `.extract-${hash}.lock`);
 export const stagingPrefix = (hash: string) => `.staging-${hash}-`;
 
+export const PACK_RECEIPT = ".rubato-pack-ready.json";
+export const packStore = (base: string) => NodePath.join(NodePath.dirname(base), "packs");
+export const packName = (pack: WindowsPack) => `${pack.kind}-${shortHash(pack.sha256)}`;
+export const generationName = (m: WindowsBundleV2) => `v2-${shortHash(m.sha256)}`;
+const corrupt = (message: string) => new BundleArchiveError("corrupt", message);
+const jsonAt = async (file: string) => JSON.parse(await NodeFSP.readFile(file, "utf8"));
+
+// Serialize generation publication and GC, not just extractions of the same build:
+// a new build can reuse an older pack just as its last generation is retired.
+export async function withPackLock<T>(base: string, run: () => Promise<T>, wait = true): Promise<T | undefined> {
+  await NodeFSP.mkdir(base, { recursive: true });
+  const file = NodePath.join(base, ".packs.lock");
+  const deps = defaultUnpackDeps();
+  const start = deps.now();
+  while (!(await tryTakeLock(file, deps))) {
+    if (!wait) return undefined;
+    if (deps.now() - start > STALE_LOCK_MS) throw new BundleArchiveError("access", "Another process holds the pack lock");
+    const held = await readLock(file);
+    if (held && lockIsStale(held, deps)) {
+      await NodeFSP.rm(file, { force: true });
+    } else await delay(deps.pollMs);
+  }
+  try { return await run(); } finally { await releaseLock(file, deps.pid); }
+}
+
+async function exactDirectory(dir: string) {
+  if (NodePath.relative(dir, await NodeFSP.realpath(dir)) || !(await NodeFSP.lstat(dir)).isDirectory()) {
+    throw corrupt(`Unexpected redirected pack path: ${dir}`);
+  }
+}
+
+function packReceipt(m: WindowsBundleV2, p: WindowsPack) {
+  return { schema: 2, kind: p.kind, sha256: p.sha256, platform: m.platform, arch: m.arch, nodeAbi: m.nodeAbi };
+}
+
+async function checkPack(dir: string, m: WindowsBundleV2, p: WindowsPack) {
+  await exactDirectory(dir);
+  if (JSON.stringify(await jsonAt(NodePath.join(dir, PACK_RECEIPT))) !== JSON.stringify(packReceipt(m, p))) {
+    throw corrupt(`Uncommitted or incompatible pack ${p.kind}`);
+  }
+  for (const relative of p.mountPoints) await exactDirectory(NodePath.join(dir, relative));
+}
+
+// Never accept absolute targets from local JSON. Reconstruct every target from
+// the fixed schema, full generation digest and the sibling store, then compare.
+async function verifiedGenerationMounts(bundleDir: string, expected?: WindowsBundleV2) {
+  const marker = NodePath.join(bundleDir, READY_MARKER);
+  if (!expected && !NodeFS.existsSync(marker)) return;
+  const ready = await jsonAt(marker);
+  if (!expected && ready.schema !== 2) return;
+  const m = checkedPacks(ready.manifest);
+  if (ready.sha256 !== m.sha256 || (expected && expected.sha256 !== m.sha256) || typeof ready.mounted !== "boolean") {
+    throw corrupt("Generation receipt mismatch");
+  }
+  const root = await NodeFSP.realpath(bundleDir);
+  if ((await NodeFSP.lstat(bundleDir)).isSymbolicLink() || (await NodeFSP.lstat(NodePath.dirname(bundleDir))).isSymbolicLink() ||
+      NodePath.basename(NodePath.dirname(root)) !== "rt" ||
+      (NodePath.basename(root) !== generationName(m) && !NodePath.basename(root).startsWith(`.prepare-${generationName(m)}-`))) {
+    throw corrupt("Invalid generation location");
+  }
+  const store = packStore(NodePath.dirname(root));
+  const mounts: Record<string, string> = {};
+  if (ready.mounted) await exactDirectory(store);
+  for (const p of m.packs) {
+    if (p.kind === "app") continue;
+    const dir = NodePath.join(store, packName(p));
+    if (ready.mounted) await checkPack(dir, m, p);
+    for (const relative of p.mountPoints) {
+      const source = NodePath.join(root, relative);
+      const target = ready.mounted ? NodePath.join(dir, relative) : source;
+      if (NodePath.relative(target, await NodeFSP.realpath(source))) throw corrupt(`Invalid pack mount: ${relative}`);
+      if (ready.mounted) mounts[relative] = target;
+    }
+  }
+  if (JSON.stringify(ready.mounts) !== JSON.stringify(mounts)) throw corrupt("Invalid generation mount map");
+  return { mounts, manifest: m };
+}
+
+/** Fast-channel cache probe. Validate the complete digest and physical roots;
+ * app is always part of a generation, never an independent store entry. */
+export async function runtimePackReady(directory: string, pack: { kind: string; sha256: string }): Promise<boolean> {
+  try {
+    if (pack.kind === "app" || !Object.hasOwn(WINDOWS_PACK_MOUNTS, pack.kind) || !/^[a-f0-9]{64}$/.test(pack.sha256) ||
+        NodePath.basename(directory) !== `${pack.kind}-${shortHash(pack.sha256)}`) return false;
+    const root = await NodeFSP.realpath(NodePath.dirname(directory));
+    const dir = NodePath.join(root, NodePath.basename(directory));
+    await exactDirectory(dir);
+    const receipt = await jsonAt(NodePath.join(dir, PACK_RECEIPT));
+    if (receipt.schema !== 2 || receipt.kind !== pack.kind || receipt.sha256 !== pack.sha256 || receipt.platform !== "win32" ||
+        receipt.arch !== "x64" || typeof receipt.nodeAbi !== "string" || !/^\d+$/.test(receipt.nodeAbi)) return false;
+    for (const point of WINDOWS_PACK_MOUNTS[pack.kind as PackKind]) await exactDirectory(NodePath.join(dir, point));
+    return true;
+  } catch { return false; }
+}
+
+/** Check the slot chosen by a signed manifest, not just its short directory name. */
+export async function generationReady(directory: string, sha256: string): Promise<boolean> {
+  try {
+    const ready = await jsonAt(NodePath.join(directory, READY_MARKER));
+    const m = checkedPacks(ready.manifest);
+    if (m.sha256 !== sha256 || NodePath.basename(directory) !== generationName(m) ||
+        (await NodeFSP.lstat(directory)).isSymbolicLink()) return false;
+    await verifyUnpackedStageIntegrity(directory, m.stageSha256, m);
+    const bundle = await jsonAt(NodePath.join(directory, BUNDLE_MANIFEST));
+    return bundle.version === m.version && bundle.commit === m.commit && bundle.platform === m.platform && bundle.arch === m.arch;
+  } catch { return false; }
+}
+
+type PackPrepareOptions = {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly home?: string;
+  /** SHA-256 of the exact manifest file covered by the fast-patch signature. */
+  readonly expectedSha256?: string;
+  readonly log?: (line: string) => void;
+  readonly onProgress?: (progress: UnpackProgress) => void;
+};
+
+/** Stage without switching process.env or the running engine. The caller owns
+ * authentication and activation. An incomplete download cannot become ready. */
+export async function prestageRubatoBundleV2(resourcesPath: string, options: PackPrepareOptions = {}): Promise<string> {
+  const text = await NodeFSP.readFile(NodePath.join(resourcesPath, ARCHIVE_MANIFEST));
+  if (options.expectedSha256 !== undefined && NodeCrypto.createHash("sha256").update(text).digest("hex") !== options.expectedSha256) {
+    throw corrupt("Signed runtime manifest digest mismatch");
+  }
+  const manifest = checkedPacks(JSON.parse(text.toString("utf8")));
+  return preparePacks(resourcesPath, manifest, runtimeBaseDir(options.env ?? process.env, options.home), options, true);
+}
+
+async function preparePacks(resources: string, m: WindowsBundleV2, base: string,
+  options: PackPrepareOptions & { readonly forceFresh?: boolean }, pending = false): Promise<string> {
+  const started = performance.now();
+  const log = options.log ?? console.info;
+  const metrics = { hits: [] as string[], writes: [] as string[], files: 0, bytes: 0, archiveBytes: 0,
+    mountMs: 0, verifyMs: 0, mounted: false, cached: false };
+  const name = generationName(m);
+  const target = NodePath.join(base, name);
+  await withPackLock(base, async () => {
+    const canonicalBase = await NodeFSP.realpath(base);
+    if (NodePath.basename(canonicalBase) !== "rt" || (await NodeFSP.lstat(base)).isSymbolicLink()) throw corrupt("Invalid runtime root");
+    const store = packStore(canonicalBase);
+    const verify = async (dir: string) => {
+      const t = performance.now();
+      await verifyUnpackedStageIntegrity(dir, m.stageSha256, m);
+      const bundle = await jsonAt(NodePath.join(dir, BUNDLE_MANIFEST));
+      if (bundle.version !== m.version || bundle.commit !== m.commit || bundle.platform !== m.platform || bundle.arch !== m.arch) {
+        throw corrupt("Bundle identity mismatch");
+      }
+      metrics.verifyMs += Math.round(performance.now() - t);
+    };
+    async function pin() {
+      const pointer = NodePath.join(base, pending ? ".v2-pending" : `.v2-lease-${process.pid}`);
+      const tmp = `${pointer}-${NodeCrypto.randomUUID()}`;
+      await NodeFSP.writeFile(tmp, name, { flag: "wx" });
+      await renameWithRetry(tmp, pointer);
+      if (!pending) {
+        const history = NodePath.join(base, ".v2-history");
+        const prior = await jsonAt(history).catch(() => []);
+        const previous = Array.isArray(prior) ? prior.find(value => typeof value === "string" && /^v2-[a-f0-9]{12}$/.test(value) && value !== name) : undefined;
+        await NodeFSP.writeFile(tmp, JSON.stringify(previous ? [name, previous] : [name]), { flag: "wx" });
+        await renameWithRetry(tmp, history);
+      }
+    }
+    if (!options.forceFresh && isReadyBundleDir(target, m.sha256)) {
+      await verify(target);
+      await pin();
+      metrics.cached = true;
+      metrics.mounted = (await jsonAt(NodePath.join(target, READY_MARKER))).mounted;
+      return;
+    }
+    await NodeFSP.mkdir(store, { recursive: true });
+    await exactDirectory(store);
+    const stage = await NodeFSP.mkdtemp(NodePath.join(canonicalBase, `.prepare-${name}-`));
+    let progressAt = 0;
+    const extract = async (p: WindowsPack, dir: string) => {
+      const archive = NodePath.join(resources, p.file);
+      const st = await NodeFSP.lstat(archive);
+      if (!st.isFile() || st.size !== p.archiveBytes) throw corrupt(`Pack size mismatch: ${p.kind}`);
+      const input = NodeFS.createReadStream(archive, { highWaterMark: 1024 * 1024 });
+      const hash = NodeCrypto.createHash("sha256");
+      const stream = NodeZlib.createZstdDecompress({ chunkSize: 512 * 1024 });
+      input.on("data", chunk => hash.update(chunk));
+      input.once("error", err => stream.destroy(err));
+      try {
+        const stats = await extractTar(input.pipe(stream) as AsyncIterable<Buffer>, dir, {
+          packKind: p.kind,
+          onEntry: current => {
+            const now = performance.now();
+            if (now - progressAt < 80) return;
+            progressAt = now;
+            const files = metrics.files + current.files;
+            options.onProgress?.({ phase: "extracting", files, bytes: metrics.bytes + current.bytes, totalFiles: m.fileCount,
+              fraction: Math.min(0.99, files / Math.max(1, m.fileCount)) });
+          },
+        });
+        if (hash.digest("hex") !== p.sha256 || stats.files !== p.fileCount || stats.bytes !== p.unpackedBytes) {
+          throw corrupt(`Pack SHA-256 or size mismatch: ${p.kind}`);
+        }
+        metrics.writes.push(p.kind);
+        metrics.files += stats.files;
+        metrics.bytes += stats.bytes;
+        metrics.archiveBytes += st.size;
+      } finally { input.destroy(); stream.destroy(); }
+    };
+    try {
+      const immutable = m.packs.filter(p => p.kind !== "app");
+      const mounts: Record<string, string> = {};
+      let mounted = !options.forceFresh;
+      if (mounted) for (const p of immutable) {
+        const dir = NodePath.join(store, packName(p));
+        if (NodeFS.existsSync(dir)) {
+          try { await checkPack(dir, m, p); } catch { mounted = false; break; }
+          metrics.hits.push(p.kind);
+          continue;
+        }
+        const temp = await NodeFSP.mkdtemp(NodePath.join(store, ".prepare-"));
+        try {
+          await extract(p, temp);
+          for (const rel of p.mountPoints) await NodeFSP.mkdir(NodePath.join(temp, rel), { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(temp, PACK_RECEIPT), JSON.stringify(packReceipt(m, p)), { flag: "wx" });
+          await renameWithRetry(temp, dir);
+        } catch (error) { await removeTree(temp).catch(() => {}); throw error; }
+      }
+      await extract(m.packs.find(p => p.kind === "app")!, stage);
+      const mountStart = performance.now();
+      if (mounted) {
+        try {
+          for (const p of immutable) for (const relative of p.mountPoints) {
+            const from = NodePath.join(store, packName(p), relative);
+            const at = NodePath.join(stage, relative);
+            await NodeFSP.mkdir(NodePath.dirname(at), { recursive: true });
+            await NodeFSP.symlink(from, at, process.platform === "win32" ? "junction" : "dir");
+            mounts[relative] = from;
+          }
+        } catch (error) {
+          if (!["EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "EINVAL", "ENOSYS", "EXDEV", "UNKNOWN"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+          for (const relative of Object.keys(mounts)) {
+            await NodeFSP.unlink(NodePath.join(stage, relative));
+            delete mounts[relative];
+          }
+          mounted = false;
+        }
+      }
+      metrics.mountMs = Math.round(performance.now() - mountStart);
+      metrics.mounted = mounted;
+      if (!mounted) for (const p of immutable) {
+        await extract(p, stage);
+        for (const rel of p.mountPoints) await NodeFSP.mkdir(NodePath.join(stage, rel), { recursive: true });
+      }
+      options.onProgress?.({ phase: "finishing", files: m.fileCount, totalFiles: m.fileCount, bytes: m.unpackedBytes, fraction: 1 });
+      const ready = { schema: 2, sha256: m.sha256, version: m.version, commit: m.commit, manifest: m, mounted, mounts,
+        files: m.fileCount, bytes: m.unpackedBytes, hardlinked: 0, unpackedAt: new Date().toISOString() };
+      await NodeFSP.writeFile(NodePath.join(stage, READY_MARKER), JSON.stringify(ready), { flag: "wx" });
+      await verify(stage);
+      const trash = NodePath.join(base, `.retired-${NodeCrypto.randomUUID()}`);
+      const replace = NodeFS.existsSync(target);
+      if (replace) await renameWithRetry(target, trash);
+      try { await renameWithRetry(stage, target); }
+      catch (error) {
+        if (replace) await renameWithRetry(trash, target);
+        throw error;
+      }
+      await pin();
+    } catch (error) { await removeTree(stage).catch(() => {}); throw error; }
+  });
+  log(JSON.stringify({ event: "rubato.update", phase: "unpack", generation: name, ms: Math.round(performance.now() - started), ...metrics }));
+  return target;
+}
+
 /** Find the newest already-unpacked ready runtime in `baseDir` that carries a file-digest index. */
 export async function findDonorRuntime(baseDir: string, excludeDir: string): Promise<DonorRuntime | null> {
   let names: string[];
@@ -867,6 +1231,7 @@ export async function unpackArchivedBundle(
   options: {
     readonly onProgress?: (progress: UnpackProgress) => void;
     readonly deps?: Partial<UnpackDeps>;
+    readonly log?: (line: string) => void;
     readonly skipDonor?: boolean;
     readonly forceFresh?: boolean;
     readonly retryPublish?: (error: BundleArchiveError) => Promise<boolean>;
@@ -874,6 +1239,8 @@ export async function unpackArchivedBundle(
 ): Promise<string> {
   const deps: UnpackDeps = { ...defaultUnpackDeps(), ...options.deps };
   const { manifest, baseDir, bundleDir, archivePath } = plan;
+  if (manifest.schema === 2) return preparePacks(archivePath, checkedPacks(manifest), baseDir, options);
+  const largeFiles = manifest.largeFiles;
   const hash = shortHash(manifest.sha256);
   const lock = lockPath(baseDir, hash);
   const report = options.onProgress ?? (() => {});
@@ -924,7 +1291,7 @@ export async function unpackArchivedBundle(
     try {
       stats = await extractTar(decompressed as AsyncIterable<Buffer>, staging, {
         donor,
-        ...(manifest.largeFiles ? { largeFileDigests: manifest.largeFiles } : {}),
+        ...(largeFiles ? { largeFileDigests: largeFiles } : {}),
         onFileDigest: (rel, meta) => { fileDigests[rel] = meta; },
         onEntry: (current) => {
           const now = deps.now();
@@ -1049,7 +1416,9 @@ export async function prepareArchivedBundle(options: {
     if (plan.kind === "none") { ui?.done(); return { status: "none" }; }
     if (plan.kind === "ready") {
       try {
-        await verifyUnpackedStageIntegrity(plan.bundleDir, plan.manifest.stageSha256);
+        if (plan.manifest.schema === 2) {
+          await preparePacks(options.resourcesPath!, plan.manifest, NodePath.dirname(plan.bundleDir), { log });
+        } else await verifyUnpackedStageIntegrity(plan.bundleDir, plan.manifest.stageSha256);
         options.env[BUNDLE_DIR_ENV] = plan.bundleDir;
         ui?.done();
         return { status: "ready", bundleDir: plan.bundleDir, unpacked: false };
@@ -1057,7 +1426,7 @@ export async function prepareArchivedBundle(options: {
         log(`rubato bundle: repairing ${plan.bundleDir}: ${String(error)}`);
         repair = true;
         plan = { ...plan, kind: "unpack", baseDir: NodePath.dirname(plan.bundleDir),
-          archivePath: NodePath.join(options.resourcesPath!, plan.manifest.archive) };
+          archivePath: archiveInput(options.resourcesPath!, plan.manifest) };
       }
     }
     ui ??= options.createUi?.(plan.manifest) ?? null;
@@ -1065,7 +1434,7 @@ export async function prepareArchivedBundle(options: {
     let closed = false;
     try {
       const bundleDir = await unpack(plan, {
-        forceFresh: repair, skipDonor: repair, onProgress: (progress) => ui?.progress(progress),
+        log, forceFresh: repair, skipDonor: repair, onProgress: (progress) => ui?.progress(progress),
         ...(ui ? { retryPublish: async (error: BundleArchiveError) => {
           closed = (await ui!.fail(error)) === "close";
           return !closed;

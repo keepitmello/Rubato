@@ -18,7 +18,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { builtinModules, createRequire } from "node:module";
 import { existsSync } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -481,6 +481,12 @@ export async function readEngineReceiptProtectedPaths(enginePiDir) {
       withAncestors.add(parts.slice(0, i).join("/"));
     }
   };
+  if (parsed.deployed?.schema === 2) {
+    for (const entry of parsed.deployed.files) {
+      if (entry.path.startsWith("engine/pi/")) addRel(entry.path.slice("engine/pi/".length));
+    }
+    return { files, withAncestors };
+  }
   for (const list of [parsed.files, parsed.addedFiles, parsed.binShims]) {
     if (!Array.isArray(list)) continue;
     for (const entry of list) {
@@ -1201,6 +1207,29 @@ export async function stageRubatoBundle({
   if (leakEntries.length > 0) {
     const summary = leakEntries.slice(0, 15).map(([k, v]) => `${k}: ${v}`).join("; ");
     throw new Error(`Staged bundle is not import-closed (${leakEntries.length} unresolved imports): ${summary}`);
+  }
+
+  if (parsedTarget.platform === "win32") {
+    const engine = path.join(resolvedOutput, "engine/pi");
+    const install = JSON.parse(await readFile(path.join(engine, "rubato-install.json"), "utf8"));
+    // An explicitly supplied stand-in has no stock candidate or import graph.
+    if (install.candidateEntry || existsSync(path.join(engine, "rubato-features/rubato-components/candidate-main.mjs"))) {
+      const { bundleWindowsRuntime } = await import("./bundle-windows-runtime.mjs");
+      const { validateCandidateStage } = await import("../../pi-runtime/features/rubato-components/validate-stage.mjs");
+      const validate = async root => validateCandidateStage(root, JSON.parse(await readFile(path.join(root, "rubato-pi-stage.json"), "utf8")));
+      await validate(engine);
+      const compiled = await mkdtemp(`${resolvedOutput}-compiled-`);
+      try {
+        stats.compiled = await bundleWindowsRuntime(resolvedOutput, compiled);
+        await validate(path.join(compiled, "engine/pi"));
+        const missing = Object.entries(await verifyBundleImportClosure(compiled));
+        if (missing.length) throw new Error(`Windows runtime imports missing: ${JSON.stringify(missing.slice(0, 10))}`);
+        await rm(resolvedOutput, { recursive: true, force: true });
+        await rename(compiled, resolvedOutput);
+      } finally {
+        await rm(compiled, { recursive: true, force: true });
+      }
+    }
   }
 
   return {

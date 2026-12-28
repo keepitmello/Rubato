@@ -208,6 +208,7 @@
     "apps/server/src/relay/AgentAwarenessRelay.ts": "22d2de01308068dc4e9c4c85d75c1cc43e985e2afef47120ae9144292868b305",
     "apps/server/src/server.ts": "75bdfd77e30cb599b81282a007d54120a53fb77163c34a5eb144690c1f0d66b6",
     "apps/server/src/serverRuntimeStartup.ts": "6fe09e72e4bb0d6299e9df414ea103da73d9274e47ee6b13e0adc92c0b3c4947",
+    "apps/server/src/serverRuntimeState.ts": "85a4584c2b4c75e6362d9bebd25977b61a53609b68e2798dd3f2bcd9f2441bc4",
     "apps/server/src/serverSettings.ts": "61a32602d6c54ec96b7fa6c1b365ee46182c265647e2bdebbacd8ff40accff10",
     "apps/server/src/usage/UsageLimitSources.ts": "13275fd866a492041334ef83f8237fd35b892a3598003f4f3ae77724d3c55053",
     "apps/server/src/usage/UsageService.ts": "0b0573aa65cde8f919b0c2ad47ff1d011bbb82c6a86a25e7fab7054b647f2eaf",

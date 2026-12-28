@@ -1,7 +1,7 @@
 // Zero-dependency deterministic POSIX/PAX tar + zstd archive module for Windows
 // Rubato desktop runtime bundles (Node 24+ built-in node:zlib zstd).
 //
-// Archive layout:
+// Legacy layout (v2 uses four independently committed packs):
 //   resources/rubato-bundle.tar.zst  (zstd-compressed POSIX ustar + PAX tar)
 //   resources/rubato-bundle.json     (manifest with schema, metadata, sha256, counts)
 
@@ -16,6 +16,45 @@ import { constants as zlibConstants, createZstdCompress, createZstdDecompress } 
 export const BUNDLE_ARCHIVE_FILENAME = "rubato-bundle.tar.zst";
 export const BUNDLE_ARCHIVE_MANIFEST = "rubato-bundle.json";
 export const BUNDLE_ARCHIVE_SCHEMA = 1;
+
+export const WINDOWS_PACK_MOUNTS = Object.freeze({
+  deps: ["node_modules", "harness/pi-server/node_modules", "harness/companion/call-agent/node_modules",
+    "packages/rubato-config-core/node_modules", "harness/companion/call-agent/vendor"],
+  "engine-deps": ["engine/pi/node_modules"],
+  assets: ["harness/skills", "harness/prompts"],
+  app: [],
+});
+export const windowsPackFile = kind => `rubato-${kind}.tar.zst`;
+
+function packForPath(relative) {
+  for (const [kind, roots] of Object.entries(WINDOWS_PACK_MOUNTS)) {
+    if (roots.some(root => relative === root || relative.startsWith(`${root}/`))) return kind;
+  }
+  return "app";
+}
+
+// Keep the tuple ordered and independent of JSON key order. The compressed
+// digest binds each path and its bytes; mount points are fixed by the schema.
+export function generationDigest(m) {
+  return createHash("sha256").update(JSON.stringify([2, m.platform, m.arch, m.nodeAbi, m.version, m.commit,
+    m.stageSha256, m.packs.map(p => [p.kind, p.sha256, p.archiveBytes, p.fileCount, p.unpackedBytes])])).digest("hex");
+}
+
+function validatePackLayout(m) {
+  const kinds = Object.keys(WINDOWS_PACK_MOUNTS);
+  const counts = ["archiveBytes", "fileCount", "unpackedBytes"];
+  if (m.platform !== "win32" || m.arch !== "x64" || !/^[0-9]+$/.test(m.nodeAbi) || typeof m.nodeAbi !== "string" ||
+      !SHA256_HEX_RE.test(m.stageSha256) || !Array.isArray(m.packs) || m.packs.length !== kinds.length ||
+      kinds.some((kind, i) => {
+        const pack = m.packs[i];
+        return pack?.kind !== kind || pack.file !== windowsPackFile(kind) || !/^[a-f0-9]{64}$/.test(pack.sha256) ||
+          JSON.stringify(pack.mountPoints) !== JSON.stringify(WINDOWS_PACK_MOUNTS[kind]) ||
+          counts.some(key => !Number.isSafeInteger(pack[key]) || pack[key] < 0);
+      }) || counts.some(key => m[key] !== m.packs.reduce((n, pack) => n + pack[key], 0)) || m.sha256 !== generationDigest(m)) {
+    return ["Invalid Windows v2 pack manifest, mount layout or generation digest"];
+  }
+  return [];
+}
 
 const TAR_BLOCK_SIZE = 512;
 const ZERO_BLOCK = Buffer.alloc(TAR_BLOCK_SIZE);
@@ -371,17 +410,18 @@ export function validateBundleArchiveManifest(manifest) {
   if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
     return ["Manifest must be a JSON object"];
   }
-  if (manifest.schema !== BUNDLE_ARCHIVE_SCHEMA) {
+  if (manifest.schema === 2) errors.push(...validatePackLayout(manifest));
+  else if (manifest.schema !== BUNDLE_ARCHIVE_SCHEMA) {
     errors.push(`Unsupported bundle archive manifest schema: expected ${BUNDLE_ARCHIVE_SCHEMA}, got ${manifest.schema}`);
   }
-  if (
+  if (manifest.schema !== 2 && (
     typeof manifest.archive !== "string" ||
     !manifest.archive.trim() ||
     manifest.archive.includes("/") ||
     manifest.archive.includes("\\") ||
     manifest.archive === "." ||
     manifest.archive === ".."
-  ) {
+  )) {
     errors.push(`Invalid manifest "archive" filename: ${JSON.stringify(manifest.archive)}`);
   }
   for (const field of ["version", "commit", "platform", "arch", "builtAt"]) {
@@ -455,10 +495,43 @@ export async function readBundleArchiveManifest(resourcesDir) {
  * Pack a staged rubato bundle directory into a deterministic zstd-compressed POSIX/PAX tar archive
  * and write rubato-bundle.json.
  */
-export async function packBundleArchive(
-  sourceDir,
-  { archivePath, manifestPath, manifestMeta = {}, level = DEFAULT_ZSTD_LEVEL } = {},
-) {
+export async function packBundleArchive(sourceDir, options = {}) {
+  return writeArchive(sourceDir, options);
+}
+
+/** Partition the final staged tree exactly once, after collapse and sealing. */
+export async function packWindowsBundleV2(sourceDir, { outputDir, manifestMeta = {}, level, nodeAbi = process.versions.modules }) {
+  const entries = await collectSourceEntries(path.resolve(sourceDir));
+  const partitions = new Map(Object.keys(WINDOWS_PACK_MOUNTS).map(kind => [kind, []]));
+  for (const entry of entries) {
+    if (entry.type === "symlink") throw new Error(`Links not allowed in Windows packs: ${entry.relPosix}`);
+    partitions.get(packForPath(entry.relPosix)).push(entry);
+  }
+  const packs = [];
+  let meta;
+  for (const [kind, subset] of partitions) {
+    const file = windowsPackFile(kind);
+    const { manifest } = await writeArchive(sourceDir, {
+      archivePath: path.join(outputDir, file), manifestMeta: { ...manifestMeta, platform: "win32" }, level,
+    }, subset);
+    meta = manifest;
+    const { sha256, archiveBytes, fileCount, unpackedBytes } = manifest;
+    packs.push({ kind, file, sha256, archiveBytes, fileCount, unpackedBytes, mountPoints: WINDOWS_PACK_MOUNTS[kind] });
+  }
+  const { version, commit, t3Commit, platform, arch, builtAt, stageSha256 } = meta;
+  const total = key => packs.reduce((n, pack) => n + pack[key], 0);
+  const manifest = { schema: 2, version, commit, t3Commit, platform, arch, builtAt, nodeAbi, stageSha256, packs,
+    fileCount: total("fileCount"), unpackedBytes: total("unpackedBytes"), archiveBytes: total("archiveBytes") };
+  manifest.sha256 = generationDigest(manifest);
+  const errors = validateBundleArchiveManifest(manifest);
+  if (errors.length) throw new Error(errors.join("; "));
+  const manifestPath = path.resolve(outputDir, BUNDLE_ARCHIVE_MANIFEST);
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  return { manifest, manifestPath, sha256: manifest.sha256, fileCount: manifest.fileCount,
+    archiveBytes: manifest.archiveBytes, unpackedBytes: manifest.unpackedBytes };
+}
+
+async function writeArchive(sourceDir, { archivePath, manifestPath, manifestMeta = {}, level = DEFAULT_ZSTD_LEVEL }, subset) {
   if (!sourceDir) throw new Error("packBundleArchive requires sourceDir");
   if (!archivePath) throw new Error("packBundleArchive requires archivePath");
   const resolvedSource = path.resolve(sourceDir);
@@ -480,7 +553,7 @@ export async function packBundleArchive(
     }
   }
 
-  const entries = await collectSourceEntries(resolvedSource);
+  const entries = subset ?? await collectSourceEntries(resolvedSource);
   let fileCount = 0;
   let unpackedBytes = 0;
   const largeFiles = {};
@@ -488,7 +561,7 @@ export async function packBundleArchive(
     if (entry.type === "file") {
       fileCount += 1;
       unpackedBytes += entry.size;
-      if (entry.size > LARGE_FILE_MANIFEST_THRESHOLD) {
+      if (!subset && entry.size > LARGE_FILE_MANIFEST_THRESHOLD) {
         const fileHash = createHash("sha256");
         for await (const chunk of createReadStream(entry.full)) fileHash.update(chunk);
         largeFiles[entry.relPosix] = { size: entry.size, sha256: fileHash.digest("hex") };
@@ -522,7 +595,7 @@ export async function packBundleArchive(
   const merged = { ...bundleJsonMeta, ...manifestMeta };
   // Node 24/26 can finish both a queued last chunk and the final flush,
   // appending an empty second frame. Drain the tar terminator before end().
-  const pressure = merged.platform === "win32" ? { writableHighWaterMark: END_OF_ARCHIVE_BLOCKS.length } : {};
+  const pressure = !merged.platform || merged.platform === "win32" ? { writableHighWaterMark: END_OF_ARCHIVE_BLOCKS.length } : {};
   await pipeline(
     Readable.from(generateTarBlocks(ordered), { objectMode: false }),
     createZstdCompress({ params: zstdParams, ...pressure }),
@@ -590,6 +663,7 @@ export async function extractBundleArchive(
   destDir,
   {
     expectedSha256,
+    packKind,
     totalFiles = null,
     totalBytes = null,
     onProgress,
@@ -902,6 +976,10 @@ export async function extractBundleArchive(
 
       const isDir = typeflag === "5";
       const validated = validateTarEntryPath(rawPath, resolvedDest, isDir);
+      if (packKind && (!validated || packForPath(validated.relPosix) !== packKind || typeflag === "2" ||
+          validated.segments.some(part => /[:. ]$|:/.test(part)))) {
+        throw new Error(`Unexpected entry in ${packKind} pack: ${rawPath}`);
+      }
 
       if (isDir) {
         if (validated) {

@@ -1,9 +1,8 @@
 // Where Rubato's runtime files are, for the packaged desktop app and for a source checkout.
 //
-// The packaged app carries Rubato inside its resources (`<resourcesPath>/rubato`, or
-// RUBATO_BUNDLE_DIR). A Windows build carries it as one archive instead
-// (`<resourcesPath>/rubato-bundle.tar.zst` + `rubato-bundle.json`), which the app unpacks on its first
-// launch into `%LOCALAPPDATA%/Rubato/rt/<first 12 of its SHA-256>` (the desktop overlay's
+// The packaged app carries its runtime in resources/rubato, a pinned
+// RUBATO_BUNDLE_DIR or Windows packs. A ready generation lives under
+// %LOCALAPPDATA%/Rubato/rt/v2-<hash> (legacy: rt/<hash>; desktop overlay
 // RubatoBundleUnpack.ts) and hands on as RUBATO_BUNDLE_DIR. That folder mirrors the repository's relative layout — `harness/...`,
 // `packages/...` — so every relative import in pi-server, the T3 bridge and the engine features
 // resolves exactly as it does in a checkout, and the prebuilt engine sits beside it:
@@ -21,7 +20,7 @@
 // (packagedRuntimeEnv), which the existing readers already honour: RUBATO_PI_ENGINE_DIR
 // (engine-selection.mjs), RUBATO_ENGINE_DIR (engine-paths.mjs), RUBATO_PROMPTS_DIR
 // (system-prompt.mjs). Importing this module has no side effects.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { chmod, copyFile, cp, link, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { availableParallelism, homedir, totalmem, userInfo } from "node:os";
 import { dirname, isAbsolute, join, posix as posixPath, relative, resolve, win32 as win32Path } from "node:path";
@@ -156,12 +155,13 @@ export function findUnpackedArchiveDir({ env = process.env, resourcesPath = proc
   if (!nonEmpty(resourcesPath)) return null;
   const manifestFile = join(resourcesPath, ARCHIVE_MANIFEST);
   if (!exists(manifestFile)) return null;
-  let sha256;
-  try { sha256 = JSON.parse(readText(manifestFile))?.sha256; } catch { return null; }
+  let sha256, schema;
+  try { ({ sha256, schema } = JSON.parse(readText(manifestFile))); } catch { return null; }
   if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(sha256)) return null;
-  const dir = join(unpackedRuntimeBase(env), sha256.slice(0, 12).toLowerCase());
+  const dir = join(unpackedRuntimeBase(env), `${schema === 2 ? "v2-" : ""}${sha256.slice(0, 12).toLowerCase()}`);
   let marker;
   try { marker = JSON.parse(readText(join(dir, READY_MARKER))); } catch { return null; }
+  if (schema === 2 && marker?.schema !== 2) return null;
   if (typeof marker?.sha256 !== "string" || marker.sha256.toLowerCase() !== sha256.toLowerCase()) return null;
   return exists(join(dir, BUNDLE_MANIFEST)) ? dir : null;
 }
@@ -264,9 +264,16 @@ export function packagedRuntimeEnv(paths, { platform = process.platform, env = p
     : (nonEmpty(paths.stateDir) ? join(paths.stateDir, "agent") : undefined);
   const toolPath = paths.toolPath
     ?? (nonEmpty(paths.home) ? buildToolSearchPath({}, { home: paths.home, platform }) : undefined);
+  // Patched Pi imports ../rubato-features from the app and hoisted packages
+  // from its root. Realpath would instead search inside engine-deps. Preserve
+  // the logical root for both imports and the stock RPC child entry point.
+  const mounted = /^v2-[a-f0-9]{12}$/.test(posixPath.basename(paths.bundleDir.replaceAll("\\", "/"))) &&
+    lstatSync(join(paths.engine.piRoot, "node_modules"), { throwIfNoEntry: false })?.isSymbolicLink();
+  const nodeOptions = env.NODE_OPTIONS ?? process.env.NODE_OPTIONS ?? "";
   return {
     ...paths.t3Env, ...t3Overrides(env),
     [BUNDLE_DIR_ENV]: paths.bundleDir,
+    ...(mounted ? { NODE_OPTIONS: `${nodeOptions} --preserve-symlinks --preserve-symlinks-main`.trim() } : {}),
     RUBATO_PI_ENGINE_DIR: paths.engine.piRoot,
     RUBATO_ENGINE_DIR: paths.engine.pluginDir,
     RUBATO_PROMPTS_DIR: paths.synced.promptsDir,
@@ -488,7 +495,8 @@ export async function syncCliShims({
         "@echo off",
         "setlocal",
         "set ELECTRON_RUN_AS_NODE=1",
-        `"${execPath}" "${entry.script}" %*`,
+        "set \"NODE_OPTIONS=--preserve-symlinks --preserve-symlinks-main %NODE_OPTIONS%\"",
+        `"${execPath}" --preserve-symlinks --preserve-symlinks-main "${entry.script}" %*`,
         "exit /b %ERRORLEVEL%",
         "",
       ].join("\r\n");

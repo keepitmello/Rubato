@@ -75,7 +75,15 @@ export interface InstallRecord {
   readonly targetVersion: string;
 }
 
+export interface WindowsFastPatch {
+  readonly effectiveVersion: string;
+  readonly prepare: (version: string) => Promise<{ eligible: false; reason: string } |
+    { eligible: true; activate: () => Promise<void> }>;
+  readonly relaunch: () => void;
+}
+
 export interface RubatoReleaseUpdaterDeps {
+  readonly fastPatch?: WindowsFastPatch;
   readonly updater: ReleaseUpdaterBackend;
   readonly feed: unknown;
   readonly currentVersion: string;
@@ -157,10 +165,15 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
     });
   const isMac = deps.platform === "darwin";
   const enabled = !deps.disabledReason;
+  const fastPatch = deps.platform === "win32" ? deps.fastPatch : undefined;
+  const activeVersion = fastPatch && compareReleaseVersions(fastPatch.effectiveVersion, deps.currentVersion) > 0
+    ? fastPatch.effectiveVersion : deps.currentVersion;
+  let readyPatch: { version: string; activate: () => Promise<void> } | undefined;
+  const installerOnly = new Set<string>();
 
   let state: RubatoReleaseState = {
     phase: enabled ? "idle" : "disabled",
-    currentVersion: deps.currentVersion,
+    currentVersion: activeVersion,
     platform: deps.platform,
     availableVersion: null,
     downloadedVersion: null,
@@ -199,13 +212,14 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
 
   const checkedAt = () => new Date(now()).toISOString();
   const isNewer = (version: string | null) =>
-    version !== null && compareReleaseVersions(version, deps.currentVersion) > 0;
+    version !== null && compareReleaseVersions(version, activeVersion) > 0;
 
   // ---------------------------------------------------------------- electron-updater events
 
   function onUpdateAvailable(info: unknown) {
     const version = versionOf(info);
     if (installing || !isNewer(version)) return;
+    if (state.downloadedVersion && version && compareReleaseVersions(version, state.downloadedVersion) < 0) return;
     log("update available", { version });
     if (state.downloadedVersion === version) {
       set({ availableVersion: version, phase: "downloaded", checkedAt: checkedAt(), message: null, errorContext: null });
@@ -235,6 +249,7 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
   }
 
   function onUpdateDownloaded(info: unknown) {
+    if (fastPatch && (!downloadingVersion || (versionOf(info) ?? downloadingVersion) !== downloadingVersion)) return;
     const version = versionOf(info) ?? downloadingVersion;
     if (version === null || !isNewer(version)) return;
     if (state.downloadedVersion !== null && compareReleaseVersions(version, state.downloadedVersion) < 0) return;
@@ -264,7 +279,10 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
     started = true;
     if (!enabled) return;
     updater.autoDownload = false;
-    updater.autoInstallOnAppQuit = !isMac;
+    // electron-updater compares with the shell version, which may be older than this launch.
+    // Arm its quit hook only for an installer we explicitly requested above the effective version.
+    if (fastPatch) updater.autoInstallOnAppQuit = false;
+    else updater.autoInstallOnAppQuit = !isMac;
     updater.allowDowngrade = false;
     updater.allowPrerelease = false;
     updater.setFeedURL(deps.feed);
@@ -287,9 +305,9 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
       const record = await deps.readInstallRecord();
       if (!record) return;
       await deps.clearInstallRecord();
-      if (compareReleaseVersions(deps.currentVersion, record.targetVersion) < 0) {
-        log("the last update did not apply", { target: record.targetVersion, current: deps.currentVersion });
-        set({ notAppliedVersion: record.targetVersion, message: NOT_APPLIED_MESSAGE(record.targetVersion, deps.currentVersion) });
+      if (compareReleaseVersions(activeVersion, record.targetVersion) < 0) {
+        log("the last update did not apply", { target: record.targetVersion, current: activeVersion });
+        set({ notAppliedVersion: record.targetVersion, message: NOT_APPLIED_MESSAGE(record.targetVersion, activeVersion) });
       }
     } catch (error) {
       log("could not read the install record", { error: messageOf(error) });
@@ -341,10 +359,25 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
     log("downloading update", { version });
     downloading = (async () => {
       try {
+        if (fastPatch && !installerOnly.has(version)) {
+          try {
+            const patch = await fastPatch.prepare(version);
+            if (patch.eligible) {
+              updater.autoInstallOnAppQuit = false;
+              readyPatch = { version, activate: patch.activate };
+              onUpdateDownloaded({ version });
+              return;
+            }
+            log("fast patch unavailable", { version, reason: patch.reason });
+          } catch { log("fast patch failed", { version }); }
+        }
+        if (fastPatch) updater.autoInstallOnAppQuit = true;
         await updater.downloadUpdate();
+        readyPatch = undefined;
         // update-downloaded normally said so already.
         if (state.downloadedVersion !== version && !installing) onUpdateDownloaded({ version });
       } catch (error) {
+        if (fastPatch && (readyPatch || !state.downloadedVersion)) updater.autoInstallOnAppQuit = false;
         // A failed version may download again on the next check.
         downloadedOnce.delete(version);
         if (installing) return;
@@ -422,7 +455,7 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
       return { accepted: false, reason, state };
     }
     try {
-      await deps.writeInstallRecord({ fromVersion: deps.currentVersion, targetVersion: target });
+      await deps.writeInstallRecord({ fromVersion: activeVersion, targetVersion: target });
     } catch (error) {
       log("could not record the install", { error: messageOf(error) });
     }
@@ -431,6 +464,25 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
       installTimer = setTimer(() => {
         void failInstall("macOS did not finish preparing the update. Try again.");
       }, deps.macInstallTimeoutMs ?? RUBATO_RELEASE_MAC_INSTALL_TIMEOUT_MS);
+    }
+    if (fastPatch && readyPatch?.version === target) {
+      updater.autoInstallOnAppQuit = false;
+      try {
+        await readyPatch.activate();
+      } catch {
+        // Nothing was committed. Restore the drained engine before fetching the full installer.
+        readyPatch = undefined;
+        installerOnly.add(target);
+        downloadedOnce.delete(target);
+        set({ downloadedVersion: null });
+        await failInstall("The staged update could not be activated.");
+        await check("installer-fallback");
+        if (state.downloadedVersion === target) return install(source);
+        return { accepted: false, reason: state.message ?? "The installer is not ready.", state };
+      }
+      try { fastPatch.relaunch(); }
+      catch { await failInstall("The update is staged. Restart Rubato to finish installing."); }
+      return { accepted: installing, state };
     }
     try {
       updater.quitAndInstall(true, true);
@@ -466,7 +518,7 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
     }
     if (state.phase === "downloaded") return install(source);
     if (state.phase === "up-to-date")
-      return { accepted: false, reason: `Rubato ${deps.currentVersion} is the newest version.`, state };
+      return { accepted: false, reason: `Rubato ${activeVersion} is the newest version.`, state };
     return { accepted: false, reason: state.message ?? "The update is not ready.", state };
   }
 

@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BUNDLE_ARCHIVE_FILENAME, BUNDLE_ARCHIVE_MANIFEST } from "../../rubato-pi/src/bundle-archive.mjs";
+import { WINDOWS_PACK_MOUNTS, windowsPackFile, BUNDLE_ARCHIVE_MANIFEST } from "../../rubato-pi/src/bundle-archive.mjs";
 import { parseTarget } from "./stage-rubato-bundle.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -104,6 +104,8 @@ export function createRubatoBuilderConfig({
     parsed.platform === "win32"
       ? [
           "package.json",
+          // Explicit fileset inside app.asar; never resolve a public key from the replaceable runtime.
+          { from: path.join(resolvedRepo, "harness/rubato-pi/src"), to: "rubato-fixed", filter: ["fast-patch-manifest.mjs"] },
           "apps/desktop/dist-electron/**/*",
           "apps/desktop/prod-resources/**/*",
           "apps/desktop/node_modules/**/*",
@@ -156,19 +158,11 @@ export function createRubatoBuilderConfig({
       : [];
 
   // macOS keeps unpacked Resources/rubato/ (required by codesign --deep and notarization).
-  // Windows ships a single zstd-compressed tar archive + manifest so NSIS installs ~110 files
-  // instead of ~28,000 loose files.
+  // NSIS embeds all packs for offline recovery. No loose runtime tree.
   const rubatoBundleResources = useWindowsArchive
-    ? [
-        {
-          from: path.join(path.resolve(rubatoArchiveDir), BUNDLE_ARCHIVE_FILENAME),
-          to: BUNDLE_ARCHIVE_FILENAME,
-        },
-        {
-          from: path.join(path.resolve(rubatoArchiveDir), BUNDLE_ARCHIVE_MANIFEST),
-          to: BUNDLE_ARCHIVE_MANIFEST,
-        },
-      ]
+    ? [...Object.keys(WINDOWS_PACK_MOUNTS).map(windowsPackFile), BUNDLE_ARCHIVE_MANIFEST].map(to => ({
+        from: path.join(path.resolve(rubatoArchiveDir), to), to,
+      }))
     : [
         {
           from: path.resolve(stagedRubatoDir),

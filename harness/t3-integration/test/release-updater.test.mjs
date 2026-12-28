@@ -66,6 +66,7 @@ function makeUpdater(options = {}) {
   const timers = [];
   const updater = createRubatoReleaseUpdater({
     updater: fake,
+    fastPatch: options.fastPatch,
     feed: FEED,
     currentVersion: options.current ?? '0.1.47',
     platform: options.platform ?? 'darwin',
@@ -409,4 +410,71 @@ test('remote updates serialize atomic publication, coalesce download ticks and c
   await disk.settled();
   assert.deepEqual(await readdir(directory), [REMOTE_UPDATER_STATE_FILE]);
   assert.equal(JSON.parse(await readFile(path.join(directory, REMOTE_UPDATER_STATE_FILE), 'utf8')).state.phase, 'downloaded');
+});
+
+test('a compatible Windows patch drains before activation and never calls NSIS', async () => {
+  const { updater, events, calls, fake } = makeUpdater({ platform: 'win32', fastPatch: {
+    effectiveVersion: '0.1.47',
+    prepare: async version => ({ eligible: true, activate: async () => { events.push(`activate:${version}`); } }),
+    relaunch: () => events.push('relaunch'),
+  } });
+  updater.start();
+  assert.equal((await updater.check('manual')).phase, 'downloaded');
+  assert.deepEqual(events, []);
+  assert.equal((await updater.install('manual')).accepted, true);
+  assert.deepEqual(events, ['prepare', 'record:0.1.48', 'activate:0.1.48', 'relaunch']);
+  assert.equal(fake.autoInstallOnAppQuit, false);
+  assert.equal(calls.download, 0);
+  assert.deepEqual(calls.quitAndInstall, []);
+});
+
+test('effective version rejects an old cached NSIS and version checks against the shell', async () => {
+  const { updater, fake, calls } = makeUpdater({ platform: 'win32', fastPatch: {
+    effectiveVersion: '0.1.50', prepare: async () => ({ eligible: false, reason: 'incompatible' }),
+  } });
+  updater.start();
+  assert.equal((await updater.check('manual')).phase, 'up-to-date');
+  assert.equal(updater.getState().currentVersion, '0.1.50');
+  fake.emit('update-downloaded', { version: '0.1.49' });
+  assert.equal(updater.getState().downloadedVersion, null);
+  assert.equal(fake.autoInstallOnAppQuit, false);
+  assert.equal(calls.download, 0);
+  fake.latest = '0.1.51';
+  assert.equal((await updater.check('manual')).downloadedVersion, '0.1.51');
+  assert.equal(fake.autoInstallOnAppQuit, true);
+  assert.equal(calls.download, 1);
+});
+
+for (const failAt of ['prepare', 'activate']) test(`Windows ${failAt} failure falls back to NSIS`, async () => {
+  const { updater, calls, fake, events } = makeUpdater({ platform: 'win32', fastPatch: {
+    effectiveVersion: '0.1.47', prepare: async () => {
+      if (failAt === 'prepare') throw new Error('network');
+      return { eligible: true, activate: async () => { throw new Error('stale'); } };
+    },
+    relaunch: () => assert.fail('no relaunch'),
+  } });
+  updater.start();
+  assert.equal((await updater.updateNow('phone')).accepted, true);
+  assert.equal(calls.download, 1);
+  assert.deepEqual(calls.quitAndInstall, [[true, true]]);
+  assert.equal(fake.autoInstallOnAppQuit, true);
+  assert.equal(events.includes('recover'), failAt === 'activate');
+});
+
+test('a newer fast patch disarms a previously downloaded NSIS, even during a refused restart', async () => {
+  const { updater, fake, calls } = makeUpdater({ platform: 'win32', prepare: () => ({ allowed: false }), fastPatch: {
+    effectiveVersion: '0.1.47', prepare: async version => version === '0.1.48' ? { eligible: false, reason: 'missing' } :
+      { eligible: true, activate: async () => assert.fail('cannot activate during call') },
+  } });
+  updater.start();
+  await updater.check('startup');
+  assert.equal(fake.autoInstallOnAppQuit, true);
+  fake.latest = '0.1.49';
+  await updater.check('poll');
+  assert.equal(fake.autoInstallOnAppQuit, false);
+  fake.emit('update-downloaded', { version: '0.1.48' });
+  assert.equal((await updater.install('manual')).accepted, false);
+  assert.equal(updater.getState().downloadedVersion, '0.1.49');
+  assert.equal(fake.autoInstallOnAppQuit, false);
+  assert.equal(calls.download, 1);
 });

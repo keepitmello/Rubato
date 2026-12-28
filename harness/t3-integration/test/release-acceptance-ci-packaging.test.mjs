@@ -299,15 +299,16 @@ test('Windows builds a sibling slot without running the old uninstaller or touch
   const section = readFileSync(path.join(path.dirname(config.nsis.include), 'nsis/installSection.nsh'), 'utf8');
   assert.doesNotMatch(section, /uninstallOldVersion|RMDir \/r|Get-CimInstance|Stop-Process|CHECK_APP_RUNNING/i);
   assert.match(section, /StrCpy \$previousSlot "\$INSTDIR"[\s\S]*StrCpy \$INSTDIR "\$INSTDIR\.rb"[\s\S]*Rename "\$INSTDIR"/);
-  assert.match(section, /SetCompress off[\s\S]*Nsis7z::Extract[\s\S]*customFiles_x64[\s\S]*server\.asar[\s\S]*rubato-bundle\.tar\.zst[\s\S]*registryAddInstallInfo[\s\S]*customInstall[\s\S]*StartApp/);
+  assert.match(section, /SetCompress off[\s\S]*Nsis7z::Extract[\s\S]*customFiles_x64[\s\S]*server\.asar[\s\S]*rubato-app\.tar\.zst[\s\S]*registryAddInstallInfo[\s\S]*customInstall[\s\S]*StartApp/);
   assert.match(section, /APP_INSTALLER_STORE_FILE/);
 });
 
-test('the Windows archive build ships only rubato-bundle.tar.zst and rubato-bundle.json while macOS stays unpacked', async (t) => {
+test('the Windows archive build ships all split packs and rubato-bundle.json while macOS stays unpacked', async (t) => {
   const { createRubatoBuilderConfig } = await builder();
   const archiveDir = scratch(t, 'rb-accept-win-archive-');
   const winConfig = createRubatoBuilderConfig({ target: 'win32-x64', rubatoArchiveDir: archiveDir, outputDir: scratch(t, 'rb-accept-out-'), env: {} });
-  assert.ok(winConfig.extraResources.some((entry) => entry.to === 'rubato-bundle.tar.zst'));
+  const { WINDOWS_PACK_MOUNTS, windowsPackFile } = await import('../../rubato-pi/src/bundle-archive.mjs');
+  for (const kind of Object.keys(WINDOWS_PACK_MOUNTS)) assert.ok(winConfig.extraResources.some(entry => entry.to === windowsPackFile(kind)));
   assert.ok(winConfig.extraResources.some((entry) => entry.to === 'rubato-bundle.json'));
   assert.equal(winConfig.extraResources.some((entry) => entry.to === 'rubato' || entry.to === 'rubato/node_modules'), false);
 });
@@ -725,4 +726,24 @@ test('Windows cooperative shutdown matches only our worker entry point and execu
   assert.equal(windowsWorkerPrompt({ ...row, ExecutablePath: 'C:\\node.exe' }, exe, bundle), null);
   assert.equal(windowsWorkerPrompt({ ...row, CommandLine: `node.exe other.js ${row.CommandLine}` }, exe, bundle), null);
   assert.equal(windowsWorkerPrompt(row, exe, bundle + '-other'), null);
+});
+
+
+test('the Windows app ships its verifier inside app.asar and resolves updates before runtime startup', async t => {
+  const { createRubatoBuilderConfig } = await builder();
+  const stagedRubatoDir = scratch(t, 'rb-fixed-shell-');
+  const config = createRubatoBuilderConfig({ target: 'win32-x64', stagedRubatoDir, env: {} });
+  const fixed = config.files.find(entry => entry.to === 'rubato-fixed');
+  assert.deepEqual(fixed.filter, ['fast-patch-manifest.mjs']);
+  assert.equal(path.resolve(fixed.from), path.join(repo, 'harness/rubato-pi/src'));
+  assert.ok(existsSync(path.join(fixed.from, fixed.filter[0])));
+  assert.equal(config.extraResources.some(entry => entry.to === 'rubato-fixed'), false);
+  const { integrationEdits, integrationOverlays } = await import('../apply.mjs');
+  for (const name of ['RubatoFastPatch', 'RubatoFastPatchBootstrap']) {
+    assert.ok(integrationOverlays.includes(`apps/desktop/src/updates/${name}.ts`));
+  }
+  const startup = integrationEdits['apps/desktop/src/app/DesktopApp.ts'];
+  assert.ok(startup.some(([anchor, insertion]) => anchor.includes('logStartupInfo("app ready")') && insertion.includes('initializeRubatoPatch(')));
+  const window = integrationEdits['apps/desktop/src/window/DesktopWindow.ts'];
+  assert.ok(window.some(([, insertion]) => insertion.includes('attachPatchRenderer(window.webContents, applicationUrl)')));
 });

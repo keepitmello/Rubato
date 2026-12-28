@@ -7,6 +7,10 @@
 //   // merge desktopReleaseOverlays into overlays and desktopReleaseEdits into edits
 
 export const desktopReleaseOverlays = [
+  'apps/desktop/src/updates/RubatoFastPatch.ts',
+  'apps/desktop/src/updates/RubatoFastPatch.test.ts',
+  'apps/desktop/src/updates/RubatoFastPatchBootstrap.ts',
+  'apps/desktop/src/updates/RubatoFastPatchBootstrap.test.ts',
   'apps/desktop/src/updates/RubatoReleaseUpdater.ts',
   'apps/desktop/src/updates/RubatoReleaseUpdates.ts',
   'apps/desktop/src/updates/RubatoRemoteRestart.ts',
@@ -24,6 +28,14 @@ export const desktopReleaseTargetHashes = {
 const isRubatoRelease = '"electron" in process.versions && isPackagedRubato()';
 
 export const desktopReleaseEdits = {
+  'apps/server/src/serverRuntimeState.ts': [
+    ['    serverVersion: packageJson.version,',
+      '    serverVersion: process.env.RUBATO_EFFECTIVE_VERSION?.trim() || packageJson.version,', 'replace'],
+  ],
+  'apps/server/src/environment/ServerEnvironment.ts': [
+    ['    serverVersion: packageJson.version,',
+      '    serverVersion: process.env.RUBATO_EFFECTIVE_VERSION?.trim() || packageJson.version,', 'replace'],
+  ],
   'apps/desktop/src/updates/DesktopUpdates.ts': [
     [
       'import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";',
@@ -107,11 +119,12 @@ export const desktopReleaseEdits = {
   'apps/desktop/src/window/DesktopWindow.ts': [
     [
       'import * as ElectronApp from "../electron/ElectronApp.ts";',
+      'import { attachPatchRenderer } from "../rubato/RubatoEngineLifecycle.ts";\n' +
       'import { attachRubatoReleaseIpc } from "../updates/RubatoReleaseUpdates.ts";\n',
     ],
     [
       '    window.webContents.on("did-finish-load", () => {',
-      '    attachRubatoReleaseIpc(Electron);\n',
+      '    attachRubatoReleaseIpc(Electron);\n    attachPatchRenderer(window.webContents, applicationUrl);\n',
     ],
   ],
   // "Check for Updates..." in a packaged Rubato asks the release updater.

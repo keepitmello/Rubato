@@ -45,9 +45,10 @@ import {
   desktopReleaseTargetHashes,
 } from "../desktop-release-edits.mjs";
 import {
+  WINDOWS_PACK_MOUNTS, windowsPackFile,
   BUNDLE_ARCHIVE_FILENAME,
   BUNDLE_ARCHIVE_MANIFEST,
-  packBundleArchive,
+  packBundleArchive, packWindowsBundleV2,
 } from "../../rubato-pi/src/bundle-archive.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -683,6 +684,17 @@ test("verify-desktop-package: validates macOS .app and Windows win-unpacked and 
     });
     assert.equal(winTamperFail.ok, false);
     assert.ok(winTamperFail.errors.some((e) => e.includes("extraction/integrity failed")));
+
+    // The current installer contains four independent archives; the verifier
+    // must reconstruct the whole tree and reject a missing immutable pack.
+    await rm(path.join(winRes, BUNDLE_ARCHIVE_FILENAME));
+    await writeFile(path.join(winStaged, "engine/pi/rubato-pi-stage.json"), "{}");
+    await packWindowsBundleV2(winStaged, { outputDir: winRes, manifestMeta: stagedWin.bundle });
+    const verifyV2 = () => verifyDesktopPackage({ appPath: winApp, target: "win32-x64", expectedVersion: "0.2.0", artifactsDir: winArtifacts });
+    const split = await verifyV2();
+    assert.ok(split.ok, split.errors.join("; "));
+    await rm(path.join(winRes, windowsPackFile("engine-deps")));
+    assert.ok((await verifyV2()).errors.some(error => error.includes(windowsPackFile("engine-deps"))));
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -1327,7 +1339,7 @@ test("verifyDesktopPackage rejects Windows server.asar with backslash links or m
   assert.ok(res.errors.some((e) => /server\.asar\.unpacked is missing/i.test(e)), `expected missing unpacked error, got: ${res.errors.join("; ")}`);
 });
 
-test("Windows single-archive builder config ships only rubato-bundle.tar.zst + rubato-bundle.json while macOS stays unpacked", () => {
+test("Windows builder ships all v2 packs and rubato-bundle.json while macOS stays unpacked", () => {
   const winCfg = createRubatoBuilderConfig({
     target: "win32-x64",
     rubatoArchiveDir: "/tmp/stage/rubato-archive",
@@ -1335,12 +1347,11 @@ test("Windows single-archive builder config ships only rubato-bundle.tar.zst + r
     repoRoot: REPO_ROOT,
     env: {},
   });
-  assert.ok(
-    winCfg.extraResources.some(
-      (r) => r.to === BUNDLE_ARCHIVE_FILENAME && path.resolve(r.from) === path.resolve("/tmp/stage/rubato-archive", BUNDLE_ARCHIVE_FILENAME),
-    ),
-    "Windows build must ship rubato-bundle.tar.zst",
-  );
+  for (const kind of Object.keys(WINDOWS_PACK_MOUNTS)) {
+    const file = windowsPackFile(kind);
+    assert.ok(winCfg.extraResources.some(r => r.to === file && path.resolve(r.from) === path.resolve("/tmp/stage/rubato-archive", file)));
+  }
+  assert.ok(!winCfg.extraResources.some(r => r.to === BUNDLE_ARCHIVE_FILENAME));
   assert.ok(
     winCfg.extraResources.some(
       (r) => r.to === BUNDLE_ARCHIVE_MANIFEST && path.resolve(r.from) === path.resolve("/tmp/stage/rubato-archive", BUNDLE_ARCHIVE_MANIFEST),

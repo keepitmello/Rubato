@@ -279,7 +279,7 @@ test('the shipped library searches offline with only bundle read permission', { 
   }
 });
 
-test('the shipped bundle is import-closed: every module the engine and bridge load ships with it', { timeout: 300_000 }, async () => {
+test('the shipped bundle is import-closed: every module the engine and bridge load ships with it', { timeout: 300_000 }, async t => {
   const { dir } = await shippedBundle();
   const info = JSON.parse(readFileSync(path.join(dir, 'bundle.json'), 'utf8'));
   for (const key of ['version', 'commit', 't3Commit', 'platform', 'arch', 'builtAt']) assert.ok(info[key], `bundle.json.${key}`);
@@ -288,6 +288,25 @@ test('the shipped bundle is import-closed: every module the engine and bridge lo
   const byPath = ['packages/schedule-core/src/index.mjs', 'packages/rubato-config-core/package.json', 'harness/pi-runtime/pi-version.mjs',
     'harness/pi-runtime/features/child-runtime/stock-rpc-runtime.mjs', 'harness/t3-integration/write-gui-settings.mjs'];
   assert.deepEqual(byPath.filter((relative) => !existsSync(path.join(dir, relative))), [], 'modules found by path are missing');
+  const stage = path.join(dir, 'engine/pi/rubato-pi-stage.json');
+  if (info.platform !== 'win32' || !existsSync(stage) || JSON.parse(readFileSync(stage)).deployed?.schema !== 2) return;
+  // These paths cross process/ASAR boundaries. Static closure alone cannot
+  // tell whether a moved worker, native resolver or service facade still works.
+  const workers = ['ipc/job_proc_lazy_main.js', 'ipc/inference_proc_lazy_main.js', 'inference/eot/runner.js']
+    .map(file => `harness/companion/call-agent/node_modules/@livekit/agents/dist/${file}`);
+  for (const file of [...workers, 'engine/pi/rubato-features/codemode/src/kernels/js/worker-entry.js',
+    'engine/pi/rubato-features/codemode/src/kernels/js/inline-worker-entry.js']) assert.ok(existsSync(path.join(dir, file)), file);
+  const imports = ['harness/t3-integration/src/bridge.mjs', 'harness/t3-integration/src/voice/runtime.mjs',
+    'harness/pi-server/src/hosted-runtime.mjs', 'harness/msearch/msearch.mjs', 'packages/model-core/src/index.ts',
+    'packages/rubato-config-core/src/index.ts', 'harness/pi-runtime/features/media-tools/src/research/cua-health.mjs',
+    'harness/pi-runtime/features/media-tools/src/research/desktop-process.mjs', 'harness/t3-integration/agy-native-tools.mjs',
+    'engine/pi/rubato-features/media-tools/src/webfetch/content.js', 'engine/pi/rubato-features/remote-surface/protocol.mjs'];
+  if (process.platform === 'win32') imports.push(...workers, 'harness/companion/call-agent/agent.mjs');
+  const urls = imports.map(file => pathToFileURL(path.join(dir, file)).href);
+  const box = sandbox(t);
+  execFileSync(process.execPath, ['--preserve-symlinks', '--preserve-symlinks-main', '--input-type=module', '-e',
+    `for (const url of ${JSON.stringify(urls)}) await import(url)`],
+    { cwd: box.home, env: { ...box.env, RUBATO_BUNDLE_DIR: dir }, timeout: 30_000 });
 });
 
 test('the shipped bundle puts the engine where the runtime resolver looks for it', { timeout: 300_000 }, async () => {
@@ -791,4 +810,89 @@ test('developer source mode (no bundle) still resolves the checkout and its engi
     { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: tmpdir() }, timeout: 30_000 });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Usage/);
+});
+
+test('Windows v2: a changed app can stage without vendor archives; both validators reject a redirected mount', async t => {
+  const { packWindowsBundleV2 } = await import(pathToFileURL(ARCHIVER).href);
+  const { validateCandidateStage } = await import('../../pi-runtime/features/rubato-components/validate-stage.mjs');
+  const { prestageRubatoBundleV2, generationReady, runtimePackReady, verifyUnpackedStageIntegrity, packName, packStore,
+    prepareArchivedBundle, runtimeBaseDir, READY_MARKER } = await load(UNPACK, ['prestageRubatoBundleV2']);
+  const { cleanupRubatoUpdateLeftovers } = await load(path.join(path.dirname(UNPACK), 'RubatoUpdateCleanup.ts'), ['cleanupRubatoUpdateLeftovers']);
+  const box = sandbox(t);
+  const env = { ...box.env, LOCALAPPDATA: box.home };
+  const base = runtimeBaseDir(env);
+  const store = packStore(base);
+  const src = path.join(box.home, 'src');
+  const put = (name, text) => {
+    const file = path.join(src, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+    return createHash('sha256').update(text).digest('hex');
+  };
+  const files = ['dist/main.js', 'dist/main.d.ts', 'dist/core/agent-session-services.js', 'dist/core/agent-session-services.d.ts'].map(hook => {
+    const file = `node_modules/@earendil-works/pi-coding-agent/${hook}`;
+    return { path: file, patches: [`runtime-factories/${hook}`], after: put(`engine/pi/${file}`, 'hook') };
+  });
+  const receipt = { files, addedFiles: [], binShims: [], packageSha256: put('engine/pi/package.json', '{}'),
+    lockSha256: put('engine/pi/package-lock.json', '{}') };
+  put('engine/pi/rubato-pi-stage.json', JSON.stringify(receipt));
+  put('node_modules/keep/index.mjs', 'export default 1');
+  put('harness/skills/test/SKILL.md', 'skill');
+  put('harness/prompts/test.md', 'prompt');
+  const build = async version => {
+    put('bundle.json', JSON.stringify({ version, commit: 'local', platform: 'win32', arch: 'x64', builtAt: 'fixed' }));
+    const outputDir = path.join(box.home, version);
+    const { manifest, manifestPath } = await packWindowsBundleV2(src, { outputDir });
+    const expectedSha256 = createHash('sha256').update(readFileSync(manifestPath)).digest('hex');
+    return { manifest, outputDir, expectedSha256 };
+  };
+  const a = await build('1.0.0');
+  const b = await build('1.0.1');
+  const lines = [];
+  const log = text => lines.push(JSON.parse(text));
+  const stage = ({ outputDir, expectedSha256 }) => prestageRubatoBundleV2(outputDir, { env, log, expectedSha256 });
+  await assert.rejects(stage({ ...a, expectedSha256: '0'.repeat(64) }), /digest mismatch/);
+  const first = await stage(a);
+  assert.equal(env.RUBATO_BUNDLE_DIR, undefined);
+  assert.equal(await generationReady(first, a.manifest.sha256), true);
+  const immutable = m => m.packs.filter(p => p.kind !== 'app');
+  assert.deepEqual(immutable(a.manifest), immutable(b.manifest));
+  for (const p of immutable(b.manifest)) {
+    assert.ok(await runtimePackReady(path.join(store, packName(p)), p));
+    rmSync(path.join(b.outputDir, p.file));
+  }
+  const second = await stage(b);
+  assert.notEqual(first, second);
+  assert.deepEqual(lines.at(-1).hits, immutable(b.manifest).map(p => p.kind));
+  assert.deepEqual(lines.at(-1).writes, ['app']);
+  assert.equal(lines.at(-1).files, b.manifest.packs.find(p => p.kind === 'app').fileCount);
+  assert.equal(JSON.parse(readFileSync(path.join(second, READY_MARKER))).hardlinked, 0);
+  const root = path.join(second, 'engine/pi');
+  await validateCandidateStage(root, receipt);
+  const options = { env, activeDir: second, installDir: path.join(box.home, 'Programs/Rubato'), tempDir: path.join(box.home, 'temp'), platform: 'win32' };
+  const statePath = path.join(box.home, 'Rubato/fast-patch/fast-patch-state.json');
+  mkdirSync(path.dirname(statePath), { recursive: true });
+  writeFileSync(statePath, JSON.stringify({ previous: { bundleDir: first } }));
+  await cleanupRubatoUpdateLeftovers(options);
+  assert.ok(existsSync(first), 'rollback reference');
+  writeFileSync(statePath, '{}');
+  const lease = path.join(base, `.v2-lease-${process.pid}`);
+  writeFileSync(lease, path.basename(first));
+  await cleanupRubatoUpdateLeftovers(options);
+  assert.ok(existsSync(first), 'live lease');
+  rmSync(lease);
+  const report = await cleanupRubatoUpdateLeftovers(options);
+  assert.deepEqual(report.failed, []);
+  assert.equal(existsSync(first), false);
+  assert.ok(await generationReady(second, b.manifest.sha256), 'retiring an app never walks shared mounts');
+  assert.equal((await prepareArchivedBundle({ env: { ...env }, resourcesPath: b.outputDir, log })).unpacked, false);
+  const point = path.join(root, 'node_modules');
+  const other = path.join(box.home, 'wrong');
+  mkdirSync(other);
+  const { unlinkSync, symlinkSync } = await import('node:fs');
+  unlinkSync(point);
+  symlinkSync(other, point, 'junction');
+  await assert.rejects(verifyUnpackedStageIntegrity(second, b.manifest.stageSha256), /mount/);
+  await assert.rejects(validateCandidateStage(root, receipt), /escaped runtime/);
+  assert.equal(await generationReady(second, b.manifest.sha256), false);
 });

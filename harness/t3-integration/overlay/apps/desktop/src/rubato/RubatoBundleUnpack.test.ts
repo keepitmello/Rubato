@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off -- A plain vitest file for a plain Electron-side helper.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
@@ -8,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   BUNDLE_DIR_ENV,
+  generationDigest, generationReady, prestageRubatoBundleV2, WINDOWS_PACK_MOUNTS, type WindowsPack,
   BundleArchiveError,
   extractTar,
   donorIdentityMatches, unpackBudget,
@@ -491,6 +493,7 @@ describe("sealed runtime recovery", () => {
     NodeFS.writeFileSync(NodePath.join(donor, name), Buffer.alloc(BIG.length));
     NodeFS.writeFileSync(NodePath.join(donor, READY_MARKER), "{}");
     NodeFS.writeFileSync(NodePath.join(donor, FILE_INDEX), JSON.stringify({ schema: 1, files: { [name]: meta } }));
+    if (plan.manifest.schema !== 1) throw new Error("Expected v1 fixture");
     await unpackArchivedBundle({ ...plan, manifest: { ...plan.manifest, largeFiles: { [name]: meta } } });
     expect(NodeFS.readFileSync(NodePath.join(f.target, name)).equals(BIG)).toBe(true);
     expect(JSON.parse(NodeFS.readFileSync(NodePath.join(f.target, READY_MARKER), "utf8")).donorRehashBytes).toBe(BIG.length);
@@ -653,5 +656,67 @@ describe("Windows unpack budget and donor identity", () => {
     const result = await extractTar(source(), copied, { budget, donor: { dir: f.resources, files }, largeFileDigests: files });
     expect(result.hardlinked).toBe(65);
     expect(pauses).toEqual([]);
+  });
+});
+
+describe("immutable Windows runtime packs", () => {
+  function splitFixture() {
+    const f = fixture([]);
+    const identity = { version: "1.0.0", commit: "fixture", platform: "win32", arch: "x64" } as const;
+    const entries = sealedEntries().map(entry => entry.name === "bundle.json" ? { ...entry, data: JSON.stringify(identity) } :
+      entry.name === "engine/pi/native.node" ? { ...entry, data: "unsigned" } : entry);
+    const hash = (value: Buffer | string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+    const packs = (Object.keys(WINDOWS_PACK_MOUNTS) as WindowsPack["kind"][]).map(kind => {
+      const list = entries.filter(e => (e.name.startsWith("engine/pi/node_modules/") ? "engine-deps" : "app") === kind);
+      if (!list.length) list.push({ name: `${WINDOWS_PACK_MOUNTS[kind][0]}/test.js`, data: "test" });
+      const file = `rubato-${kind}.tar.zst`;
+      const bytes = NodeZlib.zstdCompressSync(tarOf(list));
+      NodeFS.writeFileSync(NodePath.join(f.resources, file), bytes);
+      return { kind, file, sha256: hash(bytes), archiveBytes: bytes.length, fileCount: list.length,
+        unpackedBytes: list.reduce((sum, e) => sum + Buffer.byteLength(e.data!), 0), mountPoints: WINDOWS_PACK_MOUNTS[kind] };
+    });
+    const total = (key: "archiveBytes" | "fileCount" | "unpackedBytes") => packs.reduce((n, p) => n + p[key], 0);
+    const m = { schema: 2 as const, ...identity, nodeAbi: process.versions.modules, packs, archiveBytes: total("archiveBytes"),
+      fileCount: total("fileCount"), unpackedBytes: total("unpackedBytes"),
+      stageSha256: hash(entries.find(e => e.name.endsWith("rubato-pi-stage.json"))!.data!) };
+    const sha256 = generationDigest(m);
+    NodeFS.writeFileSync(NodePath.join(f.resources, "rubato-bundle.json"), JSON.stringify({ ...m, sha256 }));
+    return { ...f, packs, sha256, stage: () => prestageRubatoBundleV2(f.resources, { env: f.env, log: vi.fn() }) };
+  }
+
+  it("falls back to fully verified loose files after a partial mount failure", async () => {
+    const f = splitFixture();
+    const original = NodeFS.promises.symlink;
+    const mount = vi.spyOn(NodeFS.promises, "symlink").mockImplementationOnce(original)
+      .mockRejectedValueOnce(Object.assign(new Error("not supported"), { code: "EPERM" }));
+    syncBuiltinESMExports();
+    try {
+      const dir = await f.stage();
+      expect(mount).toHaveBeenCalledTimes(2);
+      expect(await generationReady(dir, f.sha256)).toBe(true);
+      for (const p of f.packs) for (const root of p.mountPoints) {
+        expect(NodeFS.lstatSync(NodePath.join(dir, root)).isSymbolicLink()).toBe(false);
+      }
+    } finally { mount.mockRestore(); syncBuiltinESMExports(); }
+  });
+
+  it("serializes two concurrent publishers and never publishes corrupt pack bytes", async () => {
+    const f = splitFixture();
+    const app = NodePath.join(f.resources, f.packs.find(p => p.kind === "app")!.file);
+    const bytes = NodeFS.readFileSync(app);
+    NodeFS.writeFileSync(app, bytes.subarray(1));
+    await expect(f.stage()).rejects.toThrow(/size mismatch/);
+    expect(f.plan().kind).toBe("unpack");
+    NodeFS.writeFileSync(app, bytes);
+    const [a, b] = await Promise.all([f.stage(), f.stage()]);
+    expect(a).toBe(b);
+    expect(f.plan().kind).toBe("ready");
+    expect(await generationReady(a, f.sha256)).toBe(true);
+  });
+
+  it("rejects a tar symlink even if it points inside an approved pack", async () => {
+    const f = splitFixture();
+    async function* link() { yield tarOf([{ name: "node_modules/a", type: "2", link: "b" }]); }
+    await expect(extractTar(link(), f.root, { packKind: "deps" })).rejects.toThrow(/Invalid entry/);
   });
 });

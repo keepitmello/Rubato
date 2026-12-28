@@ -342,3 +342,39 @@ test("source edits leave the dependency prefix intact and the manifest seals the
   assert.ok(dep >= 0 && tar.indexOf("engine/pi/rubato-task.js") > dep);
   assert.deepEqual(a.subarray(0, 512 * 1024), b.subarray(0, 512 * 1024));
 });
+
+test('v2 Windows packs partition the staged layout, reject links, and bind mount declarations and counts', async t => {
+  const { packWindowsBundleV2, WINDOWS_PACK_MOUNTS, windowsPackFile } = await import('../../src/bundle-archive.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-v2-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, 'src');
+  const outputDir = path.join(root, 'packs');
+  const options = { outputDir, manifestMeta: { version: '1', commit: '2', platform: 'win32', arch: 'x64', builtAt: 'fixed' } };
+  const locations = [...Object.values(WINDOWS_PACK_MOUNTS).flat(), 'engine/pi', 'harness/pi-runtime/node_modules'];
+  for (const dir of locations) {
+    await mkdir(path.join(source, dir), { recursive: true });
+    await writeFile(path.join(source, dir, dir === 'engine/pi' ? 'rubato-pi-stage.json' : 'fixture'), '{}');
+  }
+  await writeFile(path.join(source, 'bundle.json'), JSON.stringify(options.manifestMeta));
+  const { manifest } = await packWindowsBundleV2(source, options);
+  assert.deepEqual(await readBundleArchiveManifest(outputDir), manifest);
+  assert.equal(manifest.fileCount, locations.length + 1);
+  assert.deepEqual(manifest.packs.map(p => p.fileCount), [5, 1, 2, 3]);
+  for (const pack of manifest.packs) {
+    assert.equal(pack.file, windowsPackFile(pack.kind));
+    const dest = path.join(root, 'result');
+    const extracted = await extractBundleArchive(path.join(outputDir, pack.file), dest, { expectedSha256: pack.sha256, packKind: pack.kind });
+    assert.equal(extracted.filesExtracted, pack.fileCount);
+    for (const point of pack.mountPoints) assert.equal(await readFile(path.join(dest, point, 'fixture'), 'utf8'), '{}');
+  }
+  for (const change of [m => m.packs.reverse(), m => m.packs[0].mountPoints.push('../evil'), m => m.packs[1].file = '../pack',
+    m => m.packs[2].sha256 = '0'.repeat(64), m => m.packs[3].archiveBytes++, m => m.nodeAbi = 'bogus']) {
+    const changed = structuredClone(manifest);
+    change(changed);
+    assert.ok(validateBundleArchiveManifest(changed).length);
+  }
+  if (process.platform !== 'win32') {
+    await symlink('engine', path.join(source, 'alias'));
+    await assert.rejects(packWindowsBundleV2(source, options), /Links not allowed/);
+  }
+});

@@ -83,7 +83,10 @@ ${OrIfNot} ${FileExists} "$INSTDIR\resources\app.asar"
 ${OrIfNot} ${FileExists} "$INSTDIR\resources\server.asar"
 ${OrIfNot} ${FileExists} "$INSTDIR\resources\engine\node.exe"
 ${OrIfNot} ${FileExists} "$INSTDIR\resources\rubato-bundle.json"
-${OrIfNot} ${FileExists} "$INSTDIR\resources\rubato-bundle.tar.zst"
+${OrIfNot} ${FileExists} "$INSTDIR\resources\rubato-deps.tar.zst"
+${OrIfNot} ${FileExists} "$INSTDIR\resources\rubato-engine-deps.tar.zst"
+${OrIfNot} ${FileExists} "$INSTDIR\resources\rubato-assets.tar.zst"
+${OrIfNot} ${FileExists} "$INSTDIR\resources\rubato-app.tar.zst"
   Goto installFailed
 ${EndIf}
 SetOutPath $TEMP

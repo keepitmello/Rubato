@@ -46,10 +46,14 @@ const stopEngine = (indent) => [
 export const bundledRuntimeEdits = {
   'apps/desktop/src/app/DesktopApp.ts': [
     ['import { m } from "../i18n/messages.ts";',
-      'import { bootPackagedRubato, isPackagedRubato } from "../rubato/RubatoEngineLifecycle.ts";\n' +
+      'import { bootPackagedRubato, initializeRubatoPatch, isPackagedRubato } from "../rubato/RubatoEngineLifecycle.ts";\n' +
+      'import * as RubatoElectron from "electron";\n' +
       'import { migrateLegacyLaunchAgentsForApp } from "../rubato/RubatoLegacyMigration.ts";\n' +
       'import { scheduleRubatoUpdateCleanup } from "../rubato/RubatoUpdateCleanup.ts";\n' +
       'import { prepareRubatoBundleForApp } from "../rubato/RubatoUpdateSplash.ts";\n'],
+    // DesktopClerk already owns the instance lock. Pin the generation before backend settings or a window.
+    ['  yield* logStartupInfo("app ready");',
+      '  yield* Effect.promise(() => initializeRubatoPatch(RubatoElectron.app));\n'],
     // Before the connecting window (apply.mjs shows it on every launch): a Windows build's first launch
     // unpacks its runtime behind its own update window, so the two never stand on screen together.
     ['  // Rubato: native launches show progress even before the server is ready.\n  yield* desktopWindow.showConnectingSplash;',
