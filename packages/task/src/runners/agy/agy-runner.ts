@@ -1626,7 +1626,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         cause: error,
       })
     }
-    const cleanEnv = agyProfileEnv(minimalAgyEnv(env, home), profileArgs)
+    const cleanEnv = agyProfileEnv(minimalAgyEnv(env, home), profileArgs, env)
     const isMember = isTeamMemberProcess(spec.memberEnv)
     const expectedAgent = isMember ? TEAMMATE_AGENT_NAME : WORKER_AGENT_NAME
     const overrideAgent = options.defaultAgent?.trim() || env.RUBATO_AGY_AGENT?.trim() || undefined

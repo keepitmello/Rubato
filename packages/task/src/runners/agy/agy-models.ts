@@ -98,8 +98,14 @@ export const ISOLATED_AGY_TOKEN_ENV: Readonly<Record<string, string>> = Object.f
 })
 
 /** The environment for agy on these profile arguments: an isolated profile keeps its own sign-in. */
-export function agyProfileEnv(clean: Record<string, string>, profileArgs: readonly string[]): Record<string, string> {
-  return profileArgs.includes("--gemini-dir") ? { ...clean, ...ISOLATED_AGY_TOKEN_ENV } : clean
+export function agyProfileEnv(
+  clean: Record<string, string>,
+  profileArgs: readonly string[],
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const headlessLinux = platform === "linux" && !sourceEnv?.DISPLAY && !sourceEnv?.WAYLAND_DISPLAY
+  return profileArgs.includes("--gemini-dir") || headlessLinux ? { ...clean, ...ISOLATED_AGY_TOKEN_ENV } : clean
 }
 
 /** Resolve the same primary account as the engine catalog; never use ambient login when settings exist. */

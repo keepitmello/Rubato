@@ -175,6 +175,39 @@ test("runAgyAcpTurn supports tool-free, read-only sandbox, and autonomous tool m
     assert.equal(target.env.AGY_ACP_FORCE_FILE_STORAGE, "1")
     assert.equal("SECRET_KEY" in target.env, false)
 
+    // Non-isolated primary account enables file token storage on headless Linux, not macOS or GUI Linux.
+    const primarySettingsDir = mkdtempSync(path.join(tmpdir(), "rb-agy-primary-"))
+    try {
+      const primaryBin = path.join(primarySettingsDir, "agy")
+      writeFileSync(primaryBin, "#!/bin/sh\nexit 0\n")
+      writeFileSync(path.join(primarySettingsDir, "settings.json"), JSON.stringify({
+        providerInstances: {
+          "agy-rubato-lead": {
+            enabled: true,
+            driver: "antigravity",
+            displayName: "Antigravity",
+            config: { binaryPath: primaryBin, authMethod: "oauth-personal" },
+            environment: [{ name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" }],
+          },
+        },
+      }))
+      const basePrimaryEnv = { HOME: primarySettingsDir, RUBATO_T3_STATE_DIR: primarySettingsDir, PATH: "/usr/bin:/bin" }
+      const linuxHeadless = resolveAgyTarget("agy/agy-rubato-lead/gemini-4-neon", basePrimaryEnv, "linux")
+      assert.equal(linuxHeadless.isolated, false)
+      assert.equal(linuxHeadless.env.AGY_ACP_FORCE_FILE_STORAGE, "1")
+      assert.equal(linuxHeadless.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1")
+
+      const linuxGui = resolveAgyTarget("agy/agy-rubato-lead/gemini-4-neon", { ...basePrimaryEnv, DISPLAY: ":0" }, "linux")
+      assert.equal(linuxGui.env.AGY_ACP_FORCE_FILE_STORAGE, undefined)
+      assert.equal(linuxGui.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, undefined)
+
+      const macPrimary = resolveAgyTarget("agy/agy-rubato-lead/gemini-4-neon", basePrimaryEnv, "darwin")
+      assert.equal(macPrimary.env.AGY_ACP_FORCE_FILE_STORAGE, undefined)
+      assert.equal(macPrimary.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, undefined)
+    } finally {
+      rmSync(primarySettingsDir, { recursive: true, force: true })
+    }
+
     // 1. Tool-free mode
     const fakeFree = makeFakeAcpSpawn()
     const freeRes = await runAgyAcpTurn({

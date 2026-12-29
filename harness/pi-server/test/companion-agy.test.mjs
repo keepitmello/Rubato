@@ -599,8 +599,40 @@ for await (const l of createInterface({ input: process.stdin })) {
   conn.close();
   assert.equal(captured.env.AGY_ACP_FORCE_FILE_STORAGE, '1');
   assert.equal(captured.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1');
+  assert.ok(captured.env.SSH_CONNECTION);
   assert.ok(captured.args.includes('--app-data-dir'));
   assert.match(captured.args[captured.args.indexOf('--app-data-dir') + 1], /^sessions\//);
+
+  // Non-isolated account uses file token storage on headless Linux (no DISPLAY/WAYLAND_DISPLAY),
+  // while preserving OS keyring behavior on macOS and desktop Linux sessions.
+  let headlessCaptured;
+  const headlessConn = await openCompanionAgy({
+    account: { home: cwd, profile, isolated: false, command: '/official/agy', model: 'gemini-4-neon-high' },
+    cwd, systemPrompt: 'headless-linux', mcp: { name: 'rubato_session' }, ordinary: true,
+    platform: 'linux', sourceEnv: { PATH: process.env.PATH },
+    spawnProcess(_command, args, opts) {
+      headlessCaptured = { args, env: opts.env };
+      return spawn(process.execPath, [peer], opts);
+    },
+  });
+  headlessConn.close();
+  assert.equal(headlessCaptured.env.AGY_ACP_FORCE_FILE_STORAGE, '1');
+  assert.equal(headlessCaptured.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1');
+  assert.ok(headlessCaptured.env.SSH_CONNECTION);
+
+  let desktopCaptured;
+  const desktopConn = await openCompanionAgy({
+    account: { home: cwd, profile, isolated: false, command: '/official/agy', model: 'gemini-4-neon-high' },
+    cwd, systemPrompt: 'gui-linux', mcp: { name: 'rubato_session' }, ordinary: true,
+    platform: 'linux', sourceEnv: { PATH: process.env.PATH, DISPLAY: ':0' },
+    spawnProcess(_command, args, opts) {
+      desktopCaptured = { args, env: opts.env };
+      return spawn(process.execPath, [peer], opts);
+    },
+  });
+  desktopConn.close();
+  assert.equal(desktopCaptured.env.AGY_ACP_FORCE_FILE_STORAGE, undefined);
+  assert.equal(desktopCaptured.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, undefined);
 });
 
 test('only opted-in ordinary rooms add native read to their scoped MCP agent', async t => {

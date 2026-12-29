@@ -166,8 +166,9 @@ export function minimalAgyWorkerEnv(env = process.env, home = resolveUserHome(en
 	return clean;
 }
 
-export function agyProfileEnv(clean, profileArgs) {
-	return profileArgs.includes("--gemini-dir") ? { ...clean, ...ISOLATED_AGY_TOKEN_ENV } : clean;
+export function agyProfileEnv(clean, profileArgs, sourceEnv = process.env, platform = process.platform) {
+	const headlessLinux = platform === "linux" && !sourceEnv?.DISPLAY && !sourceEnv?.WAYLAND_DISPLAY;
+	return profileArgs.includes("--gemini-dir") || headlessLinux ? { ...clean, ...ISOLATED_AGY_TOKEN_ENV } : clean;
 }
 
 function isSlotBlocked(slotState, now) {
@@ -371,7 +372,7 @@ export async function runAgyWorker({
 		return { ok: false, turns: 0, toolCalls: 0, error: error instanceof Error ? error.message : String(error) };
 	}
 
-	const spawnEnv = agyProfileEnv(minimalAgyWorkerEnv(env, home, platform), profileArgs);
+	const spawnEnv = agyProfileEnv(minimalAgyWorkerEnv(env, home, platform), profileArgs, env, platform);
 	if (Date.now() >= deadline) return { ok: false, timedOut: true, error: "AGY worker deadline exceeded" };
 	const child = spawn(binary, ["acp", ...profileArgs, "--dangerously-skip-permissions"], {
 		cwd,

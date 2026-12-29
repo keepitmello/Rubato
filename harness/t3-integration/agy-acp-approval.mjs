@@ -75,7 +75,7 @@ async function readRubatoToolsMcp(args, home) {
 }
 
 export async function runAgyApprovalBridge(command, args, { input = process.stdin, output = process.stdout,
-  env = process.env, mcpReadyTimeoutMs = 20_000, mcpSettleMs = 300 } = {}) {
+  env = process.env, platform = process.platform, mcpReadyTimeoutMs = 20_000, mcpSettleMs = 300 } = {}) {
   const home = env.HOME || homedir();
   const rubatoTools = await readRubatoToolsMcp(args, home);
   const waitMcp = Boolean(rubatoTools);
@@ -222,8 +222,17 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
     server.listen(0, '127.0.0.1', resolve);
   });
   try {
-    child = spawn(command, args, { stdio: ['pipe', 'pipe', 'inherit'], env: { ...env,
-      RUBATO_AGY_APPROVAL_URL: `http://127.0.0.1:${server.address().port}/form`, RUBATO_AGY_APPROVAL_TOKEN: token } });
+    const headlessLinux = platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY;
+    const childEnv = {
+      ...env,
+      ...(headlessLinux ? {
+        AGY_ACP_FORCE_FILE_STORAGE: env.AGY_ACP_FORCE_FILE_STORAGE ?? '1',
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE ?? '1',
+        SSH_CONNECTION: env.SSH_CONNECTION || '127.0.0.1 0 127.0.0.1 0',
+      } : {}),
+      RUBATO_AGY_APPROVAL_URL: `http://127.0.0.1:${server.address().port}/form`, RUBATO_AGY_APPROVAL_TOKEN: token,
+    };
+    child = spawn(command, args, { stdio: ['pipe', 'pipe', 'inherit'], env: childEnv });
     child.stdin.on('error', () => {});
     child.once('exit', releaseMcpWait);
     child.once('error', releaseMcpWait);

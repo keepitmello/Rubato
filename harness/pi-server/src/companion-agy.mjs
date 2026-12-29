@@ -963,7 +963,7 @@ export function acpModelSelection(session, requested, scheduled, explicitEffort,
 /** One native session per live Rubato room, not per model response. */
 export async function openCompanionAgy({ account, scheduled, ordinary = false, nativeRead = false, effort: requestedEffort, cwd, systemPrompt, mcp, signal,
   sessionId, forkSessionId, forkMessageId, slotId, speedStore, speedStateDir, spawnProcess = spawn, now = Date.now,
-  availableCommandsWaitMs = AVAILABLE_COMMANDS_WAIT_MS,
+  platform = process.platform, sourceEnv = process.env, availableCommandsWaitMs = AVAILABLE_COMMANDS_WAIT_MS,
   unreadyReopenDelaysMs = UNREADY_SESSION_REOPEN_DELAYS_MS,
   cancelGraceMs = CANCEL_GRACE_MS,
   voiceFront = false }) {
@@ -1020,11 +1020,13 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
   signal?.addEventListener('abort', abort, { once: true });
   try {
     signal?.throwIfAborted();
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => envKeys.has(key.toUpperCase())));
+    const env = Object.fromEntries(Object.entries(sourceEnv).filter(([key]) => envKeys.has(key.toUpperCase())));
     env.HOME = account.home;
-    if (account.isolated) {
+    const headlessLinux = platform === 'linux' && !sourceEnv.DISPLAY && !sourceEnv.WAYLAND_DISPLAY;
+    if (account.isolated || headlessLinux) {
       env.AGY_ACP_FORCE_FILE_STORAGE = '1';
       env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
+      env.SSH_CONNECTION = sourceEnv.SSH_CONNECTION || '127.0.0.1 0 127.0.0.1 0';
     }
     const profileArgs = ['--gemini-dir', geminiDir, '--app-data-dir', relSlot];
     const customArgs = ['--include-default-customizations=false'];

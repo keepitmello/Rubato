@@ -134,7 +134,8 @@ export function resolveAgyTarget(model, env = process.env, platform = process.pl
     ? ["--gemini-dir", agyInstanceProfile(instanceId, instance, stateDir, home), "--app-data-dir", "antigravity-acp"]
     : [];
   const baseEnv = cleanAgyEnv(env, home);
-  const finalEnv = isolated ? { ...baseEnv, ...ISOLATED_AGY_TOKEN_ENV } : baseEnv;
+  const headlessLinux = platform === "linux" && !env?.DISPLAY && !env?.WAYLAND_DISPLAY;
+  const finalEnv = isolated || headlessLinux ? { ...baseEnv, ...ISOLATED_AGY_TOKEN_ENV } : baseEnv;
 
   return { binaryPath, modelSlug, profileArgs, env: finalEnv, isolated };
 }
