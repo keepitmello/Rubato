@@ -65,13 +65,29 @@ export function parseAgyModelId(model) {
   return { modelSlug: "" };
 }
 
-function normalizeAgyEffort(effort) {
+export function normalizeAgyEffort(effort) {
   const value = String(effort ?? "").trim().toLowerCase();
   if (!value) return undefined;
   if (value === "off" || value === "minimal" || value === "low") return "low";
   if (value === "medium") return "medium";
-  if (value === "high" || value === "xhigh" || value === "max") return "high";
+  if (value === "high") return "high";
+  if (value === "xhigh" || value === "extra_high" || value === "extra-high") return "xhigh";
+  if (value === "max") return "max";
   return value;
+}
+
+export function selectAgyEffort(effort, allowed) {
+  const desired = normalizeAgyEffort(effort);
+  if (!desired) return undefined;
+  if (!Array.isArray(allowed) || allowed.length === 0) return desired;
+  const pick = (...candidates) => candidates.find((candidate) => allowed.includes(candidate));
+  if (desired === "max") {
+    return pick("max", "xhigh", "extra_high", "high");
+  }
+  if (desired === "xhigh") {
+    return pick("xhigh", "extra_high", "high");
+  }
+  return pick(desired);
 }
 
 function cleanAgyEnv(env, home) {
@@ -523,19 +539,19 @@ export async function runAgyAcpTurn({
           throw new Error(`AGY did not confirm requested model ${target.modelSlug} (got ${activeModel ?? "none"}).`);
         }
 
-        const desiredEffort = normalizeAgyEffort(thinking);
-        if (desiredEffort) {
+        if (normalizeAgyEffort(thinking)) {
           const thoughtOpt = findConfigOption(configOptions, (o) => o.category === "thought_level");
           const configId = typeof thoughtOpt?.id === "string" ? thoughtOpt.id : undefined;
           if (configId) {
             const allowed = Array.isArray(thoughtOpt.options)
               ? thoughtOpt.options.map((o) => (isRecord(o) ? o.value : o)).filter((v) => typeof v === "string")
               : [];
-            if (allowed.length === 0 || allowed.includes(desiredEffort)) {
+            const selectedEffort = selectAgyEffort(thinking, allowed);
+            if (selectedEffort) {
               await request("session/set_config_option", {
                 sessionId,
                 configId,
-                value: desiredEffort,
+                value: selectedEffort,
               }).catch(() => undefined);
             }
           }

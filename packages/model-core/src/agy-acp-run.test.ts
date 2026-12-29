@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { PassThrough } from "node:stream"
 
-import { isAgyModelId, parseAgyModelId, resolveAgyTarget, runAgyAcpTurn } from "./agy-acp-run.mjs"
+import { isAgyModelId, normalizeAgyEffort, parseAgyModelId, resolveAgyTarget, runAgyAcpTurn, selectAgyEffort } from "./agy-acp-run.mjs"
 
 interface FakeAcpOptions {
   readonly stopReason?: string
@@ -18,12 +18,14 @@ interface FakeAcpOptions {
   readonly splitKoreanChunk?: boolean
   readonly ignoreSigterm?: boolean
   readonly hangPrompt?: boolean
+  readonly thoughtOptions?: readonly string[]
 }
 
 function makeFakeAcpSpawn(opts: FakeAcpOptions = {}) {
   const calls: Array<{ command: string; args: readonly string[]; env: Record<string, string | undefined>; cwd: string | URL | undefined }> = []
   const permissions: Array<unknown> = []
   const signals: string[] = []
+  const configSets: Array<{ configId: string; value: string }> = []
   const spawnProcess = (command: string, args: readonly string[], options: SpawnOptions): ChildProcess => {
     calls.push({ command, args, env: (options.env ?? {}) as Record<string, string | undefined>, cwd: options.cwd })
     const child = new EventEmitter() as unknown as {
@@ -87,18 +89,24 @@ function makeFakeAcpSpawn(opts: FakeAcpOptions = {}) {
         if (msg.method === "initialize") {
           send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } })
         } else if (msg.method === "session/new") {
+          const thoughtValues = opts.thoughtOptions ?? ["low", "medium", "high"]
           const configOptions = opts.modelOptions === null
             ? []
             : (opts.modelOptions ?? [
               { id: "model", currentValue: "gemini-4-argon" },
-              { id: "thought", category: "thought_level", currentValue: "medium", options: [{ value: "low" }, { value: "medium" }, { value: "high" }] },
+              { id: "thought", category: "thought_level", currentValue: "medium", options: thoughtValues.map((value) => ({ value })) },
             ])
           send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess-1", configOptions } })
         } else if (msg.method === "session/set_config_option") {
           const params = msg.params as Record<string, unknown>
+          configSets.push({ configId: String(params.configId ?? ""), value: String(params.value ?? "") })
           if (params.configId === "model") {
             const active = opts.confirmedModel === undefined ? params.value : opts.confirmedModel
-            send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [{ id: "model", currentValue: active }] } })
+            const thoughtValues = opts.thoughtOptions ?? ["low", "medium", "high"]
+            send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [
+              { id: "model", currentValue: active },
+              { id: "thought", category: "thought_level", currentValue: "medium", options: thoughtValues.map((value) => ({ value })) },
+            ] } })
           } else {
             send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [] } })
           }
@@ -140,7 +148,7 @@ function makeFakeAcpSpawn(opts: FakeAcpOptions = {}) {
     })
     return child as unknown as ChildProcess
   }
-  return { spawnProcess, calls, permissions, signals }
+  return { spawnProcess, calls, permissions, signals, configSets }
 }
 
 function setupAgyEnv(dir: string) {
@@ -267,6 +275,64 @@ test("runAgyAcpTurn supports tool-free, read-only sandbox, and autonomous tool m
     assert.equal(fakeTools.calls[0]?.env.AGY_ACP_FORCE_FILE_STORAGE, "1")
     assert.deepEqual(fakeTools.permissions[0], { outcome: { outcome: "selected", optionId: "opt-allow" } })
     assert.match(readFileSync(logPath, "utf8"), /hello from acp/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("runAgyAcpTurn preserves xhigh/max when AGY thought_level supports it and falls back cleanly otherwise", async () => {
+  assert.equal(normalizeAgyEffort("xhigh"), "xhigh")
+  assert.equal(normalizeAgyEffort("extra_high"), "xhigh")
+  assert.equal(normalizeAgyEffort("max"), "max")
+  assert.equal(selectAgyEffort("xhigh", ["low", "medium", "high", "xhigh"]), "xhigh")
+  assert.equal(selectAgyEffort("xhigh", ["low", "medium", "high", "extra_high"]), "extra_high")
+  assert.equal(selectAgyEffort("xhigh", ["low", "medium", "high"]), "high")
+  assert.equal(selectAgyEffort("max", ["low", "medium", "high", "xhigh"]), "xhigh")
+  assert.equal(selectAgyEffort("max", ["low", "medium", "high", "xhigh", "max"]), "max")
+  assert.equal(selectAgyEffort("max", ["low", "medium", "high"]), "high")
+
+  const dir = mkdtempSync(path.join(tmpdir(), "rb-agy-acp-effort-"))
+  try {
+    const env = setupAgyEnv(dir)
+
+    // 1. Model advertising xhigh receives xhigh directly instead of being clamped to high.
+    const fakeXhigh = makeFakeAcpSpawn({ thoughtOptions: ["low", "medium", "high", "xhigh"] })
+    const xhighRes = await runAgyAcpTurn({
+      model: "agy/agy-rubato-lead-sub/gemini-4-neon",
+      thinking: "xhigh",
+      message: "deep pass",
+      cwd: dir,
+      env,
+      spawnProcess: fakeXhigh.spawnProcess,
+    })
+    assert.equal(xhighRes.code, 0)
+    assert.deepEqual(fakeXhigh.configSets.find((c) => c.configId === "thought"), { configId: "thought", value: "xhigh" })
+
+    // 2. Model without xhigh safely falls back to high.
+    const fakeFallback = makeFakeAcpSpawn({ thoughtOptions: ["low", "medium", "high"] })
+    const fallbackRes = await runAgyAcpTurn({
+      model: "agy/agy-rubato-lead-sub/gemini-4-neon",
+      thinking: "xhigh",
+      message: "deep pass",
+      cwd: dir,
+      env,
+      spawnProcess: fakeFallback.spawnProcess,
+    })
+    assert.equal(fallbackRes.code, 0)
+    assert.deepEqual(fakeFallback.configSets.find((c) => c.configId === "thought"), { configId: "thought", value: "high" })
+
+    // 3. Requesting max prefers xhigh when max is absent and xhigh is advertised.
+    const fakeMax = makeFakeAcpSpawn({ thoughtOptions: ["medium", "high", "xhigh"] })
+    const maxRes = await runAgyAcpTurn({
+      model: "agy/agy-rubato-lead-sub/gemini-4-neon",
+      thinking: "max",
+      message: "deep pass",
+      cwd: dir,
+      env,
+      spawnProcess: fakeMax.spawnProcess,
+    })
+    assert.equal(maxRes.code, 0)
+    assert.deepEqual(fakeMax.configSets.find((c) => c.configId === "thought"), { configId: "thought", value: "xhigh" })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
