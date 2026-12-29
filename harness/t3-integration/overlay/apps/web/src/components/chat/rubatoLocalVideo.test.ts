@@ -53,6 +53,30 @@ describe("video destinations", () => {
     expect(input.messageText).not.toContain("Media");
   });
 
+  it("keeps each local movie at the point its chip was mentioned, even in reverse order", async () => {
+    const input = draft();
+    const a = input.files[0]!;
+    const b = { ...a, id: "def", name: "second.mov", file: new File(["next"], "second.mov", { type: a.mimeType }) };
+    const ref = (item: typeof a) => formatInlineContextReference(fileContextReference(item));
+    const bridge = { getPathForFile: (file: File) => `/movies/${file.name}`, toLocalBackendPath: vi.fn() };
+    const files = [a, b];
+    const send = (text: string) => localVideoSnapshot({ ...input, messageText: text, files, attachments: files }, "local", bridge);
+    const ab = await send(`Use ${ref(a)}; ignore ${ref(b)}.`);
+    const ba = await send(`Use ${ref(b)}; ignore ${ref(a)}.`);
+    expect(ab.messageText).not.toBe(ba.messageText);
+    expect(ab.messageText).toMatch(/^Use .*a movie\.mov.*; ignore .*second\.mov.*\.$/);
+    expect(ba.messageText).toMatch(/^Use .*second\.mov.*; ignore .*a movie\.mov.*\.$/);
+    expect(ba.attachments).toEqual([]);
+    expect(ba.files).toEqual(files);
+    const withUnmentioned = await send(`Show ${ref(b)}.`);
+    expect(withUnmentioned.messageText).toMatch(/^Show .*second\.mov.*\.\n.*a movie\.mov/);
+    const mixed = await localVideoSnapshot({ ...input, files, attachments: files, messageText: `Compare ${ref(b)} to ${ref(a)}.` }, "local", {
+      ...bridge, getPathForFile: (file) => file === b.file ? "" : `/movies/${file.name}`,
+    });
+    expect(mixed.messageText).toContain(`Compare ${ref(b)} to [Attached video`);
+    expect(mixed.attachments).toEqual([b]);
+  });
+
   it("falls back to uploading for missing paths, read errors and WSL conversion failures", async () => {
     const input = draft();
     for (const getPathForFile of [() => "", () => "relative.mov", () => { throw new Error(); }]) {

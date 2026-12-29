@@ -1,4 +1,4 @@
-import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PRIMARY_LOCAL_ENVIRONMENT_ID, type DesktopBridge } from "@t3tools/contracts/ipc";
 import type { ComposerFileAttachment } from "../../composerDraftStore";
@@ -102,15 +102,21 @@ export async function localVideoSnapshot(
     draft.files.map((file) => describeOriginal(file, target, bridge)),
   );
   if (!descriptions.some(Boolean)) return draft;
-  let text = draft.messageText;
+  const local = new Map<string, string>();
   const files = draft.files.filter((file, index) => {
-    if (!descriptions[index]) return true;
-    text = removeInlineContextReference(text, fileContextReference(file).contextId).prompt;
+    const description = descriptions[index];
+    if (!description) return true;
+    local.set(fileContextReference(file).contextId, description);
     return false;
+  });
+  const unmentioned = new Map(local);
+  const text = replaceComposerContextReferences(draft.messageText, (ref) => {
+    unmentioned.delete(ref.contextId);
+    return local.get(ref.contextId) ?? ref.source;
   });
   return {
     ...draft,
-    messageText: [text.trim(), ...descriptions].filter(Boolean).join("\n"),
+    messageText: [text.trim(), ...unmentioned.values()].filter(Boolean).join("\n"),
     // `files` and `draftText` still restore the original chips if dispatch fails.
     attachments: [...draft.images, ...files],
   };
