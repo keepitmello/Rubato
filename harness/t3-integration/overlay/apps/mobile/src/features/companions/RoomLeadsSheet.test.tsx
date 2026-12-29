@@ -8,8 +8,13 @@ import { RoomLaunchCard } from "./RoomLaunchCard";
 import { RoomWorkList } from "./RoomLeadsSheet";
 
 const state = vi.hoisted(() => ({
-  shells: [] as EnvironmentThreadShell[], open: vi.fn(), post: vi.fn(), select: vi.fn(), settle: vi.fn(), promote: vi.fn(), move: vi.fn(),
+  focused: true, shells: [] as EnvironmentThreadShell[], open: vi.fn(), post: vi.fn(), select: vi.fn(), settle: vi.fn(), promote: vi.fn(), move: vi.fn(),
 }));
+vi.mock("@react-navigation/native", async () => {
+  const { useEffect } = await import("react");
+  return { useFocusEffect: (effect: () => () => void) =>
+    useEffect(() => state.focused ? effect() : undefined, [effect, state.focused]) };
+});
 vi.mock("./rubatoHttp", () => ({ postRubato: state.post }));
 vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({ useSelectWorkspaceDetail: () => state.select }));
 vi.mock("./AgentModelMark", () => ({ AgentModelMark: () => null }));
@@ -136,6 +141,36 @@ it.each(["rubato-pi", "agy/agy-rubato-lead/neon"])("opens a %s delegate from the
       expect(state.select).toHaveBeenLastCalledWith({ name: "Thread", params: answer.peer ?? { environmentId: "mac", threadId: answer.threadId } });
     }
   } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not reopen a task after leaving the room while its PC is answering", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const launch = { id: "call", at: 0, done: 1, title: "Task", sessionId: "old", error: null };
+  const render = () => root.render(<RoomLaunchCard environmentId={"mac" as EnvironmentId} launch={launch} />);
+  const answer = Promise.withResolvers<{ threadId: string }>();
+  state.select.mockClear();
+  state.post.mockReturnValueOnce(answer.promise);
+  try {
+    state.focused = true;
+    await act(async () => render());
+    act(() => host.querySelector("button")!.click());
+    state.focused = false;
+    await act(async () => render());
+    // Returning to the same room must not revive its earlier tap.
+    state.focused = true;
+    await act(async () => render());
+    await act(async () => answer.resolve({ threadId: "stale" }));
+    expect(state.select).not.toHaveBeenCalled();
+    state.post.mockResolvedValueOnce({ threadId: "fresh" });
+    await act(async () => host.querySelector("button")!.click());
+    expect(state.select).toHaveBeenCalledExactlyOnceWith({ name: "Thread", params: { environmentId: "mac", threadId: "fresh" } });
+  } finally {
+    state.focused = true;
     act(() => root.unmount());
     vi.unstubAllGlobals();
   }
