@@ -2,6 +2,9 @@ import { LOOP_ARGUMENT_HINT, LOOP_COMMAND_DESCRIPTION, completeLoopArguments, in
 
 export const LOOP_TICK_ENTRY_TYPE = "loop-tick";
 
+// Longer Node timeouts wrap to a 1 ms delay instead of waiting.
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
 export function createNodeTimerPort() {
   const handles = new Map();
   const generations = new Map();
@@ -15,14 +18,18 @@ export function createNodeTimerPort() {
     arm(key, dueAt, callback, now = Date.now) {
       cancel(key);
       const generation = generations.get(key) ?? 0;
-      const delayMs = Math.max(0, dueAt - now());
-      const handle = setTimeout(() => {
-        handles.delete(key);
-        if (generations.get(key) !== generation) return;
-        callback();
-      }, delayMs);
-      handle.unref?.();
-      handles.set(key, handle);
+      function schedule() {
+        const remaining = Math.max(0, dueAt - now());
+        const handle = setTimeout(() => {
+          if (generations.get(key) !== generation) return;
+          handles.delete(key);
+          if (remaining > MAX_TIMER_DELAY_MS && now() < dueAt) schedule();
+          else callback();
+        }, Math.min(remaining, MAX_TIMER_DELAY_MS));
+        handle.unref?.();
+        handles.set(key, handle);
+      }
+      schedule();
     },
     cancel,
     cancelAll() {
