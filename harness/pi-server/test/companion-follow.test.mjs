@@ -598,3 +598,29 @@ test('followsOn receives the record so owned leads stay followed while non-owned
   f.follow('lead', 'roo', { final: 'l2', messageId: 'm4' });
   assert.equal(saved.lead.owned, undefined, 'another companion does not inherit ownership');
 });
+
+test('finishing a one-shot notice does not drop a second send to the same chat', async (t) => {
+  const w = world();
+  const delivered = [];
+  const started = Promise.withResolvers();
+  const ack = Promise.withResolvers();
+  const f = w.follower({ followsOn: () => false, notify: async (_companion, _target, _text, _current, event) => {
+    delivered.push([event.messageId, event.final]);
+    if (event.messageId === 'm1') {
+      started.resolve();
+      await ack.promise;
+    }
+  } });
+  t.after(() => f.close());
+  f.follow('chat', 'segno', { messageId: 'm1' });
+  w.state.set('chat', { status: 'idle', final: { entryId: 'reply1', text: 'first result' }, handoff: 'before' });
+  const first = f.poll();
+  await started.promise;
+  f.follow('chat', 'segno', { messageId: 'm2', final: 'reply1' });
+  ack.resolve();
+  await first;
+  w.state.set('chat', { status: 'idle', final: { entryId: 'reply2', text: 'second result' }, handoff: 'before' });
+  await f.poll();
+  assert.deepEqual(delivered, [['m1', 'reply1'], ['m2', 'reply2']]);
+  assert.deepEqual(f.following(), []);
+});
