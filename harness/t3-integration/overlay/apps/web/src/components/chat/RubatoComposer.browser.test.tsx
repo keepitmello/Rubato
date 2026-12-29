@@ -2,6 +2,8 @@ import "~/index.css";
 import "./RubatoComposer.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ProviderInstanceId, WS_METHODS } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -12,6 +14,13 @@ import { AppRoot } from "~/AppRoot";
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import {
+  awaitAttachmentUploads,
+  readAttachmentUpload,
+  releaseAttachmentUpload,
+  retryAttachmentUpload,
+  startAttachmentUpload,
+} from "~/lib/attachmentUploadQueue";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -21,7 +30,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
 
 import * as Effect from "effect/Effect";
 
@@ -180,4 +189,96 @@ it("keeps desktop controls ordered and sends the focused draft with its attachme
     threadId: thread.id,
     attachments: [expect.objectContaining({ type: "image", id: "upload-1" })],
   })));
+}, 20000);
+
+it("sends a local movie's original path and container metadata without minting an upload", async () => {
+  const thread = threadWithHistory("thread-video-path", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await editor.click();
+  const mint = vi.fn(() => Effect.succeed({ attachmentId: "unexpected", relativeUrl: "/upload", expiresAt: 0 }));
+  using _uploads = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, mint);
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [{ id: PRIMARY_LOCAL_ENVIRONMENT_ID }],
+    getPathForFile: (file: File) => `/tmp/${file.name}`,
+    getWindowZoomFactor: () => 1,
+  });
+  // Two frames of black, 1 fps VP8 WebM. An empty MIME type must not lose Electron's file handle.
+  const bytes = Uint8Array.from(
+    atob("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAILEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggElTbuMU6uEHFO7a1OsggH17AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjIuMTIuMTAxV0GNTGF2ZjYyLjEyLjEwMUSJiECfQAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYhvM1eypFlvpJyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhDuaygDgkLCBQLqBJJqBAlWwhFW5gQESVMNn/HNzoGPAgGfImkWjh0VOQ09ERVJEh41MYXZmNjIuMTIuMTAxc3PWY8CLY8WIbzNXsqRZb6RnyKFFo4dFTkNPREVSRIeUTGF2YzYyLjI4LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAyLjAwMDAwMDAwMAAfQ7Z1yueBAKOogQAAgLACAJ0BKkAAJAAARwiFhYiZhIgCAgAGjk/Mx5vxWAD+/6tQgKObgQPoABECAAUQrAAYABpP9AwAAdX/+AD+9rkAHFO7a5G7j7OBALeK94EB8YIBpvCBAw=="),
+    (char) => char.charCodeAt(0),
+  );
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([bytes], "test clip.webm"));
+  editor.element().dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await expect.element(page.getByRole("button", { name: "Submit message", exact: true })).toBeEnabled();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(dispatchedCommands()).toContainEqual(expect.objectContaining({
+    type: "message.dispatch",
+    text: `[Attached video (metadata only): ${JSON.stringify({
+      name: "test clip.webm", path: "/tmp/test clip.webm", sizeBytes: bytes.byteLength,
+      durationSeconds: 2, width: 64, height: 36,
+    })}]`,
+  })), { timeout: 5000 });
+  expect(mint).not.toHaveBeenCalled();
+}, 20000);
+
+it("resumes a web video above the relay cap from the acknowledged bytes", async () => {
+  const thread = threadWithHistory("thread-video-relay", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const chunk = 8 * 1024 * 1024;
+  const bytes = new Uint8Array(PROVIDER_SEND_TURN_MAX_FILE_BYTES + 101);
+  for (let i = 0; i < bytes.length; i += chunk) bytes[i] = (i / chunk) + 1;
+  bytes[bytes.length - 1] = 255;
+  const file = new File([bytes], "relay.mp4", { type: "video/mp4" });
+  const image = { type: "file" as const, id: "relay-movie", name: file.name, mimeType: file.type, sizeBytes: file.size, file };
+  const mint = vi.fn(() => Effect.succeed({
+    attachmentId: "relay-upload", relativeUrl: "/upload/proof", expiresAt: 0, videoChunkBytes: chunk,
+  }));
+  using _uploads = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, mint);
+  const received: Blob[] = [];
+  let online = false;
+  const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
+    this: XMLHttpRequest, body,
+  ) {
+    const accept = online || received.length === 0;
+    if (accept) received.push(body as Blob);
+    Object.defineProperty(this, "status", { value: accept ? 204 : 503 });
+    queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
+  });
+  try {
+    startAttachmentUpload({ environmentId: ENVIRONMENT_ID, image });
+    await awaitAttachmentUploads([image.id]);
+    expect(readAttachmentUpload(image.id)?.status).toBe("failed");
+    expect(received.map((part) => part.size)).toEqual([chunk]);
+    online = true;
+    retryAttachmentUpload({ environmentId: ENVIRONMENT_ID, image });
+    await awaitAttachmentUploads([image.id]);
+    expect(readAttachmentUpload(image.id)?.status).toBe("ready");
+    expect(mint).toHaveBeenCalledTimes(2);
+    expect(received.every((part) => part.size <= chunk)).toBe(true);
+    const assembled = new Uint8Array(await new Blob(received).arrayBuffer());
+    expect(assembled.byteLength).toBe(bytes.length);
+    expect(assembled.every((byte, index) => byte === bytes[index])).toBe(true);
+  } finally {
+    send.mockRestore();
+    releaseAttachmentUpload(image.id);
+  }
 }, 20000);

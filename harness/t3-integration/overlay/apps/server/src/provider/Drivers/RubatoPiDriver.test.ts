@@ -17,8 +17,10 @@ import {
   ThreadId,
   type ProviderInstanceConfigMap,
 } from "@t3tools/contracts";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
@@ -40,6 +42,7 @@ export function createBridge() {
   const sent = (globalThis.rubatoDriverTestRecords = []);
   return {
     claimed: new Set(), pendingPrompts: new Map(), skillNames: new Set(), resumedSessions: new Set(),
+    async describeVideoAttachment(_attachment, path) { return "Video metadata: " + path; },
     async catalogue(_cwd, options) {
       (globalThis.rubatoDriverTestFresh ??= []).push(options?.fresh ?? false);
       return { models: [model], model, slashCommands: [{ name: "compact" }, { name: "audit", description: "Run an audit" }],
@@ -97,7 +100,8 @@ const instanceFor = () => Effect.gen(function* () {
 });
 
 const startTurn = (options: ReadonlyArray<{ id: string; value: string | boolean }> | undefined, model = "stub/model",
-  staged?: { cwd: string; bridgeModule: string; descriptorPath: string }) => Effect.gen(function* () {
+  staged?: { cwd: string; bridgeModule: string; descriptorPath: string },
+  attachments: ReadonlyArray<ChatAttachment> = []) => Effect.gen(function* () {
   const folder = staged?.cwd ?? mkdtempSync(join(tmpdir(), "rubato-driver-"));
   const bridgeModule = staged?.bridgeModule ?? join(folder, "bridge.mjs");
   if (!staged) writeFileSync(bridgeModule, BRIDGE);
@@ -116,12 +120,26 @@ const startTurn = (options: ReadonlyArray<{ id: string; value: string | boolean 
       interactionMode: "default", createdAt: now, updatedAt: now },
     threadId, runId: RunId.make("driver-test-run"), runOrdinal: 1, providerTurnOrdinal: 1,
     attemptId: RunAttemptId.make("driver-test-attempt"), rootNodeId: NodeId.make("driver-test-node"), providerThread,
-    message: { messageId: "driver-test-message", text: "Hello", attachments: [], createdBy: "user", creationSource: "web" },
+    message: { messageId: "driver-test-message", text: "Hello", attachments, createdBy: "user", creationSource: "web" },
     modelSelection: selection, runtimePolicy,
   } as never);
   yield* Effect.yieldNow;
   return records();
 });
+
+it.effect("only the host-resolved video description reaches Pi, alongside ordinary files", () => Effect.gen(function* () {
+  const host = yield* ProviderHost.ProviderHost;
+  const video = { type: "file", id: ChatAttachmentId.make("saved-mov"), name: "../client.mov",
+    mimeType: "application/octet-stream", sizeBytes: 65_000_000 } as const;
+  const notes = { ...video, id: ChatAttachmentId.make("notes-mod"), name: "go.mod", mimeType: "video/mpeg", sizeBytes: 4 };
+  for (const model of ["stub/model", "agy/sub/gemini-4-neon"]) {
+    const sent = yield* startTurn(undefined, model, undefined, [video, notes]);
+    const prompt = sent.find(({ type }) => type === "prompt");
+    assert.strictEqual(prompt?.message,
+      `Hello\n\nVideo metadata: ${host.resolveAttachmentPath(video)}\n\n[Attached file "go.mod" is saved at: ${host.resolveAttachmentPath(notes)}]`);
+    assert.notProperty(prompt!, "images");
+  }
+}).pipe(Effect.scoped, Effect.provide(layer)));
 
 // wsl-engine-smoke.mjs owns the isolated profile, model endpoint and engine.
 if (process.env.RUBATO_WSL_SMOKE_CWD && process.env.RUBATO_WSL_DESCRIPTOR && process.env.RUBATO_BRIDGE_MODULE) {

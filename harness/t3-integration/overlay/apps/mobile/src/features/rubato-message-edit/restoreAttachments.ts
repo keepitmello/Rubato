@@ -3,7 +3,6 @@
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ChatAttachment,
   type EnvironmentId,
@@ -11,6 +10,7 @@ import {
 import * as Option from "effect/Option";
 
 import { downloadAttachmentForPreview } from "../../lib/attachmentDownload";
+import { localFileLimit } from "../../lib/rubatoVideoLimits";
 import {
   persistComposerAttachmentFile,
   removePersistedComposerAttachmentFile,
@@ -63,7 +63,7 @@ async function restoreOne(
       attachment.name,
       attachment.type === "image"
         ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-        : PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+        : localFileLimit(attachment),
     );
   } finally {
     temporary.dispose();

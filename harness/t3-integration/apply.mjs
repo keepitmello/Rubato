@@ -95,6 +95,10 @@ import { peerBridgeEdits, peerBridgeOverlays } from './peer-bridge-edits.mjs';
 import { browserMirrorEdits, browserMirrorOverlays } from './browser-mirror-edits.mjs';
 import { brandingEdits, brandingOverlays } from './branding-edits.mjs';
 import { statusBoardEdits, statusBoardOverlays } from './status-board-edits.mjs';
+import { videoTransportEdits, videoTransportOverlays } from './video-transport-edits.mjs';
+import { videoDesktopEdits, videoDesktopOverlays } from './video-desktop-edits.mjs';
+import { videoMobileEdits, videoMobileOverlays } from './video-mobile-edits.mjs';
+import { videoReaderEdits, videoReaderOverlays } from './video-reader-edits.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -1322,6 +1326,12 @@ import { liveStatusEdits, liveStatusOverlays } from './live-status-edits.mjs';
 overlays.push(...liveStatusOverlays);
 for (const [relative, changes] of Object.entries(liveStatusEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+overlays.push(...videoTransportOverlays, ...videoDesktopOverlays, ...videoMobileOverlays, ...videoReaderOverlays);
+for (const group of [videoTransportEdits, videoDesktopEdits, videoMobileEdits, videoReaderEdits]) {
+  for (const [relative, changes] of Object.entries(group)) {
+    edits[relative] = [...(edits[relative] ?? []), ...changes];
+  }
 }
 /** The full edit and overlay tables, for checks that apply part of them. */
 export { edits as integrationEdits, overlays as integrationOverlays };

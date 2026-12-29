@@ -2,6 +2,7 @@ import {
   ProviderDriverKind, ServerProvider, TextGenerationError,
 } from "@t3tools/contracts";
 import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
+import { videoMimeType } from "@t3tools/shared/video";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -158,6 +159,7 @@ export interface PiRpcBridgeConnection {
   close(error?: unknown): Promise<void>;
 }
 export interface PiBridge {
+  describeVideoAttachment?(attachment: {name: string; mimeType: string}, path: string): Promise<string | undefined>;
   /** A step rewind: lands the session after the batch of `toolCallId`; that batch's call ids. */
   rewindToStep(input: {threadId: string; sessionId: string; toolCallId: string}): Promise<{batch: ReadonlyArray<string>}>;
   /**
@@ -429,6 +431,9 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
       instanceId, settings: piSettings({ enabled }), environment: {}, continuationRequests,
       driverKind: kind, capabilities: RUBATO_CAPABILITIES_V2,
       openConnection: (input) => openRubatoConnection(bridge, { threadId: input.threadId, cwd: input.cwd }),
+      describeFile: (attachment, path) => bridge.describeVideoAttachment && videoMimeType(attachment)
+        ? Effect.promise(() => bridge.describeVideoAttachment!(attachment, path))
+        : Effect.succeed(undefined),
       // The engine names sessions by id: get_state's sessionFile is that id, kept as the native id.
       nativeSessionId: rubatoSessionId,
       // No `pi` opens an engine session file and the engine does not load T3's Pi extension, so

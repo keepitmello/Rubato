@@ -39,6 +39,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
 import { RUBATO_VOICE_MARK } from './voice/submit.mjs';
+import { describeVideoAttachment } from './video-attachment.mjs';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 /**
@@ -409,6 +410,8 @@ export const sessionMoved = (row) => {
 };
 
 export class RubatoPiBridge {
+  describeVideoAttachment = describeVideoAttachment;
+
   constructor({ descriptorPath, instanceId, emit = () => {}, onError = () => {}, projectedMessages = async () => [],
     appendSessionMessage = async () => {}, projectedThread = async () => null, shows = userStartedSession,
     rewindConversation = async () => { throw new Error("T3's revert is not bound yet"); }, sessionStateDir = null,

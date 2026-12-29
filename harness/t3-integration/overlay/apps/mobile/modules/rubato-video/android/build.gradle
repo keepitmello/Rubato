@@ -1,0 +1,18 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.rubatovideo'
+version = '1.0.0'
+
+android {
+  namespace 'expo.modules.rubatovideo'
+}
+
+dependencies {
+  // Match expo-video and expo-audio.
+  def media3Version = '1.9.1'
+  implementation "androidx.media3:media3-transformer:${media3Version}"
+  implementation "androidx.media3:media3-effect:${media3Version}"
+}

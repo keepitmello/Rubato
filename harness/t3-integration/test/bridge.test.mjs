@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +9,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { serveProfile } from '../../pi-server/src/profile-server.mjs';
 import { RpcWorker } from '../../pi-server/src/rpc-worker.mjs';
 import { SessionClient } from '../../pi-server/src/client.mjs';
+import { createCompanionAgyProvider, HYDROGEN } from '../../pi-server/src/companion-agy.mjs';
+import { findFfmpegPair } from '../../pi-runtime/features/media-tools/src/read-media/ffmpeg.mjs';
 import { RubatoPiBridge, THREAD_REQUEST_PASSES } from '../src/bridge.mjs';
 import { RubatoRpcConnection } from '../src/rpc-connection.mjs';
 import { compactOutlineEntry, outlineEntry } from '../../pi-server/src/session-worker.mjs';
@@ -1116,6 +1119,67 @@ test('a thread on an engine-hosted Antigravity route sends its own route and eff
   context.session.model = 'anthropic/claude-opus-5-5';
   await assert.rejects(bridge.selectModel(context, { model:'anthropic/claude-opus-5-5', options:[{ id:'thought_level', value:'medium' }] }),
     /Unsupported Pi option: thought_level/);
+});
+
+test('video metadata crosses ordinary and companion sockets and AGY prompts without media blocks', async t => {
+  const pair = findFfmpegPair();
+  if (!pair) return t.skip('requires ffmpeg and ffprobe');
+  const { root, bridge, external } = await setup(t);
+  const original = path.join(root, 'source.mp4');
+  const saved = path.join(root, '화면 녹화.mov');
+  execFileSync(pair.ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=8:duration=1.5',
+    '-c:v', 'mpeg4', original]);
+  execFileSync(pair.ffmpeg, ['-v', 'error', '-display_rotation:v:0', '90', '-i', original, '-c', 'copy', saved]);
+  const attachment = { name: 'recording "1"\n.mov', mimeType: 'application/octet-stream' };
+  const before = await readFile(saved);
+  const description = await bridge.describeVideoAttachment(attachment, saved);
+  assert.deepEqual(JSON.parse(description.slice(description.indexOf('{'), -1)), {
+    name: attachment.name, path: saved, sizeBytes: before.length, durationSeconds: 1.5, width: 180, height: 320,
+  });
+  const message = `어떤 장면이야?\n\n${description}`;
+  for (const companion of [false, true]) {
+    bridge.companionSession = async () => companion;
+    const { sessionId } = await external.create({ cwd: root });
+    const connection = await bridge.openRpc({ threadId: `video-${companion}`, cwd: root, onRecord() {} });
+    await connection.request({ type: 'switch_session', sessionPath: sessionId });
+    assert.equal(connection.companion, companion);
+    await connection.request({ type: 'prompt', message, rubatoAppText: '어떤 장면이야?' });
+    const { messages } = await connection.command({ type: 'get_messages' });
+    assert.equal(messages.at(-1).content, message);
+    await connection.close();
+
+    let blocks;
+    const route = createCompanionAgyProvider({
+      ordinary: !companion, companionId: 'video-test', account: { model: HYDROGEN },
+      getCurrentSystemPrompt: () => 'Video test', markResolved() {},
+      createAssistantMessageEventStream() {
+        const { promise, resolve } = Promise.withResolvers();
+        return { push() {}, end: resolve, result: promise };
+      },
+      open: async () => ({
+        sessionId, close() {},
+        async prompt({ prompt, onUpdate }) {
+          blocks = prompt;
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+        },
+      }),
+    });
+    t.after(() => route.close());
+    const result = await route.config.streamSimple(route.config.models[0], { messages }, {
+      providerExecCwd: root, providerExecuteTool: async () => assert.fail('unexpected tool call'),
+      providerOpenSessionMcp: async () => ({ url: 'http://localhost/mock', headers: [{ value: 'test' }], close() {} }),
+    }).result;
+    assert.equal(result.stopReason, 'stop', result.errorMessage);
+    assert.deepEqual(blocks, [{ type: 'text', text: message }]);
+  }
+  assert.deepEqual(await readFile(saved), before);
+  const broken = path.join(root, 'broken.mp4');
+  await writeFile(broken, 'invalid media');
+  const fallback = await bridge.describeVideoAttachment(attachment, broken);
+  assert.deepEqual(JSON.parse(fallback.slice(fallback.indexOf('{'), -1)), {
+    name: attachment.name, path: broken, sizeBytes: (await stat(broken)).size,
+  });
+  assert.match(await bridge.describeVideoAttachment(attachment, path.join(root, 'missing.mov')), /unavailable/);
 });
 
 // The production path of a V2 turn: the Pi adapter opens the bridge's connection (openRpc), selects the
