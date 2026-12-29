@@ -20,6 +20,7 @@ import {
   type CompanionLeadGroup,
   type HiddenCompanionWork,
   companionLeadGroups,
+  delegatedCompanionWork,
   importedWorkSessionId,
   leadEndStatus,
 } from "@t3tools/shared/rubatoCompanionWorkThreads";
@@ -41,6 +42,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAppActive } from "../../lib/appState";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { environmentThreadShells } from "../../state/threads";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AgentModelMark } from "../companions/AgentModelMark";
@@ -56,6 +58,7 @@ import {
   type PhoneWorkingBoard,
   companionIconSvg,
   createWorkingBoardReader,
+  dismissalBatches,
   reconcileWorkingAgentRows,
   selectWorkingAgentRows,
   withCompanionWork,
@@ -542,7 +545,11 @@ export function usePhoneWorkList<I extends { readonly type: string; readonly key
   toggleWorkingFilter: () => void;
 }) {
   useWorkingAgentsPoll(input.projects, input.visible);
-  const scoped = input.searching ? [] : input.work.filter(({ thread }) =>
+  const shells = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  const { companions } = useCompanions(input.visible);
+  const delegated = useMemo(() => delegatedCompanionWork(shells, companions.flatMap(({ id, environmentId, threadId }) =>
+    threadId ? [{ companionId: id, environmentId, threadId }] : [])), [shells, companions]);
+  const scoped = input.searching ? [] : [...input.work, ...delegated].filter(({ thread }) =>
     (input.environmentId === null || thread.environmentId === input.environmentId) &&
     (input.projectRefs === null || input.projectRefs.some((ref) =>
       ref.environmentId === thread.environmentId && ref.projectId === thread.projectId)),
@@ -640,10 +647,9 @@ function CompanionGroup(props: {
   const clearAllIdle = () => {
     openedSwipe.current?.close();
     if (idleLeads.length === 0) return;
-    dismissLeadQuietly(
-      companion.environmentId as EnvironmentId,
-      idleLeads.map((lead) => ({ sessionId: sessionIdOfLead(lead), activityAt: lead.activityAt })),
-    );
+    for (const [environmentId, leads] of dismissalBatches(idleLeads)) {
+      dismissLeadQuietly(environmentId, leads.map((lead) => ({ sessionId: sessionIdOfLead(lead), activityAt: lead.activityAt })));
+    }
   };
   return (
     <View>

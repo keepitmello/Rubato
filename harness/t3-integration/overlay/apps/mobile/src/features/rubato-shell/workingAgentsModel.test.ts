@@ -4,6 +4,7 @@ import { type WorkingAgent, workingAgentsBySession, workingMember } from "@t3too
 import {
   companionIconSvg,
   createWorkingBoardReader,
+  dismissalBatches,
   reconcileWorkingAgentRows,
   selectWorkingAgentRows,
   withCompanionWork,
@@ -132,4 +133,19 @@ describe("companionIconSvg", () => {
     expect(companionIconSvg(svgUrl('<svg><script>alert(1)</script></svg>'))).toBeNull();
     expect(companionIconSvg(svgUrl("<html></html>"))).toBeNull();
   });
+});
+
+
+it("batches dismiss-all by the actual machine even without Map.groupBy", () => {
+  const lead = (environmentId: string) => ({ thread: { environmentId, id: "same" } });
+  const mac = lead("mac");
+  const vm = lead("vm");
+  const second = lead("vm");
+  const saved = Object.getOwnPropertyDescriptor(Map, "groupBy");
+  try {
+    Reflect.deleteProperty(Map, "groupBy");
+    expect([...dismissalBatches([vm, mac, second])]).toEqual([["vm", [vm, second]], ["mac", [mac]]]);
+  } finally {
+    if (saved) Object.defineProperty(Map, "groupBy", saved);
+  }
 });

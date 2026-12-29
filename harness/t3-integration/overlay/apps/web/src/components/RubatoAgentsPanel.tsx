@@ -967,7 +967,7 @@ export function RubatoAgentsPanel({
     [model, onOpenThread, setOpened],
   );
   // The status board's answer for this thread's folder too, for each row's liveness.
-  const { environmentId: boardEnvironmentId, folders } = useBoardFolders();
+  const { environmentId: boardEnvironmentId, folders } = useBoardFolders(environmentId);
   const boardFolders = useMemo(
     () => (cwd && !folders.includes(cwd) ? [...folders, cwd] : folders),
     [cwd, folders],

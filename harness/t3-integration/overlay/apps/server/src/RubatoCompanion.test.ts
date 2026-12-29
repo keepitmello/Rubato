@@ -1,9 +1,12 @@
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 // The companion's room thread (RubatoCompanion.ts companionRoom): the room cannot open an archived
 // thread, so the lookup for the current conversation takes it out of the archive.
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { companionRoom } from "./RubatoCompanion.ts";
+import { companionRoom, peerThread } from "./RubatoCompanion.ts";
 
 class Refused extends Schema.TaggedError<Refused>()("Refused", {}) {}
 
@@ -41,4 +44,19 @@ describe("companion room", () => {
       expect(yield* companionRoom(null, room.io)).toBeNull();
       expect(room.unarchived).toEqual([]);
     }));
+});
+
+it("reads only the scoped thread reference from the engine's durable peer handle", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "peer-thread-"));
+  const env = { RUBATO_PI_CODING_AGENT_DIR: dir };
+  try {
+    await mkdir(join(dir, "server"));
+    await writeFile(join(dir, "server", "remote-leads.json"), JSON.stringify({
+      "peer:one": { sessionId: "peer:one", parent: "room", environmentId: "vm", remoteThreadId: "mcp:launch:child", taskId: "task" },
+      "peer:invalid": { sessionId: "peer:other", environmentId: "vm", remoteThreadId: "wrong" },
+    }));
+    expect(await peerThread("peer:one", env)).toEqual({ environmentId: "vm", threadId: "mcp:launch:child" });
+    expect(await peerThread("peer:invalid", env)).toBeNull();
+    expect(await peerThread("peer:missing", env)).toBeNull();
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

@@ -6,6 +6,7 @@ import { workingAgentGroups } from "./rubatoWorkingAgents.ts";
 import {
   COMPANION_IDLE_TTL_MS,
   companionLeadGroups,
+  delegatedCompanionWork,
   hiddenCompanionWork,
   leadEndStatus,
   leadSaid,
@@ -207,4 +208,16 @@ it("puts a team's members together, teams before the plain subagents", () => {
     ["docs", ["x"]],
     [null, ["solo1"]],
   ]);
+});
+
+it("groups peer work by the source companion but looks up its team by the target thread", () => {
+  const room = { environmentId: "mac", threadId: "room", companionId: "segno" };
+  const vm = { ...lead("mcp:launch:child"), environmentId: "vm", delegatedFrom: room };
+  const work = delegatedCompanionWork([vm, { ...vm, delegatedFrom: { ...room, environmentId: "elsewhere" } }], [room]);
+  const groups = companionLeadGroups(work, (thread) => thread.environmentId === "vm" ? ["owner"] : [], [
+    { id: "segno", title: "Other", environmentId: "vm" }, { id: "segno", title: "Segno", environmentId: "mac" },
+  ]);
+  expect(groups).toHaveLength(1);
+  expect(groups[0]?.companion).toMatchObject({ title: "Segno", environmentId: "mac" });
+  expect(groups[0]?.leads).toMatchObject([{ thread: vm, agents: ["owner"] }]);
 });

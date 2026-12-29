@@ -1,3 +1,4 @@
+import { workTarget, type WorkTarget } from "@t3tools/shared/rubatoCompanionWorkThreads";
 // The chat's card for a conversation another one started or forked (rubatoWorkCardModel.ts): its state
 // word with an icon, its title, model, when it last moved, and "Open thread". The same card stands
 // in an ordinary thread's timeline (MessagesTimeline, work-card-edits.mjs) and in a companion's
@@ -31,22 +32,23 @@ const FIND_MS = 3_000;
 const FIND_PATIENCE_MS = 120_000;
 
 const looking = new Map<string, ReturnType<typeof rubatoCompanion.thread>>();
-const foundThreads = new Map<string, string>();
+type Target = WorkTarget<EnvironmentId>;
+const foundThreads = new Map<string, Target>();
 
 /** The thread that shows `sessionId`, from the server's session-to-thread lookup; null until found. */
-export function useLaunchedThreadId(environmentId: EnvironmentId | null | undefined, sessionId: string | null): string | null {
-  const key = environmentId && sessionId ? `${environmentId}:${sessionId}` : null;
+export function useLaunchedThread(environmentId: EnvironmentId | null | undefined, sessionId: string | null): Target | null {
+  const key = environmentId && sessionId ? JSON.stringify([environmentId, sessionId]) : null;
   // The answer belongs to the key it was found for: a card that comes to show another conversation
   // (or environment) drops the old thread in the same render, so Open never goes to the previous one.
-  const [found, setFound] = useState<{ key: string | null; threadId: string | null }>(() => ({
+  const [found, setFound] = useState<{ key: string | null; target: Target | null }>(() => ({
     key,
-    threadId: key ? (foundThreads.get(key) ?? null) : null,
+    target: key ? (foundThreads.get(key) ?? null) : null,
   }));
   useEffect(() => {
     if (!key || !environmentId || !sessionId) return;
     const known = foundThreads.get(key);
     if (known) {
-      setFound({ key, threadId: known });
+      setFound({ key, target: known });
       return;
     }
     let stopped = false;
@@ -61,9 +63,10 @@ export function useLaunchedThreadId(environmentId: EnvironmentId | null | undefi
         }
         const answer = await request;
         if (stopped) return;
-        if (answer.threadId) {
-          foundThreads.set(key, answer.threadId);
-          setFound({ key, threadId: answer.threadId });
+        const target = workTarget(environmentId, answer);
+        if (target) {
+          foundThreads.set(key, target);
+          setFound({ key, target });
           return;
         }
       } catch {
@@ -77,7 +80,7 @@ export function useLaunchedThreadId(environmentId: EnvironmentId | null | undefi
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [key, environmentId, sessionId]);
-  if (found.key === key) return found.threadId;
+  if (found.key === key) return found.target;
   return key ? (foundThreads.get(key) ?? null) : null;
 }
 
@@ -108,10 +111,10 @@ export function RubatoWorkCard({
   className?: string;
 }) {
   const navigate = useNavigate();
-  const threadId = useLaunchedThreadId(environmentId, launch.error === null ? launch.sessionId : null);
+  const target = useLaunchedThread(environmentId, launch.error === null ? launch.sessionId : null);
   const ref = useMemo(
-    () => (environmentId && threadId ? scopeThreadRef(environmentId, ThreadId.make(threadId)) : null),
-    [environmentId, threadId],
+    () => (target ? scopeThreadRef(target.environmentId, ThreadId.make(target.threadId)) : null),
+    [target],
   );
   const shell = useThreadShell(ref);
   const title = shell?.title || launch.title || (launch.tool === "fork" ? "Fork" : "New conversation");
@@ -128,8 +131,8 @@ export function RubatoWorkCard({
     return () => window.clearTimeout(timer);
   }, [deadline]);
   const open =
-    environmentId && threadId
-      ? () => void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } })
+    target
+      ? () => void navigate({ to: "/$environmentId/$threadId", params: target })
       : null;
   return (
     <div

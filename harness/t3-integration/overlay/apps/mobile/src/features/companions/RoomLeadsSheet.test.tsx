@@ -4,14 +4,17 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { RoomLaunchCard } from "./RoomLaunchCard";
 import { RoomWorkList } from "./RoomLeadsSheet";
 
 const state = vi.hoisted(() => ({
-  shells: [] as EnvironmentThreadShell[], open: vi.fn(), settle: vi.fn(), promote: vi.fn(), move: vi.fn(),
+  shells: [] as EnvironmentThreadShell[], open: vi.fn(), post: vi.fn(), select: vi.fn(), settle: vi.fn(), promote: vi.fn(), move: vi.fn(),
 }));
+vi.mock("./rubatoHttp", () => ({ postRubato: state.post }));
+vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({ useSelectWorkspaceDetail: () => state.select }));
 vi.mock("./AgentModelMark", () => ({ AgentModelMark: () => null }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => state.shells }));
-vi.mock("../../state/threads", () => ({ steadyNavigationThreadShellsAtom: {} }));
+vi.mock("../../state/threads", () => ({ environmentThreadShells: { quietThreadShellsAtom: {} } }));
 vi.mock("@t3tools/client-runtime/state/thread-list", () => ({ resolveThreadListStatus: () => "idle" }));
 vi.mock("gt-react-native", () => ({ useGT: () => (text: string) => text }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
@@ -86,7 +89,7 @@ it("opens, settles and removes real work instead of showing historical launches 
     );
     expect(rowButton).toBeDefined();
     act(() => rowButton!.click());
-    expect(state.open).toHaveBeenCalledWith(row.id);
+    expect(state.open).toHaveBeenCalledWith({ environmentId, threadId: row.id });
     act(() => host.querySelector<HTMLButtonElement>('button[data-menu="promote"]')!.click());
     expect(state.promote).toHaveBeenCalledWith(environmentId, "current", null);
     const settleButton = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
@@ -99,6 +102,39 @@ it("opens, settles and removes real work instead of showing historical launches 
     await act(async () => render());
     expect(host.querySelectorAll("button")).toHaveLength(0);
     expect(host.textContent).not.toContain("Current task");
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+
+it.each(["rubato-pi", "agy/agy-rubato-lead/neon"])("opens a %s delegate from the correct room and machine", async (model) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const peer = { environmentId: "vm", threadId: "mcp:launch:child" };
+  const delegatedFrom = { environmentId: "mac", threadId: "room" };
+  const row = { id: peer.threadId, environmentId: peer.environmentId, delegatedFrom, title: "VM task", modelSelection: { model },
+    archivedAt: null, deletedAt: null, settledOverride: null, runtime: null, latestRun: null, updatedAt: "2026-12-01" };
+  state.shells = [row, { ...row, delegatedFrom: { ...delegatedFrom, environmentId: "another" } },
+    { ...row, delegatedFrom: { ...delegatedFrom, threadId: "regular" } }] as unknown as EnvironmentThreadShell[];
+  const launch = { id: "call", at: 0, done: 1, title: "VM task", sessionId: "peer:handle", error: null };
+  try {
+    await act(async () => root.render(<RoomWorkList environmentId={"mac" as EnvironmentId} roomThreadId="room"
+      sessions={new Set([launch.sessionId])} header={<h1>Context</h1>} onOpen={state.open} />));
+    expect(host.querySelectorAll("button[aria-label]")).toHaveLength(1);
+    expect(host.querySelector('[data-menu="promote"]')).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>("button[aria-label]")!.click());
+    expect(state.open).toHaveBeenLastCalledWith(peer);
+    for (const answer of [{ threadId: null, peer }, { threadId: "import:local:child", peer: null }]) {
+      state.post.mockResolvedValueOnce(answer);
+      const sessionId = answer.peer ? launch.sessionId : "child";
+      await act(async () => root.render(<RoomLaunchCard environmentId={"mac" as EnvironmentId} launch={{ ...launch, sessionId }} />));
+      await act(async () => host.querySelector("button")!.click());
+      expect(state.post).toHaveBeenLastCalledWith("mac", "/rubato/companion", "thread", { sessionId });
+      expect(state.select).toHaveBeenLastCalledWith({ name: "Thread", params: answer.peer ?? { environmentId: "mac", threadId: answer.threadId } });
+    }
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

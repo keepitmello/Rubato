@@ -102,3 +102,16 @@ export function companionIconSvg(url: string): string | null {
   if (/<(script|foreignObject|image|use|style|a)\b|href\s*=|url\s*\(|javascript:/i.test(text)) return null;
   return text;
 }
+
+
+/** A companion group can span hosts. Each host owns its own dismissal timestamps. */
+export function dismissalBatches<T extends { readonly thread: { readonly environmentId: string } }>(leads: readonly T[]) {
+  const batches = new Map<T["thread"]["environmentId"], T[]>();
+  for (const lead of leads) {
+    const id = lead.thread.environmentId;
+    const batch = batches.get(id);
+    if (batch) batch.push(lead);
+    else batches.set(id, [lead]);
+  }
+  return batches;
+}

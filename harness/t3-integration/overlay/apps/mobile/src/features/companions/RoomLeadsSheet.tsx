@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import { steadyNavigationThreadShellsAtom } from "../../state/threads";
+import { environmentThreadShells } from "../../state/threads";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-list";
@@ -46,7 +46,8 @@ export function RoomWorkList(props: {
   environmentId: EnvironmentId; sessions: ReadonlySet<string>;
   launches?: readonly RoomLaunch[];
   companionId?: string;
-  header: ReactElement; onOpen: (threadId: string) => void;
+  roomThreadId?: string;
+  header: ReactElement; onOpen: (target: { environmentId: string; threadId: string }) => void;
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -55,9 +56,9 @@ export function RoomWorkList(props: {
   const visible = props.visible ?? true;
   const { companions } = useCompanions(visible);
   const placements = useCompanionThreadPlacements(visible ? props.environmentId : null);
-  const shells = useAtomValue(steadyNavigationThreadShellsAtom);
-  const rows = useMemo(() => roomWorkThreads(shells, props.environmentId, props.sessions, (thread) => isUnderWay(thread) ? Math.min(1, priority(thread)) : 2),
-    [shells, props.environmentId, props.sessions]);
+  const shells = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  const rows = useMemo(() => roomWorkThreads(shells, props.environmentId, props.sessions, (thread) => isUnderWay(thread) ? Math.min(1, priority(thread)) : 2, props.roomThreadId),
+    [shells, props.environmentId, props.sessions, props.roomThreadId]);
   const openedSwipe = useRef<SwipeableMethods | null>(null);
   const launchEffort = useMemo(() => new Map(props.launches?.flatMap(({ sessionId, effort, error }) =>
     sessionId && effort && !error ? [[sessionId, effort] as const] : [])), [props.launches]);
@@ -73,7 +74,7 @@ export function RoomWorkList(props: {
           nestedScrollEnabled
           contentInsetAdjustmentBehavior="automatic"
           data={rows}
-          keyExtractor={(thread) => thread.id}
+          keyExtractor={(thread) => JSON.stringify([thread.environmentId, thread.id])}
           initialNumToRender={10}
           ListHeaderComponent={props.header}
           contentContainerStyle={{ paddingHorizontal: ROOM_SIDE, paddingTop: 8, paddingBottom: Math.max(20, insets.bottom) }}
@@ -92,7 +93,7 @@ export function RoomWorkList(props: {
             const next = rows[index + 1];
             const first = !previous || isUnderWay(previous) !== active;
             const last = !next || isUnderWay(next) !== active;
-            const sessionId = importedWorkSessionId(item.id);
+            const sessionId = item.environmentId === props.environmentId ? importedWorkSessionId(item.id) : null;
             const promoted = sessionId !== null && placements[sessionId]?.mode === "ordinary";
             return <>
             {first ? <Text accessibilityRole="header" className="mb-1 mt-2 text-sm font-semibold text-foreground-muted">
@@ -100,8 +101,9 @@ export function RoomWorkList(props: {
             </Text> : null}
             <WorkRow
               thread={item}
-              model={sessionSelectionLabel(item.modelSelection, launchEffort.get(item.id.slice(item.id.lastIndexOf(":") + 1)))}
+              model={sessionSelectionLabel(item.modelSelection, sessionId ? launchEffort.get(sessionId) : undefined)}
               first={first} last={last}
+              canPlace={sessionId !== null}
               promoted={promoted}
               companions={companionChoices}
               onSwipeOpen={(swipe) => {
@@ -115,14 +117,14 @@ export function RoomWorkList(props: {
               onMoveToCompanion={(targetId) => {
                 if (sessionId) void moveThreadToCompanion(props.environmentId, sessionId, targetId);
               }}
-              onOpen={() => props.onOpen(item.id)}
+              onOpen={() => props.onOpen({ environmentId: item.environmentId, threadId: item.id })}
             />
             </>;
           }}
         />
         <ThreadUndoNotice
           visible
-          onOpenThread={({ environmentId, threadId }) => props.onOpen(`${environmentId}:${threadId}`)}
+          onOpenThread={props.onOpen}
           onClearanceChange={() => {}}
         />
       </GestureHandlerRootView>
@@ -135,6 +137,7 @@ function WorkRow(props: {
   readonly first: boolean;
   readonly last: boolean;
   readonly promoted: boolean;
+  readonly canPlace: boolean;
   readonly companions: ReadonlyArray<{ readonly id: string; readonly title: string | null }>;
   readonly onOpen: () => void;
   readonly onSettle: () => void;
@@ -162,9 +165,9 @@ function WorkRow(props: {
   const ordinaryTag = gt`Ordinary thread`;
   const menuActions = useMemo<MenuAction[]>(() => {
     const items: MenuAction[] = [];
-    if (!props.promoted) {
+    if (props.canPlace && !props.promoted) {
       items.push({ id: "promote", title: promoteLabel, image: "arrow.up.right" });
-    } else if (props.companions.length > 0) {
+    } else if (props.canPlace && props.companions.length > 0) {
       items.push({
         id: "move",
         title: moveLabel,
@@ -177,7 +180,7 @@ function WorkRow(props: {
     }
     items.push({ id: "settle", title: actionLabel, image: "checkmark" });
     return items;
-  }, [actionLabel, moveLabel, promoteLabel, props.companions, props.promoted]);
+  }, [actionLabel, moveLabel, promoteLabel, props.companions, props.promoted, props.canPlace]);
   return (
     <View style={{
       overflow: "hidden",
@@ -212,7 +215,7 @@ function WorkRow(props: {
             accessibilityRole="button" accessibilityLabel={`${thread.title}, ${label}`}
             accessibilityActions={[
               { name: "settle", label: actionLabel },
-              ...(!props.promoted ? [{ name: "promote", label: promoteLabel }] : []),
+              ...(props.canPlace && !props.promoted ? [{ name: "promote", label: promoteLabel }] : []),
             ]}
             onAccessibilityAction={(event) => {
               if (event.nativeEvent.actionName === "settle") props.onSettle();

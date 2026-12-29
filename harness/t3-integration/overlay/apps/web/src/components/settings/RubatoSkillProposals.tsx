@@ -1,3 +1,4 @@
+import { workTarget } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import { useNavigate } from "@tanstack/react-router";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ChevronDownIcon } from "lucide-react";
@@ -190,10 +191,10 @@ function ProposalActions({ proposal: p, environmentId, onLater, onNavigate, onCo
     setError("");
     try {
       if (action === "progress" || action === "discuss") {
-        let threadId = sender.threadId;
+        let target = sender.threadId ? { environmentId, threadId: sender.threadId as string } : null;
         if (action === "progress") {
-          threadId = p.action?.sessionId ? (await rubatoCompanion.thread(environmentId, p.action.sessionId)).threadId : null;
-          if (!threadId) {
+          target = p.action?.sessionId ? workTarget(environmentId, await rubatoCompanion.thread(environmentId, p.action.sessionId)) : null;
+          if (!target) {
             setError("The conversation isn’t ready yet. Try again in a moment.");
             notifySkillProposalsChanged();
             return;
@@ -202,8 +203,8 @@ function ProposalActions({ proposal: p, environmentId, onLater, onNavigate, onCo
           // Ask about this public record, not the workspace, draft or private evidence.
           await sender.send(`${uiText("Can we discuss this proposal before I decide?")} ${id}`);
         }
-        if (mounted.current && threadId) {
-          await navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
+        if (mounted.current && target) {
+          await navigate({ to: "/$environmentId/$threadId", params: target });
           onNavigate?.();
         }
         return;

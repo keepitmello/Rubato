@@ -1,3 +1,4 @@
+import { workTarget } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import { useNavigate } from "@tanstack/react-router";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { roomTaskHeadline, roomTaskStatus, type RoomPanel, type RoomTask } from "@t3tools/shared/rubatoRoomDelivery";
@@ -23,9 +24,10 @@ function TaskRows({ tasks, environmentId, locale, onClose }: {
   const open = async (sessionId: string) => {
     setFailed(false);
     try {
-      const { threadId } = await rubatoCompanion.thread(environmentId, sessionId);
-      if (!threadId) return setFailed(true);
-      await navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
+      const answer = await rubatoCompanion.thread(environmentId, sessionId);
+      const params = workTarget(environmentId, answer);
+      if (!params) return setFailed(true);
+      await navigate({ to: "/$environmentId/$threadId", params });
       onClose();
     } catch {
       setFailed(true);

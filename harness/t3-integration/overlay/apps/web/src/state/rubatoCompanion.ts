@@ -1,3 +1,4 @@
+import type { WorkLookup } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import { retainEqual, type RoomList } from "./rubatoRoomCache";
 import type { ProposalDecision, ProposalEdit } from "@t3tools/shared/rubatoProposal";
 // The companion (Segno): Settings › Companion, the rail's Segno button and the sidebar,
@@ -470,7 +471,7 @@ export const rubatoCompanion = {
    * it out of the archive (RubatoCompanion.ts companionRoom).
    */
   thread: (env: EnvironmentId | null, sessionId: string, current = false) =>
-    call<{ threadId: string | null }>(env, "thread", current ? { sessionId, current } : { sessionId }),
+    call<WorkLookup<EnvironmentId>>(env, "thread", current ? { sessionId, current } : { sessionId }),
   /** What Segno said in a run of its thread that just ended; null when it said nothing to the person. */
   said: (env: EnvironmentId | null, threadId: string, runId: string) =>
     call<{ text: string | null; urgency?: "silent" | "urgent" }>(env, "said", { threadId, runId }),

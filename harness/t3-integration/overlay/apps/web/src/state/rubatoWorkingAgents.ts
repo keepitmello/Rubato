@@ -20,7 +20,7 @@ import { useClientSettings } from "../hooks/useSettings";
 import { useBoardFolders } from "../components/rubatoBoardFolders";
 import { rubatoHttpAccess } from "./rubatoHttp";
 import { readPreparedConnection } from "./session";
-import { type StatusBoard, useStatusBoard } from "./rubatoStatusBoard";
+import { type StatusBoard, useStatusBoard, useStatusBoards } from "./rubatoStatusBoard";
 
 export type { WorkingAgent } from "@t3tools/shared/rubatoWorkingAgents";
 
@@ -118,22 +118,29 @@ const NO_FOLDERS: string[] = [];
  */
 export function useWorkingAgents(): ReadonlyMap<string, readonly WorkingAgent[]> {
   const enabled = useWorkingAgentsEnabled();
-  const { environmentId, folders } = useBoardFolders();
+  const { environmentId, folders, peers } = useBoardFolders();
   const board = useStatusBoard(enabled ? environmentId : null, enabled ? folders : NO_FOLDERS, false);
+  const answers = useStatusBoards(enabled ? peers : new Map(), false);
   const threads = useSyncExternalStore(subscribeThreads, readThreads, readThreads);
-  const bySession = useMemo(() => (enabled ? workingAgentsBySession(board) : new Map()), [enabled, board]);
-  const sessions = [...bySession.keys()].toSorted().join("\n");
+  const sessions = useMemo(() => {
+    const byEnvironment = new Map<EnvironmentId, ReturnType<typeof workingAgentsBySession>>();
+    if (enabled) {
+      if (environmentId) byEnvironment.set(environmentId, workingAgentsBySession(board));
+      for (const id of peers.keys()) byEnvironment.set(id, workingAgentsBySession(answers.get(id) ?? null));
+    }
+    return byEnvironment;
+  }, [enabled, environmentId, board, peers, answers]);
   useEffect(() => {
-    if (environmentId === null || sessions === "") return;
-    void askThreads(environmentId, sessions.split("\n"));
-  }, [environmentId, sessions, board]);
-  return useMemo(
-    () =>
-      workingAgentsByThread(environmentId, bySession, (sessionId) =>
-        environmentId === null ? null : threads.get(sessionKey(environmentId, sessionId))?.thread,
-      ),
-    [environmentId, bySession, threads],
-  );
+    for (const [id, agents] of sessions) void askThreads(id, [...agents.keys()]);
+  }, [sessions]);
+  return useMemo(() => {
+    const result = new Map<string, readonly WorkingAgent[]>();
+    for (const [id, agents] of sessions) {
+      const scoped = workingAgentsByThread(id, agents, (session) => threads.get(sessionKey(id, session))?.thread);
+      for (const [key, rows] of scoped) result.set(key, rows);
+    }
+    return result;
+  }, [sessions, threads]);
 }
 
 /** The keys of the threads with an agent at work, for the sidebar's partition. */

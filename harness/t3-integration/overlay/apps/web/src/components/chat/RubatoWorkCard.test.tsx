@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const shells = new Map<string, unknown>();
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => () => undefined }));
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("../../state/entities", () => ({
   useThreadShell: (ref: { threadId: string } | null) => (ref ? (shells.get(ref.threadId) ?? null) : null),
 }));
@@ -24,7 +25,7 @@ import { rubatoCompanion } from "../../state/rubatoCompanion";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 
-import { RubatoTimelineWorkCard, RubatoWorkCard, useLaunchedThreadId } from "./RubatoWorkCard";
+import { RubatoTimelineWorkCard, RubatoWorkCard, useLaunchedThread } from "./RubatoWorkCard";
 
 const launch = {
   tool: "create" as const,
@@ -72,7 +73,7 @@ describe("finding the launched thread", () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     threads.set("E:shared", "one-thread");
     vi.mocked(rubatoCompanion.thread).mockClear();
-    function Card() { return <span>{useLaunchedThreadId("E" as never, "shared")}</span>; }
+    function Card() { return <span>{useLaunchedThread("E" as never, "shared")?.threadId}</span>; }
     const host = document.createElement("div");
     const root = createRoot(host);
     await act(async () => root.render(<><Card /><Card /></>));
@@ -85,7 +86,7 @@ describe("finding the launched thread", () => {
     threads.set("E:A", "thread-A");
     const seen: Array<string | null> = [];
     function Probe({ env, sessionId }: { env: string; sessionId: string }) {
-      seen.push(useLaunchedThreadId(env as never, sessionId));
+      seen.push(useLaunchedThread(env as never, sessionId)?.threadId ?? null);
       return null;
     }
     const host = document.createElement("div");
@@ -134,4 +135,30 @@ describe("the card in an ordinary thread's timeline", () => {
     const html = renderToStaticMarkup(<RubatoTimelineWorkCard projectedItem={projected} environmentId={"env" as never} />);
     expect(html).toBe("");
   });
+});
+
+
+it.each(["rubato-pi", "agy/agy-rubato-lead/neon"])("opens the %s peer from both a companion and regular timeline", async (model) => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const peer = { environmentId: "vm" as never, threadId: "mcp:launch:child" };
+  detail.item = null;
+  const sessionId = `peer:${model}`;
+  vi.mocked(rubatoCompanion.thread).mockResolvedValueOnce({ threadId: null, peer });
+  const projectedItem = { item: { type: "dynamic_tool", toolName: "session_create", status: "completed",
+    updatedAt: DateTime.nowUnsafe(), output: `Created "VM task" (${sessionId}) in /w.\n${JSON.stringify({ sessionId, model })}` },
+    sourceThreadId: "lead", sourceItemId: "launch" } as never;
+  try {
+    await act(async () => root.render(<>
+      <RubatoWorkCard launch={{ ...launch, sessionId, model }} environmentId={"mac" as never} />
+      <RubatoTimelineWorkCard projectedItem={projectedItem} environmentId={"mac" as never} />
+    </>));
+    expect(host.querySelectorAll("button")).toHaveLength(2);
+    for (const button of host.querySelectorAll("button")) {
+      navigate.mockClear();
+      act(() => button.click());
+      expect(navigate).toHaveBeenLastCalledWith({ to: "/$environmentId/$threadId", params: peer });
+    }
+  } finally { act(() => root.unmount()); }
 });

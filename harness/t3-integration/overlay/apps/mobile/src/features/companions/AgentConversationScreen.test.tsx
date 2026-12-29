@@ -17,10 +17,13 @@ const state = vi.hoisted(() => ({
   appBar: vi.fn(), thread: vi.fn(), cache: vi.fn(), fetch: vi.fn(), platform: "ios",
   nativeIcon: vi.fn(), focused: true, active: true, launches: vi.fn(), workList: vi.fn(), startPoll: vi.fn(), stopPoll: vi.fn(),
   theme: { "--color-foreground": "black", "--color-border": "white", "--color-primary": "rgb(23, 75, 119)" },
+  shells: [] as unknown[],
   sheet: null as SessionActivityParams | null,
   routes: [] as { name: string; params?: object }[],
   poll: vi.fn(), inset: 0, locale: "en", params: {} as AgentConversationParams,
 }));
+vi.mock("@effect/atom-react", () => ({ useAtomValue: () => state.shells }));
+vi.mock("../../state/threads", () => ({ environmentThreadShells: { quietThreadShellsAtom: {} } }));
 vi.mock("@react-navigation/native", () => ({
   useRoute: () => ({ params: state.sheet ?? state.params }),
   useIsFocused: () => state.focused,
@@ -222,6 +225,7 @@ beforeEach(() => {
   state.routes = [{ name: "RubatoAgentConversation", params: state.params }];
   state.platform = "ios";
   state.sheet = null;
+  state.shells = [];
   state.draft = " hello ";
   state.active = true;
   state.focused = true;
@@ -656,4 +660,15 @@ it("cancels transcript polling while the active agent conversation is background
   state.focused = true;
   act(render);
   expect(state.startPoll).toHaveBeenCalledTimes(2);
+});
+
+
+it.each(["openai-codex/gpt-6.2-sol", "agy/agy-rubato-lead/gemini-4-neon"])("opens a %s peer from a regular lead sheet as a thread, not a local subagent", async (model) => {
+  const params = { environmentId: "mac", threadId: "lead" };
+  state.shells = [{ id: "mcp:launch:peer", environmentId: "vm", delegatedFrom: params, modelSelection: { model },
+    title: "Remote work", runtime: { status: "running" }, latestRun: null, archivedAt: null, deletedAt: null }];
+  await renderSheet(params);
+  await click("Remote work");
+  expect(state.dispatch).toHaveBeenLastCalledWith({ type: "REPLACE", name: "Thread",
+    params: { environmentId: "vm", threadId: "mcp:launch:peer" } });
 });

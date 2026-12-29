@@ -1,5 +1,41 @@
 import * as DateTime from "effect/DateTime";
 
+export interface WorkTarget<E extends string = string> {
+  readonly environmentId: E;
+  readonly threadId: string;
+}
+
+export type WorkLookup<E extends string = string> = {
+  readonly threadId: string | null;
+  readonly peer?: WorkTarget<E> | null;
+};
+
+export function workTarget<E extends string>(environmentId: E, answer: WorkLookup<E>): WorkTarget<E> | null {
+  return answer.peer ?? (answer.threadId ? { environmentId, threadId: answer.threadId } : null);
+}
+
+interface DelegatedShell {
+  readonly id: string;
+  readonly environmentId: string;
+  readonly delegatedFrom?: WorkTarget | null | undefined;
+  readonly deletedAt?: string | null | undefined;
+  readonly settledOverride?: string | null | undefined;
+}
+
+/** Navigation hides delegates under their parents. Companion rooms have no parent row there. */
+export function delegatedCompanionWork<T extends DelegatedShell>(
+  shells: readonly T[], rooms: readonly (WorkTarget & { companionId: string })[],
+): HiddenCompanionWork<T>[] {
+  const work: HiddenCompanionWork<T>[] = [];
+  for (const thread of shells) {
+    const parent = thread.delegatedFrom;
+    if (!parent || parent.environmentId === thread.environmentId || thread.deletedAt || thread.settledOverride === "settled") continue;
+    const room = rooms.find((r) => r.environmentId === parent.environmentId && r.threadId === parent.threadId);
+    if (room) work.push({ thread, companionId: room.companionId, ownerEnvironmentId: room.environmentId });
+  }
+  return work;
+}
+
 export type CompanionThreadPlacement =
   | { readonly mode: "ordinary"; readonly companionId: string | null; readonly updatedAt?: number }
   | { readonly mode: "companion"; readonly companionId: string; readonly updatedAt?: number };
@@ -69,6 +105,7 @@ export interface CompanionWorkStore {
 export interface HiddenCompanionWork<T> {
   readonly thread: T;
   readonly companionId: string;
+  readonly ownerEnvironmentId?: string;
 }
 
 /**
@@ -143,7 +180,7 @@ export interface CompanionLeadOwner {
 }
 
 export interface CompanionLeadGroup<T, A> {
-  /** The companion, on the Mac its leads run on. */
+  /** The companion and the environment that owns its room. */
   readonly companion: CompanionLeadOwner & { readonly environmentId: string };
   /** Active leads first, then all non-dismissed idle leads within the TTL window. */
   readonly leads: readonly CompanionLead<T, A>[];
@@ -233,7 +270,7 @@ export function companionLeadGroups<T extends CompanionLeadShell, A>(
     string,
     { companionId: string; environmentId: string; active: CompanionLead<T, A>[]; idle: CompanionLead<T, A>[] }
   >();
-  for (const { thread, companionId } of work) {
+  for (const { thread, companionId, ownerEnvironmentId = thread.environmentId } of work) {
     if (thread.archivedAt !== null) continue;
     const agents = agentsOf(thread);
     const active = leadRunIsActive(thread) || agents.length > 0;
@@ -253,13 +290,13 @@ export function companionLeadGroups<T extends CompanionLeadShell, A>(
       active,
       activityAt: Number.isFinite(activityAt) ? activityAt : 0,
     };
-    const key = `${thread.environmentId}\u0000${companionId}`;
+    const key = `${ownerEnvironmentId}\u0000${companionId}`;
     const group = groups.get(key);
     if (group) (active ? group.active : group.idle).push(lead);
     else {
       groups.set(key, {
         companionId,
-        environmentId: thread.environmentId,
+        environmentId: ownerEnvironmentId,
         active: active ? [lead] : [],
         idle: active ? [] : [lead],
       });

@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { CommandId, ThreadId } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -9,7 +13,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
 import { EnvironmentAuth } from "./auth/EnvironmentAuth.ts";
 import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
-import { piSessionOfThread, rubatoBridge, threadOfPiSession } from "./provider/RubatoPiSessions.ts";
+import { appThreadOfSession, piSessionOfThread, rubatoBridge, threadOfPiSession } from "./provider/RubatoPiSessions.ts";
 import type { ProviderInstanceRegistry } from "./provider/ProviderInstanceRegistry.ts";
 import type { PiBridge } from "./provider/Drivers/RubatoPiDriver.ts";
 import { installTimeline, readTimeline, registerRoom } from "./RubatoCompanionTimeline.ts";
@@ -178,6 +182,19 @@ export const companionRoom = Effect.fn("RubatoCompanion.companionRoom")(function
   return threadId;
 });
 
+// A peer handle belongs to the initiating engine, not the peer's provider inventory.
+// Read the durable binding written by pi-server/remote-leads.mjs, including after restart.
+export async function peerThread(sessionId: string, env = process.env) {
+  const home = env.HOME || env.USERPROFILE || homedir();
+  const dir = env.RUBATO_PI_CODING_AGENT_DIR || env.SENPI_CODING_AGENT_DIR || env.PI_CODING_AGENT_DIR || env.RUBATO_PI_AGENT_DIR || "~/.rubato-pi/agent";
+  const root = dir === "~" ? home : /^~[\\/]/.test(dir) ? join(home, dir.slice(2)) : dir;
+  const records = JSON.parse(await readFile(join(root, "server", "remote-leads.json"), "utf8"));
+  const record = records?.[sessionId];
+  if (record?.sessionId !== sessionId || typeof record.environmentId !== "string" || !record.environmentId ||
+      typeof record.remoteThreadId !== "string" || !record.remoteThreadId) return null;
+  return { environmentId: record.environmentId, threadId: record.remoteThreadId };
+}
+
 /**
  * The `thread` action: which T3 thread shows a companion's Pi session (`{ sessionId }`), or null
  * while the app has not picked the session up yet. `current: true` marks the conversation the
@@ -192,7 +209,12 @@ const companionThread = Effect.fn("RubatoCompanion.companionThread")(function* <
       { error: { code: "invalid", message: "sessionId is missing." } },
       { status: 400 },
     );
-  const found = yield* threadOfPiSession(sessionId).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+  if (sessionId.startsWith("peer:")) {
+    const peer = yield* Effect.tryPromise(() => peerThread(sessionId)).pipe(Effect.orElseSucceed(() => null));
+    // Older clients must never interpret a remote id as a local room.
+    return HttpServerResponse.jsonUnsafe({ threadId: null, peer });
+  }
+  const found = yield* appThreadOfSession(sessionId).pipe(Effect.provideService(SqlClient.SqlClient, sql));
   const threadId = current === true ? yield* companionRoom(found, io) : found;
   return HttpServerResponse.jsonUnsafe({ threadId });
 }, Effect.orElseSucceed(() =>

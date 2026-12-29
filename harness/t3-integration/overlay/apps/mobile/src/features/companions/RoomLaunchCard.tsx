@@ -1,3 +1,4 @@
+import { workTarget, type WorkLookup } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Alert, Pressable, View } from "react-native";
@@ -19,12 +20,13 @@ export function useOpenRoomLead(environmentId: EnvironmentId) {
     busy.current = true;
     setOpening(true);
     try {
-      const { threadId } = await postRubato<{ threadId: string | null }>(
+      const answer = await postRubato<WorkLookup<EnvironmentId>>(
         environmentId, "/rubato/companion", "thread", { sessionId },
       );
-      if (threadId) {
+      const params = workTarget(environmentId, answer);
+      if (params) {
         onReady?.();
-        selectDetail({ name: "Thread", params: { environmentId, threadId } });
+        selectDetail({ name: "Thread", params });
       } else Alert.alert(gt`Thread isn’t ready yet`, gt`Try opening it again in a moment.`);
     } catch {
       Alert.alert(gt`Couldn’t open the thread`, gt`Check the connection to your Mac and try again.`);

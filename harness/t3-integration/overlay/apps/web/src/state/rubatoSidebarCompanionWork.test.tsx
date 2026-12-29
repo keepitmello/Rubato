@@ -4,7 +4,8 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import type { EnvironmentId } from "@t3tools/contracts";
 
-import { useSidebarCompanionWork } from "./rubatoSidebarCompanionWork";
+import { useStatusBoard, useStatusBoards } from "./rubatoStatusBoard";
+import { useHiddenCompanionWork, useSidebarCompanionWork } from "./rubatoSidebarCompanionWork";
 
 const fake = vi.hoisted(() => ({
   show: false,
@@ -45,6 +46,40 @@ it("hides work by default and shows it on request without adding rooms back to t
     expect(visible).toEqual(["personal"]);
   } finally {
     act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+
+it("keeps VM team requests and revisions separate from the companion machine", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const mac = "mac" as EnvironmentId;
+  const vm = "vm" as EnvironmentId;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const shell = { environmentId: vm, id: "mcp:launch:child", delegatedFrom: { environmentId: mac, threadId: "room" } };
+  fake.post.mockClear().mockImplementation(async (id, _route, _action, body) => ({
+    version: id, now: Date.now(), groups: [{ id: body.cwds[0] }],
+  }));
+  function Working() {
+    const work = useHiddenCompanionWork([shell, { ...shell, delegatedFrom: { environmentId: vm, threadId: "room" } }]);
+    const boards = useStatusBoards(new Map([[vm, ["/vm"]], [mac, ["/mac"]]]), false);
+    const panel = useStatusBoard(vm, ["/vm", "/other"], true);
+    return <span>{work.length}:{work[0]?.ownerEnvironmentId}:{work[0]?.thread.environmentId}:{boards.get(mac)?.version}:{panel?.version}</span>;
+  }
+  try {
+    await act(async () => root.render(<Working />));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(host.textContent).toBe("1:mac:vm:mac:vm");
+    expect(fake.post.mock.calls.map(([id, , , body]) => [id, body])).toEqual([
+      [vm, { cwds: ["/other", "/vm"] }], [mac, { cwds: ["/mac"] }],
+    ]);
+    await act(async () => vi.advanceTimersByTimeAsync(2_000));
+    expect(fake.post.mock.calls.slice(2).map(([id, , , body]) => [id, body.version])).toEqual([[vm, vm], [mac, mac]]);
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });

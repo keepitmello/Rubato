@@ -3,6 +3,7 @@ import {
   type CompanionThreadPlacements,
   type HiddenCompanionWork,
   hiddenCompanionWork,
+  delegatedCompanionWork,
   importedWorkSessionId,
   resolveCompanionThreadState,
   withoutCompanionWorkThreads,
@@ -312,6 +313,7 @@ export function useHiddenCompanionWork<T extends { readonly id: string; readonly
   allThreads: readonly T[],
 ): HiddenCompanionWork<T>[] {
   const store = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const primary = useReadyEnvironmentId();
   const { companions } = useRubatoCompanion();
   const show = useClientSettings((settings) => settings.rubatoShowCompanionLeads);
   const roomThreadIds = useMemo(
@@ -319,8 +321,14 @@ export function useHiddenCompanionWork<T extends { readonly id: string; readonly
     [companions],
   );
   return useMemo(
-    () => hiddenCompanionWork(allThreads, store, show, roomThreadIds as ReadonlySet<string>),
-    [allThreads, store, show, roomThreadIds],
+    () => {
+      const hidden = hiddenCompanionWork(allThreads, store, show, roomThreadIds as ReadonlySet<string>);
+      if (!primary) return hidden;
+      const rooms = companions.flatMap(({ id, threadId, conversationThreadIds }) =>
+        [threadId, ...(conversationThreadIds ?? [])].flatMap((room) => room ? [{ environmentId: primary, threadId: room, companionId: id }] : []));
+      return [...hidden, ...delegatedCompanionWork(allThreads, rooms)];
+    },
+    [allThreads, store, show, roomThreadIds, companions, primary],
   );
 }
 

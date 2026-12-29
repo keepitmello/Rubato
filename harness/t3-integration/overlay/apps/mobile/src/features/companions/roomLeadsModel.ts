@@ -1,9 +1,10 @@
+import { importedWorkSessionId, type WorkTarget } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 
 import type { RoomLaunch } from "./roomModel";
 
 type WorkThread = Pick<EnvironmentThreadShell, "archivedAt" | "deletedAt" | "settledOverride" | "updatedAt">
-  & { readonly id: string; readonly environmentId: string };
+  & { readonly id: string; readonly environmentId: string; readonly delegatedFrom?: WorkTarget | null | undefined };
 
 export function roomWorkSessions(launches: readonly RoomLaunch[]): ReadonlySet<string> {
   const sessions = new Set<string>();
@@ -16,13 +17,15 @@ export function roomWorkSessions(launches: readonly RoomLaunch[]): ReadonlySet<s
 /** The transcript tells us who launched it. Only the live thread list can tell us it still belongs here. */
 export function roomWorkThreads<T extends WorkThread>(
   threads: readonly T[], environmentId: string, sessions: ReadonlySet<string>, priority: (thread: T) => number,
+  roomThreadId?: string,
 ): T[] {
-  if (sessions.size === 0) return [];
   const rows: { thread: T; priority: number }[] = [];
   for (const thread of threads) {
-    if (thread.environmentId !== environmentId || thread.archivedAt !== null || thread.deletedAt !== null ||
-        thread.settledOverride === "settled" || !thread.id.startsWith("import:")) continue;
-    if (sessions.has(thread.id.slice(thread.id.lastIndexOf(":") + 1))) {
+    if (thread.archivedAt !== null || thread.deletedAt !== null ||
+        thread.settledOverride === "settled") continue;
+    const parent = thread.delegatedFrom;
+    if (thread.environmentId === environmentId ? sessions.has(importedWorkSessionId(thread.id) ?? "") :
+        parent?.environmentId === environmentId && parent.threadId === roomThreadId) {
       rows.push({ thread, priority: priority(thread) });
     }
   }

@@ -1,3 +1,4 @@
+import { workTarget } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
 import { retainEqual } from "../../state/rubatoRoomCache";
 // Segno's space: its conversation on the left, Segno on the right (companion-edits.mjs wraps the
@@ -932,9 +933,10 @@ function useOpenLead(environmentId: ReturnType<typeof useReadyEnvironmentId>) {
   return useCallback(
     async (sessionId: string) => {
       if (environmentId === null) return;
-      const { threadId } = await rubatoCompanion.thread(environmentId, sessionId).catch(() => ({ threadId: null }));
-      if (threadId === null) return;
-      await navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
+      const answer = await rubatoCompanion.thread(environmentId, sessionId).catch(() => ({ threadId: null }));
+      const params = workTarget(environmentId, answer);
+      if (!params) return;
+      await navigate({ to: "/$environmentId/$threadId", params });
     },
     [environmentId, navigate],
   );

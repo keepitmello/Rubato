@@ -1,3 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
+import { leadRunIsActive, leadSaid, type WorkTarget } from "@t3tools/shared/rubatoCompanionWorkThreads";
+import { environmentThreadShells } from "../../state/threads";
+import { roomWorkThreads } from "./roomLeadsModel";
 import { useAppActive } from "../../lib/appState";
 import { columnStyle } from "../../lib/rubatoResponsive";
 import { useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
@@ -304,25 +308,33 @@ function CacheControls({ environmentId, threadId, companionId, visible }: Sessio
   );
 }
 
-function CompanionWork({ params, visible }: { params: SessionActivityParams & { companionId: string }; visible: boolean }) {
+function useOpenWorkThread() {
   const navigation = useNavigation();
+  return (params: WorkTarget) => {
+    const detail = { name: "Thread" as const, params };
+    startOpeningDetail(detail);
+    navigateToConversation(navigation, detail, { fromSheet: true });
+  };
+}
+
+function CompanionWork({ params, visible }: { params: SessionActivityParams & { companionId: string }; visible: boolean }) {
+  const open = useOpenWorkThread();
   const { ids, launches } = useRoomLaunches(params.environmentId as EnvironmentId, params.companionId, params.threadId, visible, true, undefined, true);
   return <RoomWorkList visible={visible} environmentId={params.environmentId as EnvironmentId} sessions={ids}
-    launches={launches}
+    launches={launches} roomThreadId={params.threadId}
     companionId={params.companionId}
     header={<><ThreadContext {...params} /><CacheControls {...params} visible={visible} /></>}
-    onOpen={(threadId) => {
-      const detail = { name: "Thread" as const, params: { environmentId: params.environmentId, threadId } };
-      startOpeningDetail(detail);
-      navigateToConversation(navigation, detail, { fromSheet: true });
-    }} />;
+    onOpen={open} />;
 }
 
 function AgentWork({ params, visible }: { params: SessionActivityParams; visible: boolean }) {
   const snapshot = useSessionActivity(params.environmentId, params.threadId, params.cwd);
   const navigation = useNavigation();
+  const open = useOpenWorkThread();
+  const shells = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  const delegated = roomWorkThreads(shells, params.environmentId, new Set(), () => 0, params.threadId);
   const newest = [...(snapshot?.agents ?? [])].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
-  const rows = newest.map((agent) => {
+  const rows: WorkRow[] = newest.map((agent) => {
     const name = agent.label || agent.title || agent.memberName || l("에이전트", "Agent");
     const active = agentInProgress(agent);
     const model = agent.model || agent.modelLabel;
@@ -335,6 +347,16 @@ function AgentWork({ params, visible }: { params: SessionActivityParams; visible
       }, { fromSheet: true }),
     };
   });
+  for (const thread of delegated) {
+    const { id: threadId, environmentId } = thread;
+    const active = leadRunIsActive(thread);
+    rows.push({
+      id: JSON.stringify([environmentId, threadId]), name: thread.title, active,
+      model: thread.modelSelection.model, effort: undefined, report: leadSaid(thread) ?? undefined,
+      status: active ? "running" : thread.latestRun?.status,
+      open: () => open({ environmentId, threadId }),
+    });
+  }
   return <AgentWorkList rows={rows} loading={!snapshot} failed={snapshot?.failed === true}
     context={<ThreadContext {...params} />} controls={<CacheControls {...params} visible={visible} />} />;
 }

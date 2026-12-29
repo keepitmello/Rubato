@@ -118,33 +118,17 @@ const BADGE_POLL_MS = 5_000;
 const HIDDEN_POLL_MS = 15_000;
 
 interface Source {
-  readonly environmentId: EnvironmentId | null;
-  readonly cwds: ReadonlyArray<string>;
+  readonly folders: ReadonlyMap<EnvironmentId, readonly string[]>;
   readonly watching: boolean;
 }
 
 const sources = new Map<symbol, Source>();
 const listeners = new Set<() => void>();
-let board: StatusBoard | null = null;
+let boards: ReadonlyMap<EnvironmentId, StatusBoard> = new Map();
+const askedKeys = new Map<EnvironmentId, string>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let inFlight = false;
-let askedKey = "";
-
-function notify() {
-  for (const listener of listeners) listener();
-}
-
-function wanted(): { environmentId: EnvironmentId | null; cwds: string[]; watching: boolean } {
-  let environmentId: EnvironmentId | null = null;
-  const cwds = new Set<string>();
-  let watching = false;
-  for (const source of sources.values()) {
-    environmentId ??= source.environmentId;
-    for (const cwd of source.cwds) cwds.add(cwd);
-    watching ||= source.watching;
-  }
-  return { environmentId, cwds: [...cwds].toSorted(), watching };
-}
+let refresh = false;
 
 function schedule(delay: number) {
   if (timer !== null) clearTimeout(timer);
@@ -153,71 +137,68 @@ function schedule(delay: number) {
 
 async function poll() {
   timer = null;
-  if (inFlight) return;
-  const { environmentId, cwds, watching } = wanted();
-  if (sources.size === 0) return;
-  const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
-  const next = hidden ? HIDDEN_POLL_MS : watching ? WATCH_POLL_MS : BADGE_POLL_MS;
-  if (environmentId === null || cwds.length === 0) {
-    schedule(next);
-    return;
-  }
-  // The answer held is one environment's: another environment asks afresh, never "unchanged".
-  const key = `${environmentId}\n${cwds.join("\n")}`;
-  inFlight = true;
-  try {
-    const answer = await postRubato<Answer>(
-      environmentId,
-      ROUTE,
-      "read",
-      { cwds, ...(board && askedKey === key ? { version: board.version } : {}) },
-      "status board",
-    );
-    const clockOffset = Date.now() - answer.now;
-    if (answer.unchanged && board && askedKey === key) {
-      if (Math.abs(board.clockOffset - clockOffset) > 1_000) board = { ...board, clockOffset };
-    } else if (Array.isArray(answer.groups)) {
-      board = { version: answer.version, groups: answer.groups, clockOffset, environmentId };
-      askedKey = key;
+  if (inFlight) { refresh = true; return; }
+  const requested = new Map<EnvironmentId, Set<string>>();
+  let watching = false;
+  for (const source of sources.values()) {
+    watching ||= source.watching;
+    for (const [environmentId, folders] of source.folders) {
+      const paths = requested.get(environmentId) ?? new Set();
+      for (const folder of folders) paths.add(folder);
+      requested.set(environmentId, paths);
     }
-    notify();
-  } catch {
-    // The badge and page keep the last answer; the next poll tries again.
-  } finally {
-    inFlight = false;
-    schedule(next);
   }
+  inFlight = true;
+  await Promise.allSettled([...requested].map(async ([environmentId, paths]) => {
+    const cwds = [...paths].sort();
+    const key = JSON.stringify(cwds);
+    const board = boards.get(environmentId);
+    const answer = await postRubato<Answer>(environmentId, ROUTE, "read", {
+      cwds, ...(board && askedKeys.get(environmentId) === key ? { version: board.version } : {}),
+    }, "status board", AbortSignal.timeout(5_000));
+    const clockOffset = Date.now() - answer.now;
+    let next: StatusBoard;
+    if (answer.unchanged && board && askedKeys.get(environmentId) === key) {
+      if (Math.abs(board.clockOffset - clockOffset) <= 1_000) return;
+      next = { ...board, clockOffset };
+    } else if (Array.isArray(answer.groups)) {
+      next = { version: answer.version, groups: answer.groups, clockOffset, environmentId };
+      askedKeys.set(environmentId, key);
+    } else return;
+    boards = new Map(boards).set(environmentId, next);
+    for (const listener of listeners) listener();
+  }));
+  inFlight = false;
+  const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+  schedule(refresh ? 0 : hidden ? HIDDEN_POLL_MS : watching ? WATCH_POLL_MS : BADGE_POLL_MS);
+  refresh = false;
 }
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
-const read = () => board;
+const read = () => boards;
 
-/**
- * Registers the folders this reader shows and returns the latest board (null until the first
- * answer). `watching` asks for the faster poll.
- */
-export function useStatusBoard(
-  environmentId: EnvironmentId | null,
-  cwds: ReadonlyArray<string>,
-  watching: boolean,
-): StatusBoard | null {
-  const key = cwds.join("\n");
+/** Register a reader's folders without sharing paths, versions or session ids across machines. */
+export function useStatusBoards(folders: ReadonlyMap<EnvironmentId, readonly string[]>, watching: boolean) {
+  const key = JSON.stringify([...folders].filter(([, paths]) => paths.length));
   useEffect(() => {
-    // Nothing to read: a reader that is off asks for nothing and keeps no poll going.
-    if (environmentId === null || key === "") return;
+    if (key === "[]") return;
     const id = Symbol("status-board-source");
-    sources.set(id, { environmentId, cwds: key ? key.split("\n") : [], watching });
-    // A new folder or a faster reader is asked about now, not at the next tick.
+    sources.set(id, { folders: new Map(JSON.parse(key)), watching });
     schedule(0);
     return () => {
       sources.delete(id);
       if (sources.size === 0) schedule(0);
     };
-  }, [environmentId, key, watching]);
+  }, [key, watching]);
   return useSyncExternalStore(subscribe, read, read);
+}
+
+export function useStatusBoard(environmentId: EnvironmentId | null, cwds: readonly string[], watching: boolean) {
+  const answers = useStatusBoards(new Map(environmentId ? [[environmentId, cwds]] : []), watching);
+  return environmentId ? answers.get(environmentId) ?? null : null;
 }
 
 /** The board's nodes by id, for a reader that looks agents up (the Agents panel). */
