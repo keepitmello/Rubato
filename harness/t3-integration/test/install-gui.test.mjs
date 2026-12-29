@@ -546,6 +546,10 @@ else writeFileSync(process.argv[3] + '/.rubato-pi-overlay.json', JSON.stringify(
   put(path.join(t3, 'pnpm-lock.yaml'), 'lock');
   put(path.join(t3, 'node_modules/.bin/vp'), `#!/bin/sh
 [ "$1" = i ] && exit 0
+if [ "$*" = 'pack --out-dir dist-electron.rubato-next' ]; then
+  mkdir -p "$3" && echo "$REVISION" > "$3/main.cjs"
+  exit $?
+fi
 [ "$*" = 'build --outDir dist.rubato-next --emptyOutDir' ] || exit 1
 mkdir -p "$3" && echo "$REVISION" > "$3/index.html" && echo web >> "$HOME/builds"
 `, 0o755);
@@ -585,4 +589,20 @@ if (process.env.REVISION !== 'broken') writeFileSync(dir + '/client/index.html',
   assert.equal(readFileSync(bundle, 'utf8'), 'next');
   run('next', 0, '--apply');
   assert.equal(builds(), 3, 'failed build kept the previous stamp');
+  // The desktop launcher directs users to install.sh --apply --gui. Run that
+  // install step against the same headless checkout, not a fresh install.
+  for (const name of ['build-browser-secret', 'build-apple-speech', 'build-preview-annotation-css']) {
+    put(path.join(t3, 'apps/desktop/scripts', name + '.mjs'), '');
+  }
+  // Exercise the real top-level --gui option in dry-run mode, without installing
+  // unrelated engines or shell integrations, then apply the requested target.
+  put(path.join(root, 'bun'), '#!/bin/sh\necho 1.4.0\n', 0o755);
+  const installer = fileURLToPath(new URL('../../../install.sh', import.meta.url));
+  const plan = spawnSync('bash', [installer, '--gui'], {
+    encoding: 'utf8', env: { HOME: home, SHELL: '/bin/bash', PATH: `${root}:${process.env.PATH}`, RUBATO_NODE: process.execPath, RUBATO_HOST_OS: 'Linux' },
+  });
+  assert.equal(plan.status, 0, plan.stdout + plan.stderr);
+  assert.match(plan.stdout, /start-gui\.sh \(T3 electron\)/);
+  run('next', 0, '--apply', '--desktop');
+  assert.equal(readFileSync(path.join(t3, 'apps/desktop/dist-electron/main.cjs'), 'utf8').trim(), 'next');
 });
