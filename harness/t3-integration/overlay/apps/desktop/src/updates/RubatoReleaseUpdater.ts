@@ -434,6 +434,15 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
         state,
       };
     }
+    if (checking) {
+      // The cached release stays clickable during a feed check. Let its events settle before
+      // draining the engine: a feed error is not an installer error.
+      await checking;
+      if (state.downloadedVersion !== target) {
+        return { accepted: false, reason: "The ready release changed. Review it before installing.", state };
+      }
+      return install(source);
+    }
     // The poll keeps running: a check while installing returns at once, and after a refused or
     // failed install the next poll finds the release again.
     installing = true;

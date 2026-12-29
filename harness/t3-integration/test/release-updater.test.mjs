@@ -500,3 +500,34 @@ test('a newer fast patch disarms a previously downloaded NSIS, even during a ref
   assert.equal(fake.autoInstallOnAppQuit, false);
   assert.equal(calls.download, 1);
 });
+
+test('installing the cached release during an offline feed check does not recover the engine while quitting', async () => {
+  const { updater, fake, calls, events } = makeUpdater({
+    // Give the feed error time to arrive while an install would be draining running work.
+    prepare: async () => { await tick(); return { allowed: true }; },
+  });
+  updater.start();
+  await updater.check('startup');
+  fake.checkError = new Error('offline');
+  const poll = updater.check('poll');
+  assert.equal(updater.getState().phase, 'downloaded', 'Settings still offers the cached release');
+  const install = updater.install('manual');
+  await poll;
+  const result = await install;
+  assert.deepEqual({ accepted: result.accepted, phase: result.state.phase, events, quits: calls.quitAndInstall.length },
+    { accepted: true, phase: 'installing', events: ['prepare', 'record:0.1.48'], quits: 1 });
+});
+
+test('a click on the cached release never silently installs a different release found by an outstanding check', async () => {
+  const { updater, fake, calls, events } = makeUpdater();
+  updater.start();
+  await updater.check('startup');
+  fake.latest = '0.1.49';
+  const poll = updater.check('poll');
+  const install = updater.install('manual');
+  await poll;
+  const result = await install;
+  assert.deepEqual({ accepted: result.accepted, ready: updater.getState().downloadedVersion, events, quits: calls.quitAndInstall.length },
+    { accepted: false, ready: '0.1.49', events: [], quits: 0 });
+  assert.equal((await updater.install('manual')).accepted, true, 'the newly displayed release installs on the next click');
+});
