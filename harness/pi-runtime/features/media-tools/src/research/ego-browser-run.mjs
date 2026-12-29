@@ -68,13 +68,11 @@ export function buildEgoWorkerSystemPrompt(now = new Date(), taskSpaceName) {
 
 export function resolvePiCliPath(env = process.env) {
 	if (env.RUBATO_PI_BIN && existsSync(env.RUBATO_PI_BIN)) return env.RUBATO_PI_BIN;
-	const candidates = [
-		resolve(HERE, "../../../../../pi-server/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
-		resolve(HERE, "../../../../../pi-runtime/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
-		resolve(HERE, "../../../../../../node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
-		resolve(HERE, "../../../../../../../node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
-	];
-	for (const candidate of candidates) {
+	// Both pi/rubato-features and pi-runtime/features sit directly under the
+	// runtime that owns the patched, unbundled CLI. Prefer it to a sibling install.
+	const runtime = resolve(HERE, "../../../..");
+	for (const root of [runtime, resolve(runtime, "../pi-server"), resolve(runtime, "../.."), resolve(runtime, "../../..")]) {
+		const candidate = join(root, "node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
 		if (existsSync(candidate)) return candidate;
 	}
 	return null;

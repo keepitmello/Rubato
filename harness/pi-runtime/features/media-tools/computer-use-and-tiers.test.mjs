@@ -95,16 +95,14 @@ test("worker candidate resolution follows split defaults across subscription and
 			{ model: "anthropic/claude-haiku-5-5", effort: "high" },
 		]));
 
-		// API-only: DeepSeek + Google + xAI
+		// A Google API key alone does not register an AGY worker.
 		writeFileSync(authPath, JSON.stringify({ "b-ai": { key: "d1" }, google: { key: "g1" }, xai: { key: "x1" } }));
 		assert.deepEqual(byModel(resolveEgoCandidates({ tier: "main", env })), byModel([
 			{ model: "b-ai/deepseek-v4.1-flash", effort: null },
-			{ model: "google/gemini-4-hydrogen", effort: "high" },
 			{ model: "xai/grok-4.7", effort: "low" },
 		]));
 		assert.deepEqual(byModel(resolveComputerUseCandidates({ tier: "light", env })), byModel([
 			{ model: "b-ai/deepseek-v4.1-flash", effort: null },
-			{ model: "google/gemini-4-hydrogen", effort: "medium" },
 			{ model: "xai/grok-4.7", effort: "low" },
 		]));
 
@@ -351,13 +349,14 @@ test("prepareResearch passes quota pools into browser_agent (ego) and computer_u
 				{ label: "Neon", tier: 0, score: 92, out: false },
 			];
 			const egoSpread = await prepareResearch(BROWSER_AGENT, { prompt: "Spread check", tier: "main" }, dir, runSpread, { readPools: spreadPools });
-			assert.ok(egoSpread.args.includes("--model=agy/main/gemini-4-neon"));
+			// Legacy primary-account aliases in saved settings normalize before launch.
+			assert.ok(egoSpread.args.includes("--model=agy/gemini-4-neon"));
 			assert.ok(egoSpread.args.includes("--effort=medium"));
 			assert.ok(egoSpread.args.includes("--fallback-models=anthropic/claude-sonnet-5-5@high,openai-codex/gpt-6.2-sol@high"));
 
 			if (computerUseSupportedOnPlatform()) {
 				const cuaSpread = await prepareResearch(COMPUTER_USE, { prompt: "CUA spread", tier: "main" }, dir, runSpread, { readPools: spreadPools });
-				assert.ok(cuaSpread.args.includes("--model=agy/main/gemini-helium"));
+				assert.ok(cuaSpread.args.includes("--model=agy/gemini-helium"));
 				assert.ok(cuaSpread.args.includes("--effort=medium"));
 			}
 
@@ -390,7 +389,7 @@ test("prepareResearch passes quota pools into browser_agent (ego) and computer_u
 			const pickedModel = egoPriority.args.find((a) => a.startsWith("--model="));
 			assert.ok(
 				pickedModel === "--model=anthropic/claude-sonnet-5-5"
-				|| pickedModel === "--model=agy/main/gemini-4-neon"
+				|| pickedModel === "--model=agy/gemini-4-neon"
 				|| pickedModel === "--model=openai-codex/gpt-6.2-sol",
 				`unexpected model: ${pickedModel}`,
 			);

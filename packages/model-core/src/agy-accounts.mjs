@@ -3,6 +3,7 @@ import { accessSync, constants, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const CONFIG_MESSAGES = Object.freeze({
+  "authentication-required": "Antigravity could not use the child account's sign-in. Check the Antigravity login on the machine running this session.",
   "no-eligible-account": "No eligible Antigravity ACP account is configured. Enable an official rubato-lead account with an absolute binary path and personal OAuth in T3 settings; refusing to use ambient CLI login.",
   "invalid-settings": "Antigravity account settings are invalid JSON. Repair T3 settings.json before starting a child.",
 });

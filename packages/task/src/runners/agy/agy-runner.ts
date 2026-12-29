@@ -5,6 +5,7 @@ import { createServer } from "node:http"
 import path from "node:path"
 import { promisify } from "node:util"
 
+import { AgyAccountConfigurationError } from "@rubato/model-core"
 import type { ManagedChildEvent, ManagedChildHandle, ManagedChildListener, RunnerOutcome } from "../../manager/child-handle"
 import type { ManagedRunner, ManagedStartSpec } from "../../manager/types"
 import type { ChildAwaitedWake, ChildSetModelInput, ChildSetModelResult, ChildTurnFacts, TerminateOptions } from "../types"
@@ -879,7 +880,10 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       if (pending.timer !== undefined) clearTimeout(pending.timer)
       if (isRecord(parsed.error)) {
         const message = typeof parsed.error.message === "string" ? parsed.error.message : "ACP request failed"
-        pending.reject(new Error(message))
+        // Only a known ACP sign-in failure may cross the child-start boundary, never raw provider text.
+        pending.reject(pending.method === "session/new" && message === "Authentication required"
+          ? new AgyAccountConfigurationError("authentication-required")
+          : new Error(message))
       } else {
         // Consume in wire order: a notification can follow a response in the same stdout chunk.
         const result = parsed.result
@@ -1626,7 +1630,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         cause: error,
       })
     }
-    const cleanEnv = agyProfileEnv(minimalAgyEnv(env, home), profileArgs, env)
+    const cleanEnv = agyProfileEnv(minimalAgyEnv(env, home), profileArgs, env, platform)
     const isMember = isTeamMemberProcess(spec.memberEnv)
     const expectedAgent = isMember ? TEAMMATE_AGENT_NAME : WORKER_AGENT_NAME
     const overrideAgent = options.defaultAgent?.trim() || env.RUBATO_AGY_AGENT?.trim() || undefined

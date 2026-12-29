@@ -1919,7 +1919,11 @@ for (const terminal of ['end_turn', 'cancelled', 'rejected', 'permission race'])
     `);
     const manager = makeSessionManager();
     const handlers = {};
-    installModelGuideRuntime({ on: (name, fn) => { handlers[name] = fn; } }, { env: { HOME: root }, connected: new Set(['agy']) });
+    // A forwarded worker uses the peer's allocation. Exercise the local guide gate even on a VM.
+    await writeFile(path.join(root, 'cua-driver'), '', { mode: 0o700 });
+    installModelGuideRuntime({ on: (name, fn) => { handlers[name] = fn; } }, {
+      env: { HOME: root, PATH: root }, platform: 'darwin', connected: new Set(['agy']),
+    });
     const ctx = { sessionManager: manager };
     const gate = () => handlers.tool_call({ toolName: 'computer_use' }, ctx);
     handlers.agent_start({}, ctx);

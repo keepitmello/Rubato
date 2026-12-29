@@ -10,7 +10,7 @@ export type AgySettings = {
   readonly rubatoAccountNames?: Readonly<Record<string, string>>
 }
 export class AgyAccountConfigurationError extends Error {
-  constructor(code: "no-eligible-account" | "invalid-settings")
+  constructor(code: "no-eligible-account" | "invalid-settings" | "authentication-required")
   static publicMessage(error: unknown): string | undefined
 }
 export function parseAgySettings(raw: string): AgySettings

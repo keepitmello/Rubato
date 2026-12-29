@@ -3,7 +3,7 @@ import { findLocalAgySync, parseAgySettings, primaryAgyProfileArgs } from "../mo
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolveHarnessRoot } from "../harness-root.mjs";
 import { processIdentity, terminateTree } from "./desktop-process.mjs";
 import { readWorkerProgressSteps, workerError } from "./worker-control.mjs";
 import {
@@ -13,22 +13,11 @@ import {
 	resolveWorkerCandidates,
 } from "../../../session-link/agent-allocation.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const RUBATO_PROVIDER_OVERLAY_PATH = path.resolve(
-	HERE,
-	"..",
-	"..",
-	"..",
-	"..",
-	"..",
-	"rubato-pi",
-	"src",
-	"extensions",
-	"provider-overlay.mjs",
-);
-
-export function resolveRubatoProviderOverlayPath() {
-	return existsSync(RUBATO_PROVIDER_OVERLAY_PATH) ? RUBATO_PROVIDER_OVERLAY_PATH : null;
+export function resolveRubatoProviderOverlayPath(env = process.env) {
+	const harness = resolveHarnessRoot(undefined, env);
+	if (!harness) return null;
+	const overlay = path.join(harness, "rubato-pi/src/extensions/provider-overlay.mjs");
+	return existsSync(overlay) ? overlay : null;
 }
 
 export const AGY_PROVIDER_ID = "agy";

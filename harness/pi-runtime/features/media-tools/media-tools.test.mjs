@@ -183,6 +183,16 @@ test("staged stock SDK executes webfetch and look_at, and keeps the image tools 
 	assert.equal(mediaFiles.every((entry) => entry.path.startsWith("rubato-features/media-tools/")), true);
 
 	const stagedEntry = join(outputRoot, "rubato-features/media-tools/src/index.mjs");
+	await t.test("staged browser and desktop workers find the runtime CLI and provider overlay", async () => {
+		const entry = pathToFileURL(stagedEntry);
+		const { resolvePiCliPath } = await import(new URL("./research/ego-browser-run.mjs", entry));
+		const { resolveRubatoProviderOverlayPath } = await import(new URL("./research/worker-models.mjs", entry));
+		assert.equal(resolvePiCliPath({}), staged.runtime.patchableCliEntry);
+		assert.equal(resolvePiCliPath({ RUBATO_PI_BIN: stagedEntry }), stagedEntry);
+		const harness = dirname(runtimeRoot);
+		assert.equal(resolveRubatoProviderOverlayPath({ RUBATO_HARNESS: harness }),
+			join(harness, "rubato-pi/src/extensions/provider-overlay.mjs"));
+	});
 	for (const [packageName, version] of [
 		["undici", "8.10.0"],
 		["jsdom", "30.0.1"],

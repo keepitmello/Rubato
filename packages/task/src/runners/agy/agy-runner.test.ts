@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os"
 import path from "node:path"
 
+import { AgyAccountConfigurationError } from "@rubato/model-core"
 import { TeamModeConfigSchema } from "@rubato/team-core/config"
 import { sendMessage } from "@rubato/team-core/team-mailbox"
 import { buildCompletionDetails } from "../../completion/notification"
@@ -39,6 +40,7 @@ function makeFakeAgy(options: {
   failAgentList?: boolean
   omitAgentFirstCalls?: number
   rejectSelection?: boolean
+  sessionError?: string
   quota?: boolean
   mcpReadyDelayMs?: number
   steerEndsPrevious?: boolean
@@ -93,6 +95,8 @@ writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({
   SECRET: process.env.ANTHROPIC_API_KEY ?? null,
   MCP_READY_URL: process.env.RUBATO_AGY_MCP_READY_URL ?? null,
   FILE_TOKEN_STORAGE: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE ?? null,
+  ACP_FILE_STORAGE: process.env.AGY_ACP_FORCE_FILE_STORAGE ?? null,
+  SSH_CONNECTION: process.env.SSH_CONNECTION ?? null,
   TASK_MEMBER: process.env.RUBATO_TASK_MEMBER ?? null,
   AGY_MODEL: process.env.RUBATO_AGY_MODEL ?? null,
   PI_ROLE: process.env.RUBATO_PI_ROLE ?? null,
@@ -174,6 +178,10 @@ rl.on("line", (line) => {
         : { loadSession: true, sessionCapabilities: { resume: {}, load: {} } };
     send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities, agentInfo: { name: "agy", version: "1.6.4" } } });
   } else if (msg.method === "session/new") {
+    if (${!!options.sessionError}) {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: ${JSON.stringify(options.sessionError)} } });
+      return;
+    }
     send({
       jsonrpc: "2.0",
       id: msg.id,
@@ -1134,9 +1142,27 @@ describe("createAgyManagedRunner", () => {
     expect(fake.readEnv().FILE_TOKEN_STORAGE).toBe("1")
   })
 
+  test("a child sign-in failure is actionable without exposing arbitrary provider errors", async () => {
+    for (const sessionError of ["Authentication required", "Authentication required: private details"]) {
+      const fake = makeFakeAgy({ sessionError })
+      const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+      const error = await runner.start(makeSpec(fake.cwd)).catch(error => error)
+      expect(error.failure.kind).toBe("session-create-failed")
+      const reason = AgyAccountConfigurationError.publicMessage(error.failure.cause)
+      if (sessionError === "Authentication required") expect(reason).toContain("machine running this session")
+      else expect(reason).toBeUndefined()
+    }
+  })
+
   for (const member of [false, true]) {
-    for (const isolated of [false, true]) {
-      test(`catalog primary reaches the ${member ? "team member" : "Agent"} process (isolated=${isolated})`, async () => {
+    for (const { platform, display, isolated, fileLogin } of [
+      { platform: "linux", display: {}, isolated: false, fileLogin: true },
+      { platform: "linux", display: { DISPLAY: ":0" }, isolated: false, fileLogin: false },
+      { platform: "linux", display: { WAYLAND_DISPLAY: "wayland-0" }, isolated: false, fileLogin: false },
+      { platform: "darwin", display: {}, isolated: false, fileLogin: false },
+      { platform: "darwin", display: {}, isolated: true, fileLogin: true },
+    ] as const) {
+      test(`catalog primary reaches the ${member ? "team member" : "Agent"} process (${platform}, ${JSON.stringify(display)}, isolated=${isolated})`, async () => {
         const fake = makeFakeAgy()
         const stateDir = path.join(fake.home, ".rubato", "t3-home", "userdata")
         mkdirSync(stateDir, { recursive: true })
@@ -1152,7 +1178,7 @@ describe("createAgyManagedRunner", () => {
           "agy-rubato-lead": instance(isolated ? "work" : "루바토 리드", false),
           "agy-rubato-lead-sub": instance(isolated ? "default" : "코드스미스", true),
         } }))
-        const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+        const runner = createAgyManagedRunner({ platform, env: { HOME: fake.home, ...display }, findBinary: () => fake.binPath })
         const handle = await runner.start(makeSpec(fake.cwd, {
           taskId: "task-catalog-primary",
           ...(member ? { memberEnv: {
@@ -1170,7 +1196,9 @@ describe("createAgyManagedRunner", () => {
         expect(fake.readEnv().args).toEqual([
           "acp", ...profileArgs, "--sandbox", "--agent", member ? "rubato-teammate" : "rubato-agent",
         ])
-        expect(fake.readEnv().FILE_TOKEN_STORAGE).toBe(isolated ? "1" : null)
+        expect(fake.readEnv().FILE_TOKEN_STORAGE).toBe(fileLogin ? "1" : null)
+        expect(fake.readEnv().ACP_FILE_STORAGE).toBe(fileLogin ? "1" : null)
+        expect(Boolean(fake.readEnv().SSH_CONNECTION)).toBe(fileLogin)
         expect(fake.readEnv().PI_ROLE).toBe(member ? "owner" : "agent")
       })
     }
