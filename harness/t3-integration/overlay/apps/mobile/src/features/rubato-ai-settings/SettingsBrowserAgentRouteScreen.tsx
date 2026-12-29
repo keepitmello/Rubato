@@ -1,8 +1,9 @@
 // Settings › Browser agent: choose browser agent backend (ego (lite) vs Aside) on the paired Mac
 // via /rubato/browser-agent/*.
-import { useGT } from "gt-react-native";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { useGT, useLocale } from "gt-react-native";
 import { useCallback, useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -12,12 +13,15 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { RubatoModelsAllocationSections } from "../rubato-models/SettingsModelsRouteScreen";
+import { useRubatoSettingsCopy } from "../rubato-settings-shell/rubatoSettingsCopy";
 import { useSettingsEnvironmentMenu } from "../settings/components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { useSettingsEnvironmentFilter } from "../settings/settings-environment-filter";
 import {
   BROWSER_AGENT_BACKENDS,
+  browserBackendDescription,
   browserBackendLabel,
   fetchBrowserAgentStatus,
   hostPlatformLabel,
@@ -27,46 +31,19 @@ import {
   type BrowserAgentSettingsStatus,
 } from "./browserAgentApi";
 
-function HairlineDivider() {
-  return (
-    <View
-      className="ml-4 bg-border-subtle"
-      style={{ height: StyleSheet.hairlineWidth }}
-    />
-  );
-}
-
-function InstalledTag(props: { readonly installed: boolean }) {
-  const gt = useGT();
-  return (
-    <View
-      className={
-        props.installed
-          ? "self-start rounded-full bg-adaptive-emerald-500-a12-a16 px-2 py-0.5"
-          : "self-start rounded-full bg-subtle px-2 py-0.5"
-      }
-    >
-      <Text
-        textRole="caption"
-        className={
-          props.installed
-            ? "font-t3-medium text-adaptive-emerald-700-300"
-            : "font-t3-medium text-foreground-muted"
-        }
-      >
-        {props.installed ? gt`Installed` : gt`Not installed`}
-      </Text>
-    </View>
-  );
-}
-
 export function SettingsBrowserAgentRouteScreen() {
-  const gt = useGT();
-  const environmentMenu = useSettingsEnvironmentMenu();
-  const insets = useSafeAreaInsets();
   const { selectedTargets } = useSettingsEnvironmentFilter();
   const environmentId = selectedTargets[0]?.environmentId ?? null;
 
+  return <BrowserSettings key={environmentId} environmentId={environmentId} />;
+}
+
+function BrowserSettings({ environmentId }: { readonly environmentId: EnvironmentId | null }) {
+  const ko = useLocale().startsWith("ko");
+  const t = useRubatoSettingsCopy();
+  const gt = useGT();
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const insets = useSafeAreaInsets();
   const [status, setStatus] = useState<BrowserAgentSettingsStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -83,11 +60,9 @@ export function SettingsBrowserAgentRouteScreen() {
             setStatus(next);
             setError(null);
           },
-          (cause: unknown) => {
+          () => {
             if (signal?.aborted) return;
-            setError(
-              cause instanceof Error ? cause.message : gt`Failed to load browser agent settings`,
-            );
+            setError(gt`Failed to load browser agent settings`);
           },
         )
         .finally(() => {
@@ -107,7 +82,7 @@ export function SettingsBrowserAgentRouteScreen() {
 
   const chooseBackend = (backend: BrowserAgentBackend) => {
     if (environmentId === null || !status || saving) return;
-    if (status.effectiveBackend === backend || !isBrowserBackendSelectable(status, backend)) return;
+    if (status.backend === backend || !isBrowserBackendSelectable(status, backend)) return;
     setSaving(true);
     void updateBrowserAgentBackend(environmentId, backend)
       .then(
@@ -115,31 +90,14 @@ export function SettingsBrowserAgentRouteScreen() {
           setStatus(next);
           setError(null);
         },
-        (cause: unknown) => {
+        () => {
           Dialog.alert(
             gt`Failed to save browser agent settings`,
-            cause instanceof Error ? cause.message : gt`Try again in a moment.`,
+            gt`Try again in a moment.`,
           );
         },
       )
       .finally(() => setSaving(false));
-  };
-
-  const backendDescription = (
-    current: BrowserAgentSettingsStatus,
-    backend: BrowserAgentBackend,
-  ): string => {
-    if (backend === "ego") {
-      return current.installed.ego
-        ? gt`Runs locally with no extra account.`
-        : gt`Runs locally with no extra account. Not installed on this host yet.`;
-    }
-    if (!current.asideSupported) {
-      return gt`Not supported on this host.`;
-    }
-    return current.installed.aside
-      ? gt`Uses its built-in browser.`
-      : gt`Uses its built-in browser. Not installed on this host yet.`;
   };
 
   const platformLabel = (platform: string): string => {
@@ -187,13 +145,8 @@ export function SettingsBrowserAgentRouteScreen() {
           <>
             <SettingsSection
               title={gt`Browser engine`}
-              footer={
-                status.configError
-                  ? gt`Could not read the saved browser agent config, so the default backend is in use.`
-                  : status.effectiveBackend === "ego"
-                    ? gt`Set the Research and Browser & Computer Use pools in Settings › Models.`
-                    : gt`Aside uses its built-in browser; ego (lite) runs locally with no extra account.`
-              }
+              footer={ko ? "두 엔진 모두 자체 브라우저를 사용합니다." : "Both engines use their own browser."}
+              problem={status.configError ? gt`Could not read the saved browser agent config, so the default backend is in use.` : undefined}
             >
               {BROWSER_AGENT_BACKENDS.map((backend, index) => {
                 const selectable = isBrowserBackendSelectable(status, backend);
@@ -201,9 +154,8 @@ export function SettingsBrowserAgentRouteScreen() {
                   <ListChoiceRow
                     key={backend}
                     label={browserBackendLabel(backend)}
-                    description={backendDescription(status, backend)}
-                    meta={<InstalledTag installed={status.installed[backend]} />}
-                    selected={status.effectiveBackend === backend}
+                    description={t(browserBackendDescription(status, backend))}
+                    selected={status.backend === backend}
                     separated={index > 0}
                     disabled={saving || !selectable}
                     onPress={() => chooseBackend(backend)}
@@ -212,26 +164,13 @@ export function SettingsBrowserAgentRouteScreen() {
               })}
             </SettingsSection>
 
+            {status.backend === "ego" && !status.configError ? (
+              <RubatoModelsAllocationSections environmentId={environmentId} browserOnly />
+            ) : null}
             <SettingsSection title={gt`Host status`}>
               <ListRowLayout
                 label={gt`Platform`}
                 detail={platformLabel(status.platform)}
-              />
-              <HairlineDivider />
-              <ListRowLayout
-                label="ego (lite)"
-                detail={status.installed.ego ? gt`Installed` : gt`Not installed`}
-              />
-              <HairlineDivider />
-              <ListRowLayout
-                label="Aside"
-                detail={
-                  !status.asideSupported
-                    ? gt`Not supported`
-                    : status.installed.aside
-                      ? gt`Installed`
-                      : gt`Not installed`
-                }
               />
             </SettingsSection>
           </>

@@ -9,7 +9,7 @@ import {
   foldNeeds,
   insightLanguage,
   listedStores, projectStores,
-  memoryAddress,
+  memoryProjectLabel, memoryAddress,
   memorySearch,
   memorySearchFor,
   needsYou,
@@ -279,4 +279,14 @@ it("round trips proposal and companion dream links", () => {
   for (const url of [{ view: "proposals" }, { view: "segno", companion: "roo", settings: "dream" }]) {
     expect(memorySearchFor(memoryAddress(memorySearch(url)))).toEqual(url);
   }
+});
+
+
+it("names a shared store only when every root maps to an unambiguous project", () => {
+  const projects = [{ workspaceRoot: "/one", title: "One" }, { workspaceRoot: "/two", title: "Two" }];
+  const label = (roots: string[] | null) => memoryProjectLabel(store("shared.one", { shared: true, roots }), projects);
+  expect(label(["/one"])).toBe("One");
+  expect(label(["/one", "/two"])).toBe("One · Two");
+  expect(label(["/one", "/unknown"])).toBe("shared.one");
+  expect(label(null)).toBe("shared.one");
 });

@@ -388,44 +388,7 @@ function useRoomSize(
   return size;
 }
 
-/**
- * A room that hands over to another companion's room (Segno to Roo) unmounts and mounts in one
- * commit. The leaving room restores the list as usual and notes the choice it restored for one tick;
- * the arriving room takes that choice as its own "before" and folds the list again, instead of
- * reading the list as it stood a moment ago and then being undone by the restore.
- */
-let handedOver: { before: boolean } | null = null;
-
-/**
- * A companion's space starts with the thread list folded, so the stage gets that room; the rail stays and
- * the sidebar toggle still opens the list here. Leaving for any other route puts the list back as
- * it was when the person came in, so their choice for ordinary routes is never overwritten.
- */
-export function useThreadListFoldedHere() {
-  const { isMobile, open, setOpen } = useSidebar();
-  const latest = useRef({ open, setOpen });
-  latest.current = { open, setOpen };
-  useEffect(() => {
-    if (isMobile) return;
-    const before = handedOver ? handedOver.before : latest.current.open;
-    handedOver = null;
-    if (latest.current.open || before) void latest.current.setOpen(false);
-    return () => {
-      if (latest.current.open !== before) void latest.current.setOpen(before);
-      const note = { before };
-      handedOver = note;
-      setTimeout(() => {
-        if (handedOver === note) handedOver = null;
-      }, 0);
-    };
-  }, [isMobile]);
-}
-
-/**
- * Opens the thread list once Segno's space is gone (user 412eb407). Leaving puts the list back as
- * it was before the space folded it (useThreadListFoldedHere), so opening it any earlier would be
- * undone; call the returned function, then leave.
- */
+/** Open the project list only after returning to an ordinary route. */
 export function useOpenListAfterSegno(inSegno: boolean): () => void {
   const { setOpen } = useSidebar();
   const pending = useRef(false);
@@ -440,7 +403,6 @@ export function useOpenListAfterSegno(inSegno: boolean): () => void {
 }
 
 export function RubatoSegnoSpace({ children, companionId = "segno" }: { children: ReactNode; companionId?: string }) {
-  useThreadListFoldedHere();
   const environmentId = useReadyEnvironmentId();
   const choice = useRubatoCompanion().companions.find(item => item.id === companionId);
   const identity = { id: companionId, title: choice?.title ?? "Segno" };

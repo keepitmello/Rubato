@@ -377,7 +377,7 @@ export function RubatoCompanionPicture({
       {menuOpen ? (
         <PictureMenu
           title={name}
-          canTalk={companion.threadId !== null}
+          canTalk={companion.settings.enabled && companion.threadId !== null}
           onUpload={() => file.current?.click()}
           onPick={() => setPicking(true)}
           onDraw={onAskToDraw}

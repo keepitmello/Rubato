@@ -1,8 +1,8 @@
 // Settings > Projects before a project is chosen: the one place that adds,
 // orders and puts away projects for every surface that lists them
 // (sidebar/rubatoProjectOrder.ts, project-order-edits.mjs). Rows reorder by
-// drag (or the keyboard), − moves a project to the others, + brings one back,
-// the trash removes it from Rubato after a confirmation that names what is
+// drag (or the keyboard). Moving between lists preserves threads. Removing
+// a project from Rubato requires a confirmation that names what is
 // deleted (sidebar/rubatoRemoveProject.ts), Add project opens the command
 // palette's add flow, and a name opens that project's own settings.
 import {
@@ -26,8 +26,8 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   FolderPlusIcon,
   GripVerticalIcon,
-  MinusIcon,
-  PlusIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
   RotateCcwIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -64,6 +64,9 @@ export function useOpenRubatoProjectList() {
   );
 }
 
+// Show both actions by default, including on devices without hover.
+const actionVisibility = "[@media(hover:hover)_and_(pointer:fine)]:group-[:not(:hover):not(:focus-within)]/row:hidden";
+
 function ProjectListRow(props: {
   group: SidebarProjectSnapshot;
   listed: boolean;
@@ -79,7 +82,7 @@ function ProjectListRow(props: {
       ref={sortable.setNodeRef}
       data-rubato-project-row=""
       className={cn(
-        "group/row relative flex items-center gap-2 py-2 pr-3 pl-1.5 sm:pr-4",
+        "group/row relative flex flex-wrap items-center gap-2 py-(--rb-row-pad-y) pr-(--rb-card-inset) pl-1.5",
         sortable.isDragging && "z-10 rounded-lg bg-popover shadow-md",
       )}
       style={{ transform: CSS.Translate.toString(sortable.transform), transition: sortable.transition }}
@@ -124,25 +127,29 @@ function ProjectListRow(props: {
       </button>
       <RubatoProjectPresence group={props.group} manage />
       <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">{props.activity}</span>
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        aria-label={props.listed ? `Move ${name} to other projects` : `Add ${name} to my projects`}
-        title={props.listed ? "Move to other projects" : "Add to my projects"}
-        onClick={props.onToggleListed}
-      >
-        {props.listed ? <MinusIcon className="size-3.5" /> : <PlusIcon className="size-3.5" />}
-      </Button>
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        aria-label={`Remove ${name} from Rubato`}
-        title="Remove project from Rubato…"
-        className="text-muted-foreground hover:text-destructive"
-        onClick={props.onRemove}
-      >
-        <Trash2Icon className="size-3.5" />
-      </Button>
+      <div className="ml-auto flex max-w-full flex-wrap justify-end gap-1 @max-[38rem]:basis-full [@media(hover:hover)_and_(pointer:fine)]:group-[:not(:hover):not(:focus-within)]/row:basis-auto">
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-label={props.listed ? `Move ${name} to other projects` : `Move ${name} to my projects`}
+          onClick={props.onToggleListed}
+        >
+          {props.listed ? <ArrowDownIcon aria-hidden /> : <ArrowUpIcon aria-hidden />}
+          <span className={actionVisibility}>
+            {props.listed ? "Move to other projects" : "Move to my projects"}
+          </span>
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-label={`Remove ${name} from Rubato`}
+          className={cn(actionVisibility, "text-muted-foreground")}
+          onClick={props.onRemove}
+        >
+          <Trash2Icon aria-hidden />
+          <span>Remove project from Rubato</span>
+        </Button>
+      </div>
     </div>
   );
 }
@@ -216,20 +223,20 @@ export function RubatoProjectListSettings() {
               items={list.listed.map((group) => group.projectKey)}
               strategy={verticalListSortingStrategy}
             >
-              <div className="flex flex-col [&>*+*]:border-t [&>*+*]:border-border/50">
+              <div data-rubato-rows="" className="@container flex flex-col">
                 {list.listed.map((group) => row(group, true))}
               </div>
             </SortableContext>
           </DndContext>
         ) : (
           <p className="px-3 py-3 text-sm text-muted-foreground sm:px-4">
-            No projects here. Add one from other projects with +.
+            Move a project here from Other projects.
           </p>
         )}
       </SettingsSection>
       {list.quiet.length > 0 ? (
         <SettingsSection title="Other projects">
-          <div className="flex flex-col [&>*+*]:border-t [&>*+*]:border-border/50">
+          <div data-rubato-rows="" className="@container flex flex-col">
             {list.quiet.map((group) => row(group, false))}
           </div>
         </SettingsSection>

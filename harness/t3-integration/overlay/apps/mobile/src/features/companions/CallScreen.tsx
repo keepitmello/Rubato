@@ -181,12 +181,12 @@ export function CallScreen(props: { readonly current: CurrentCall; readonly comp
         <View className="w-full flex-1 justify-center gap-3">
           {theirs ? (
             <Text numberOfLines={short ? 1 : 5} className="text-center text-[21px] leading-[29px]" style={{ color: "#FFFFFF" }}>
-              {spokenText(theirs.text)}
+              {title} · {spokenText(theirs.text)}
             </Text>
           ) : null}
           {mine ? (
             <Text numberOfLines={short ? 1 : 2} className="text-center text-[15px] leading-[21px]" style={{ color: "rgba(255,255,255,0.65)" }}>
-              {spokenText(mine.text)}
+              {copy.callMe} · {spokenText(mine.text)}
             </Text>
           ) : null}
         </View>

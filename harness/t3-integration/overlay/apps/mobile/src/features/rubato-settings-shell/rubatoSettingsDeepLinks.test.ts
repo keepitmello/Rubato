@@ -81,6 +81,7 @@ describe("mobile Settings deep-link resolution", () => {
     ["settings/provider-accounts", "SettingsProviderAccounts", "SettingsRubatoProvidersRouteScreen"],
     ["settings/models", "SettingsModels", "SettingsModelsRouteScreen"],
     ["settings/memory", "SettingsMemory", "SettingsRubatoMemoryRouteScreen"],
+    ["settings/stats", "SettingsStats", "SettingsStatsRouteScreen"],
     ["settings/browser-agent", "SettingsBrowserAgent", "SettingsBrowserAgentRouteScreen"],
     ["settings/voice", "SettingsVoice", "SettingsRubatoVoiceRouteScreen"],
     ["settings/microphone", "SettingsVoice", "SettingsRubatoVoiceRouteScreen"],

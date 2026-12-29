@@ -1,6 +1,7 @@
 // The address owns the selection, including in-page deep links and browser history.
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useProjects } from "../../state/entities";
 import { useRubatoCompanion } from "../../state/rubatoCompanion";
 import { Input } from "../ui/input";
 import { cn } from "../../lib/utils";
@@ -21,7 +22,7 @@ import { useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { DreamView, ProposalsView } from "./RubatoMemoryDream";
 import {
   dreamGlance, isMemoryTopic, memoryAddress, memorySearch, memorySearchFor,
-  recordName, projectStores, type MemoryView,
+  recordName, memoryProjectLabel, projectStores, type MemoryView,
 } from "./RubatoMemoryPage.logic";
 import {
   ago, BackLink, InlineText, ListRow, Loading, MemoryList, MemorySection, Muted, namedInInterface,
@@ -40,6 +41,7 @@ export interface MemoryPageData extends ReturnType<typeof useDreamStatus>, Retur
   readonly reloadRecord: (id: string) => Promise<void>;
   readonly environmentId: EnvironmentId;
   readonly stores: readonly MemoryStoreSummary[] | null;
+  readonly projectLabel: (store: string) => string;
   readonly storesError: string | null;
   readonly memoryRoot: string | null;
   readonly user: UserMemoryView | null;
@@ -56,6 +58,7 @@ export interface MemoryPageData extends ReturnType<typeof useDreamStatus>, Retur
 }
 
 function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
+  const projects = useProjects().filter((project) => project.environmentId === environmentId);
   const [stores, setStores] = useState<MemoryStoreSummary[] | null>(null);
   const [storesError, setStoresError] = useState<string | null>(null);
   const [memoryRoot, setMemoryRoot] = useState<string | null>(null);
@@ -96,8 +99,8 @@ function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
       setStores(next.stores);
       setMemoryRoot(next.memoryRoot);
       setStoresError(null);
-    } catch (error) {
-      setStoresError(error instanceof Error ? error.message : String(error));
+    } catch {
+      setStoresError(uiText("Could not open this memory."));
     }
   }, [environmentId]);
   const reloadRecord = useCallback(async (id: string) => {
@@ -144,6 +147,10 @@ function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
   }, [dreaming, reloadStores, reloadStatus]);
 
   return {
+    projectLabel: (key) => {
+      const store = stores?.find((entry) => entry.store === key);
+      return store ? memoryProjectLabel(store, projects) : key;
+    },
     companions, companionsFailed, reloadCompanions, reloadUser,
     ...dreamStatus, ...dream, stores, storesError, memoryRoot, records, failedRecords, reloadRecord,
     user, setUser,
@@ -199,7 +206,6 @@ function MemoryPage({ environmentId }: { environmentId: EnvironmentId }) {
     <div data-rubato-memory-page="" className="@container/memory flex min-h-0 min-w-0 flex-1 text-[13px]">
       <div className="flex min-w-0 flex-1 flex-col @min-[710px]/memory:flex-row">
       <nav aria-label={uiText("Memory list")} className={cn(!searching && "flex-1 @min-[710px]/memory:flex-none", "min-h-0 w-full flex-col gap-3 border-e-[0.5px] border-[var(--rb-hairline)] bg-card/50 p-3 @min-[710px]/memory:flex @min-[710px]/memory:w-[236px] @min-[710px]/memory:shrink-0", detail && !searching ? "hidden" : "flex")}>
-        <h2 className="px-2 text-[15px] font-semibold">Memory</h2>
         <Input type="search" size="compact" aria-label={uiText("Search memory…")} placeholder={uiText("Search memory…")} value={query}
           onChange={(event) => { setQuery(event.target.value); toTop(); }} onKeyDown={(event) => {
             if (event.key === "Escape" && query) { event.preventDefault(); setQuery(""); }
@@ -219,7 +225,7 @@ function MemoryPage({ environmentId }: { environmentId: EnvironmentId }) {
           <div>
             <h3 className="px-2 pb-1 text-[11px] font-semibold text-muted-foreground">Projects</h3>
             {data.storesError ? <Button size="xs" variant="ghost" onClick={() => void data.reloadStores()}>Try again</Button> : null}
-            {projects.map((entry) => <RailItem key={entry.store} label={entry.store} count={entry.files} selected={view === "projects" && entry.store === (project?.store ?? projects[0]?.store) && !searching} onClick={() => openStore(entry.store)} />)}
+            {projects.map((entry) => <RailItem key={entry.store} label={data.projectLabel(entry.store)} count={entry.files} selected={view === "projects" && entry.store === (project?.store ?? projects[0]?.store) && !searching} onClick={() => openStore(entry.store)} />)}
           </div>
         </div>
         <div className={cn("border-t-[0.5px] border-[var(--rb-hairline)] pt-2", searching && "hidden @min-[710px]/memory:block")}>
@@ -323,7 +329,7 @@ function MemorySearchResults({ data, query, onGo }: { data: MemoryPageData; quer
           {results.hits.map((hit) => (
             <ListRow
               key={`${hit.store}/${hit.path}`}
-              trailing={hit.store === USER_STORE ? "Me" : <span translate="no">{hit.store}</span>}
+              trailing={hit.store === USER_STORE ? "Me" : <span translate="no">{data.projectLabel(hit.store)}</span>}
               onClick={() => (hit.store === USER_STORE ? onGo("me", { me: hit.path }) : onGo("projects", { project: { store: hit.store, file: hit.path } }))}
             >
               <RowTitle>

@@ -179,6 +179,14 @@ export function RubatoNotificationsSettings() {
             value={permission === "granted"}
             onValueChange={changePermission}
           />
+          <SettingsSwitchRow
+            icon="desktopcomputer"
+            label={l("데스크톱 사용 중 휴대폰 알림 끄기", "Mute while desktop is focused")}
+            subtitle={l("컴퓨터에서 Rubato를 사용하는 동안 휴대폰 알림을 보내지 않습니다.", "Skip phone alerts while Rubato is focused on your computer.")}
+            disabled={status === null}
+            value={status?.suppressMobileWhenDesktopFocused !== false}
+            onValueChange={changeMuteOnDesktopFocus}
+          />
         </SettingsSection>
         {Platform.OS === "ios" ? (
           <SettingsSection title={l("알림 소리", "Notification sounds")}>
@@ -244,14 +252,6 @@ export function RubatoNotificationsSettings() {
             disabled={status === null || !(preferences.threads || preferences.companionThreads)}
             value={status?.preview !== "generic"}
             onValueChange={changeShowNames}
-          />
-          <SettingsSwitchRow
-            icon="desktopcomputer"
-            label={l("데스크톱 사용 중 휴대폰 알림 끄기", "Mute while desktop is focused")}
-            subtitle={l("컴퓨터에서 Rubato를 사용하는 동안 휴대폰 알림을 보내지 않습니다.", "Skip phone alerts while Rubato is focused on your computer.")}
-            disabled={status === null}
-            value={status?.suppressMobileWhenDesktopFocused !== false}
-            onValueChange={changeMuteOnDesktopFocus}
           />
         </SettingsSection>
         {status?.telegram ? (

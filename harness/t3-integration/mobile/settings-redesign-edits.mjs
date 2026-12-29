@@ -49,10 +49,14 @@ export const mobileSettingsRedesignOverlays = [
   'apps/mobile/src/features/rubato-ai-settings/browserAgentApi.ts',
   'apps/mobile/src/features/rubato-ai-settings/browserAgentApi.test.ts',
   'apps/mobile/src/features/rubato-ai-settings/SettingsBrowserAgentRouteScreen.tsx',
+  'apps/mobile/src/features/rubato-ai-settings/SettingsBrowserAgentRouteScreen.test.tsx',
   'apps/mobile/src/features/rubato-ai-settings/voiceSettingsApi.ts',
   'apps/mobile/src/features/rubato-ai-settings/voiceSettingsApi.test.ts',
   'apps/mobile/src/features/rubato-ai-settings/SettingsRubatoVoiceRouteScreen.tsx',
   'apps/mobile/src/features/companions/CompanionNamesSettingsScreen.test.tsx',
+  'apps/mobile/src/features/rubato-stats/SettingsStatsRouteScreen.tsx',
+  'apps/mobile/src/features/rubato-stats/workTime.ts',
+  'apps/mobile/src/features/rubato-stats/workTime.test.ts',
   // Scheduled tasks & Memory (schedule-memory-owner)
   'apps/mobile/src/features/rubato-schedule/index.ts',
   'apps/mobile/src/features/rubato-schedule/scheduleTypes.ts',
@@ -78,7 +82,7 @@ export const mobileSettingsRedesignEdits = {
   'apps/mobile/src/features/settings/components/settings-page-targets.ts': [
     [
       '  "SettingsLanguage",\n',
-      '  "SettingsCompanions",\n  "SettingsModels",\n  "SettingsMemory",\n  "SettingsBrowserAgent",\n',
+      '  "SettingsCompanions",\n  "SettingsModels",\n  "SettingsStats",\n  "SettingsMemory",\n  "SettingsBrowserAgent",\n',
     ],
   ],
 
@@ -245,6 +249,7 @@ export const mobileSettingsRedesignEdits = {
         'import { SettingsBrowserAgentRouteScreen } from "./features/rubato-ai-settings/SettingsBrowserAgentRouteScreen";\n' +
         'import { SettingsRubatoVoiceRouteScreen } from "./features/rubato-ai-settings/SettingsRubatoVoiceRouteScreen";\n' +
         'import {\n  SettingsRubatoScheduleNewRouteScreen,\n  SettingsRubatoScheduleRouteScreen,\n} from "./features/rubato-schedule";\n' +
+        'import { SettingsStatsRouteScreen } from "./features/rubato-stats/SettingsStatsRouteScreen";\n' +
         'import { SettingsRubatoMemoryRouteScreen } from "./features/rubato-memory";\n' +
         'import {\n' +
         '  RubatoAdvancedSettingsRouteScreen,\n' +
@@ -258,7 +263,7 @@ export const mobileSettingsRedesignEdits = {
     ],
     [
       '  SettingsAbout: msg("About"),\n',
-      '  SettingsModels: msg("Models"),\n  SettingsMemory: msg("Memory"),\n  SettingsBrowserAgent: msg("Browser agent"),\n',
+      '  SettingsModels: msg("Models"),\n  SettingsStats: msg("Stats"),\n  SettingsMemory: msg("Memory"),\n  SettingsBrowserAgent: msg("Browser agent"),\n',
     ],
     [
       '  SettingsEnvironmentNewThreads: createNativeStackScreen({\n    screen: SettingsThreadsRouteScreen,\n',
@@ -302,7 +307,7 @@ export const mobileSettingsRedesignEdits = {
     ],
     [
       '  SettingsAbout: createNativeStackScreen({\n',
-      '  SettingsModels: createNativeStackScreen({\n    screen: SettingsModelsRouteScreen,\n    linking: "settings/models",\n    options: settingsPage(),\n  }),\n  SettingsMemory: createNativeStackScreen({\n    screen: SettingsRubatoMemoryRouteScreen,\n    linking: "settings/memory",\n    options: settingsPage(),\n  }),\n  SettingsBrowserAgent: createNativeStackScreen({\n    screen: SettingsBrowserAgentRouteScreen,\n    linking: "settings/browser-agent",\n    options: settingsPage(),\n  }),\n',
+      '  SettingsModels: createNativeStackScreen({\n    screen: SettingsModelsRouteScreen,\n    linking: "settings/models",\n    options: settingsPage(),\n  }),\n  SettingsStats: createNativeStackScreen({\n    screen: SettingsStatsRouteScreen,\n    linking: "settings/stats",\n    options: settingsPage(),\n  }),\n  SettingsMemory: createNativeStackScreen({\n    screen: SettingsRubatoMemoryRouteScreen,\n    linking: "settings/memory",\n    options: settingsPage(),\n  }),\n  SettingsBrowserAgent: createNativeStackScreen({\n    screen: SettingsBrowserAgentRouteScreen,\n    linking: "settings/browser-agent",\n    options: settingsPage(),\n  }),\n',
     ],
     [
       '  SettingsAppearance: createNativeStackScreen({\n    screen: SettingsAppearanceRouteScreen,\n',

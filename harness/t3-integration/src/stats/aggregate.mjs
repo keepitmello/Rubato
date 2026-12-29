@@ -103,6 +103,29 @@ export function unionIntervals(intervals) {
   return merged;
 }
 
+/** Device exports contain only non-overlapping UTC millisecond pairs, never session metadata. */
+export function workIntervals(summaries, now) {
+  const pairs = [];
+  for (const session of Object.values(summaries)) {
+    if (!session || isScratchFolder(session.cwd)) continue;
+    for (const [start, end] of session.work ?? []) {
+      const stop = Math.min(end, now);
+      if (start >= 0 && stop > start) pairs.push([start, stop]);
+    }
+  }
+  return unionIntervals(pairs);
+}
+
+/** Merge before splitting at midnight. The collecting host supplies one calendar for every device. */
+export function unifiedWorkTime(devices, now) {
+  const merged = unionIntervals(devices.flat());
+  const wall = secondsByDay(merged.map(([a, b]) => [a, Math.min(now, b)]), new Map());
+  const today = dayKey(now);
+  const start = Math.min(merged[0]?.[0] ?? now, addDays(now, 1 - PERIODS.month));
+  const daily = daysBetween(dayKey(start), today).map((day) => [day, wall.get(day) ?? 0]);
+  return { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, daily };
+}
+
 /**
  * Time the agents worked in the period, per day. `seconds` counts wall-clock time with at
  * least one session working; `agentSeconds` adds every session's time, so two sessions

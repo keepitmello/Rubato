@@ -17,6 +17,7 @@ export const RUBATO_HIDDEN_SETTINGS: ReadonlySet<string> = new Set([
   "review-guide-model",
   "review-guide-instructions",
   "project-order",
+  "agent-browser-access",
   "cli-command",
   "keep-running-in-tray",
 ]);

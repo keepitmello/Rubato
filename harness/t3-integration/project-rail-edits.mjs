@@ -42,6 +42,8 @@
 // The project window and the home tabs share one project list (sidebar/rubatoProjectList.ts),
 // whose order every other project list follows too (project-order-edits.mjs).
 export const projectRailOverlays = [
+  'apps/web/src/components/chat/RubatoSegnoSidebar.tsx',
+  'apps/web/src/components/settings/RubatoScheduleSettings.test.tsx',
   'apps/web/src/components/sidebar/rubatoProjectRail.logic.ts',
   'apps/web/src/components/sidebar/rubatoProjectRail.logic.test.ts',
   'apps/web/src/components/sidebar/rubatoProjectList.ts',
@@ -93,10 +95,10 @@ export const projectRailEdits = {
   ],
   'apps/web/src/components/AppSidebarLayout.tsx': [
     ['import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";\n',
-      'import { RubatoProjectRail, RUBATO_RAIL_TITLEBAR_STYLE } from "./sidebar/RubatoProjectRail";\nimport { useSectionScaleFactor } from "./sidebar/RubatoSectionScale";\n'],
+      'import { RubatoThreadSidebar, useThreadSidebarShown } from "./chat/RubatoSegnoSidebar";\nimport { RubatoProjectRail, RUBATO_RAIL_TITLEBAR_STYLE } from "./sidebar/RubatoProjectRail";\nimport { useSectionScaleFactor } from "./sidebar/RubatoSectionScale";\n'],
     [
       '  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);\n',
-      '  const railScale = useSectionScaleFactor("rail");\n  const railOffset = showSidebar && viewportWidth >= 768 ? Math.ceil(52 * railScale) : 0;\n  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth - railOffset, sidebarMinimumWidth);\n',
+      '  const showThreadSidebar = useThreadSidebarShown(showSidebar, viewportWidth);\n  const railScale = useSectionScaleFactor("rail");\n  const railOffset = showSidebar && viewportWidth >= 768 ? Math.ceil(52 * railScale) : 0;\n  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth - railOffset, sidebarMinimumWidth);\n',
       'replace',
     ],
     [
@@ -114,9 +116,11 @@ export const projectRailEdits = {
     ],
     [
       '            <Sidebar\n              side="left"\n',
-      '            <RubatoProjectRail />\n            <Sidebar\n              side="left"\n',
+      '            <RubatoProjectRail />\n            <RubatoThreadSidebar shown={showThreadSidebar}>\n            <Sidebar\n              side="left"\n',
       'replace',
     ],
+    ['            </Sidebar>\n', '            </Sidebar>\n            </RubatoThreadSidebar>\n', 'replace'],
+    ['        <SidebarControl showSidebar={showSidebar} />\n', '        <SidebarControl showSidebar={showThreadSidebar} />\n', 'replace'],
   ],
   // The rail carries Settings, Pull Requests and Usage; the footer row would
   // repeat them. Phones have no rail, so their sheet keeps the row.
@@ -134,6 +138,15 @@ export const projectRailEdits = {
     ['import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";\n',
       'import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";\nexport { isThreadWorking as isSidebarThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";\n',
       'replace'],
+  ],
+  'apps/web/src/components/chat/DraftHeroHeadline.tsx': [
+    ['import { InlineButton } from "../ui/button";\n', 'import { Button, InlineButton } from "../ui/button";\n', 'replace'],
+    ['            <InlineButton\n              tone="muted"\n', '            <Button variant="ghost" size="sm"\n', 'replace'],
+    ['          <T>or start without a project</T>\n', '          <T>Start without a project</T>\n', 'replace'],
+  ],
+  'apps/web/src/components/BranchToolbar.tsx': [
+    ['      {showGitControls ? (\n        <div className="contents @xl/composer-surface:hidden">\n',
+      '      {!isServerThread && !activeProject.isScratch && showGitControls && (\n        <span translate="no" title={activeProject.title} className="min-w-0 max-w-[25%] truncate font-medium text-foreground">{activeProject.title}</span>\n      )}\n      {showGitControls ? (\n        <div className="contents @xl/composer-surface:hidden">\n', 'replace'],
   ],
   'apps/web/src/components/ChatView.tsx': [
     ['import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";\n',

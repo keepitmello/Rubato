@@ -65,6 +65,7 @@ export function buildRubatoSettingsSections(
         page("SettingsThreads", "text.bubble", "Sessions & Threads"),
         page("SettingsScheduledTasks", "calendar.badge.clock", "Scheduled tasks"),
         page("SettingsMemory", "brain", "Memory"),
+        page("SettingsStats", "chart.bar.xaxis", "Stats"),
       ],
     },
     {

@@ -31,12 +31,21 @@ import { RubatoSidebarSectionsSettingsRows } from "./RubatoSidebarSectionsSettin
       `      <SettingsSection id="rubato-about" title={gt\`About\`}>
         <RubatoAboutSection />
       </SettingsSection>
-      <SettingsSection id="notifications" title={gt\`Notifications\`}>
-        <RubatoCompanionThreadNotifications />
-        <RubatoDesktopFocusNotifications />
+      <SettingsSection id="notifications" title="Notify me about">
         <NotificationSettings />
-        <RubatoNotificationSoundSettings />
 `, 'replace'],
+    ['        <SettingsRow\n          {...setting("in-app-notifications")}\n',
+      `        <RubatoCompanionThreadNotifications />
+      </SettingsSection>
+      <SettingsSection id="rubato-notification-devices" title="App and phone notifications">
+        <RubatoDesktopFocusNotifications />
+`],
+    ['      <SettingsSection id="sidebar" title={gt`Sidebar`}>\n',
+      `      <SettingsSection id="rubato-notification-sounds" title="Notification sounds">
+        <RubatoNotificationSoundSettings />
+      </SettingsSection>
+
+`],
     ['              aria-label={gt`Working section`}\n            />\n          }\n        />\n      </SettingsSection>\n',
       `              aria-label={gt\`Working section\`}
             />
@@ -54,7 +63,8 @@ import { RubatoSidebarSectionsSettingsRows } from "./RubatoSidebarSectionsSettin
     ['      chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,\n', reset(width), 'replace'],
     ['    ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled\n', dirty(sound)],
     ['      inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,\n', reset(sound)],
-    ['    ...(settings.enableAgentBrowserAccess !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess\n', dirty(meter)],
+    ['    ...(settings.enableAgentBrowserAccess !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess\n      ? [gt`Agent browser access`]\n      : []),\n', dirty(meter), 'replace'],
+    ['      enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,\n', '', 'replace'],
     ['      autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,\n', reset(meter)],
   ],
 };

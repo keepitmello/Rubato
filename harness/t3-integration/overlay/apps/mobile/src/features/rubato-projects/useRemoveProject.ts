@@ -3,13 +3,13 @@
 // then every checkout of the project goes with its threads and drafts. Files on disk stay.
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import { removalConfirmation } from "./projectListModel";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useCallback, useRef } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -34,6 +34,7 @@ export interface RemovableProject {
 /** Asks once, then removes every checkout of the project. `onRemoved` runs once it is gone. */
 export function useRemoveProject(onRemoved?: (project: RemovableProject) => void) {
   const gt = useGT();
+  const ko = useLocale().startsWith("ko");
   const m = useMessages();
   const threads = useThreadShells();
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
@@ -54,25 +55,13 @@ export function useRemoveProject(onRemoved?: (project: RemovableProject) => void
         return false;
       };
       if (!allowed()) return;
-      const plan = planProjectRemoval(
-        {
-          members,
-          groupMemberCount: members.length,
-          hasOtherMembers: false,
-          displayName: target.title,
-          threads,
-          unloadedThreadCount: readUnloadedThreadCount(members, threads),
-        },
-        m,
-      );
+      const unloadedThreadCount = readUnloadedThreadCount(members, threads);
       pending.current = true;
       const settle = () => {
         pending.current = false;
       };
       Dialog.confirm({
-        title: gt`Remove project`,
-        message: plan.confirmationMessage,
-        confirmText: gt`Remove project`,
+        ...removalConfirmation(target.title, members, threads, unloadedThreadCount, ko),
         destructive: true,
         onCancel: settle,
         onConfirm: () => {
@@ -113,6 +102,6 @@ export function useRemoveProject(onRemoved?: (project: RemovableProject) => void
         },
       });
     },
-    [deleteProject, gt, m, onRemoved, threads],
+    [deleteProject, gt, ko, m, onRemoved, threads],
   );
 }

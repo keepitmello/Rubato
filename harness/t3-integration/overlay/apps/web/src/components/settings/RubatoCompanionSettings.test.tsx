@@ -164,6 +164,10 @@ it("lists a single companion too, with its card in its own words and a way to ch
   await vi.waitFor(() => expect(host.textContent).toContain("겉은 늑대, 속은 강아지"));
   expect(host.querySelector("#rubato-companion-who h2")?.textContent).toBe("Who Segno is");
   expect(host.textContent).toContain("Calls you 하루");
+  const profile = host.querySelector<HTMLElement>("[data-rubato-companion-profile]")!;
+  expect(profile.textContent).toContain("Turn Segno on");
+  expect(button(profile, "Talk")).toBeTruthy();
+  expect(profile.nextElementSibling?.textContent).toContain("Conversation model");
   // Segno has no Telegram in its profile: no Telegram row, even while the product answers a status.
   await vi.waitFor(() => expect(host.querySelector("#rubato-companion-voice")).not.toBeNull());
   expect(host.querySelector("#rubato-companion-telegram")).toBeNull();
@@ -338,4 +342,15 @@ it("toggles automatic prompt update proposals under Advanced for product compani
   await act(async () => button(host.querySelector<HTMLElement>("[data-rubato-companion-advanced]")!, "Advanced")!.click());
   await vi.waitFor(() => expect(host.querySelector("#rubato-companion-piece-soul")).not.toBeNull());
   expect(host.querySelector("#rubato-companion-auto-prompt-updates")).toBeNull();
+});
+
+
+it("keeps the model visible but hides room actions and empty summaries while off", async () => {
+  fake.companions = [row("segno", "Segno", { settings: { ...settings, enabled: false } })];
+  const host = await mount();
+  await vi.waitFor(() => expect(host.textContent).toContain("Conversation model"));
+  expect(button(host, "Talk")).toBeUndefined();
+  expect(host.textContent).not.toContain("No summary yet.");
+  expect(host.querySelector("[data-rubato-inactive-row]")?.textContent).toContain("Full text");
+  expect(button(host, "Ask it to sum up")).toBeUndefined();
 });

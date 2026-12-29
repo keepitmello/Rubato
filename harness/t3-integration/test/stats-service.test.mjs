@@ -380,3 +380,19 @@ test('the HTTP handler answers summary over GET and POST and refuses the rest', 
   assert.equal((await handleStatsRequest(service, new Request('http://x/rubato/stats/summary', { method: 'POST', body: '{}' }))).status, 200);
   assert.equal((await handleStatsRequest(service, new Request('http://x/rubato/stats/summary', { method: 'PUT' }))).status, 405);
 });
+
+test('paired work-time exports exclude scratch sessions, merge overlap before midnight splits and never request stories', async () => {
+  const service = createStatsService({ now: () => NOW, scan: async () => ({ sessions: {
+    local: summarizeSession(sampleSession()),
+    scratch: summarizeSession([header(at(2, 9), '/tmp/bench'), user(at(2, 9), 'run'), assistant(at(2, 10))]),
+  }, speed: [] }), write: () => assert.fail('no story writes') });
+  const request = (action, body) => handleStatsRequest(service, new Request(`http://localhost/rubato/stats/${action}`, {
+    method: 'POST', body: JSON.stringify(body),
+  }));
+  const exported = await (await request('work-intervals', {})).json();
+  assert.deepEqual(exported, { intervals: [[at(1, 23, 1), at(1, 23, 20)], [at(0, 2), at(0, 2, 1)]] });
+  const { daily } = await (await request('work-time', { devices: [exported.intervals, [[at(1, 23, 10), at(0, 0, 10)]]] })).json();
+  assert.equal(daily.length, 30);
+  assert.deepEqual(daily.slice(-2), [[dayKey(at(1, 0)), 59 * 60], [dayKey(NOW), 11 * 60]]);
+  assert.equal((await request('work-time', { devices: [[[1, 0]]] })).status, 400);
+});

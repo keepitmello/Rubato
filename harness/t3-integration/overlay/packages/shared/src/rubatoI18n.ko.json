@@ -1,5 +1,35 @@
 {
   "exact": {
+    "Set up Rubato in a conversation": "대화로 Rubato 설정하기",
+    "Your agent sets up this computer and asks before importing your projects, skills or settings.": "에이전트가 이 컴퓨터를 설정하고 프로젝트, 스킬, 설정을 가져오기 전에 먼저 물어봅니다.",
+    "Start setup conversation": "설정 대화 시작하기",
+    "Start a project session or send a message to a companion at a time you choose.": "정해진 시간에 프로젝트에서 새 세션을 시작하거나 컴패니언에게 메시지를 보낼 수 있습니다.",
+    "No scheduled tasks yet": "아직 예약 작업이 없습니다",
+    "Turn on the companion to choose a model.": "모델을 선택하려면 먼저 컴패니언을 켜세요.",
+    "Who Segno is": "세뇨는 어떤 컴패니언인가요",
+    "What Segno knows about me": "세뇨가 아는 나",
+    "Task status": "작업 상태",
+    "Move to my projects": "내 프로젝트로 이동하기",
+    "Remove project from Rubato": "Rubato에서 제거하기",
+    "Move a project here from Other projects.": "다른 프로젝트에서 이 목록으로 프로젝트를 이동하세요.",
+    "Both engines use their own built-in browser.": "두 엔진 모두 자체 브라우저를 사용합니다.",
+    "Unsupported": "지원하지 않음",
+    "ego (lite) models": "ego (lite) 모델",
+    "Browsing": "탐색",
+    "You can change browsing settings in the desktop app.": "탐색 설정은 데스크톱 앱에서 변경할 수 있습니다.",
+    "App and phone notifications": "앱과 휴대폰 알림",
+    "Plays for companion messages. Default keeps the usual Mac chime and the iPhone system sound.": "컴패니언 메시지가 도착하면 재생됩니다. 기본값을 선택하면 Mac에서는 기존 알림음이, iPhone에서는 시스템 알림음이 울립니다.",
+    "Plays when a thread needs input or approval, or fails.": "스레드에 입력이나 승인이 필요하거나 작업이 실패하면 재생됩니다.",
+    "Add your own sounds to ~/Library/Sounds.": "직접 만든 소리는 ~/Library/Sounds에 추가하세요.",
+    "completion sound": "완료 소리",
+    "Play completion sound": "완료 소리 미리 듣기",
+    "Reset completion sound to default": "완료 소리 기본값으로 되돌리기",
+    "input sound": "입력 요청 소리",
+    "Play input sound": "입력 요청 소리 미리 듣기",
+    "Reset input sound to default": "입력 요청 소리 기본값으로 되돌리기",
+    "companion message sound": "컴패니언 메시지 소리",
+    "Play companion message sound": "컴패니언 메시지 소리 미리 듣기",
+    "Reset companion message sound to default": "컴패니언 메시지 소리 기본값으로 되돌리기",
     "This folder belongs to an archived project. Unarchive it in project settings.": "이 폴더는 보관된 프로젝트에 속합니다. 프로젝트 설정에서 보관을 해제하세요.",
     "1 item": "1건",
     "1 day": "1일",
@@ -5178,7 +5208,7 @@
     "Per-task models and reasoning effort when browser_agent runs on ego (lite). Auto picks defaults when left untouched.": "ego (lite)에서 브라우저 작업을 처리할 때 작업 단계별로 쓸 모델과 추론 강도입니다. 비워 두면 기본값이 자동으로 적용됩니다.",
     "Computer use models (macOS)": "컴퓨터 사용 모델 (macOS)",
     "Per-task models and reasoning effort for the isolated Cua Driver desktop worker. Auto picks defaults when left untouched.": "Cua Driver 데스크톱 에이전트가 작업 단계별로 쓸 모델과 추론 강도입니다. 비워 두면 기본값이 자동으로 적용됩니다.",
-    "Compare models": "모델 비교표",
+    "Compare models": "모델 비교표 보기",
     "Close comparison": "비교표 닫기",
     "Deep": "심층",
     "Visual": "시각",
@@ -8451,6 +8481,18 @@
     [
       "Move {0} down",
       "{0} 아래로 이동하기"
+    ],
+    [
+      "Move {0} to my projects",
+      "{0} 프로젝트를 내 프로젝트로 이동하기"
+    ],
+    [
+      "Who {0} is",
+      "{0}는 어떤 컴패니언인가요"
+    ],
+    [
+      "What {0} knows about me",
+      "{0}가 아는 나"
     ],
     [
       "Move {0} to other projects",

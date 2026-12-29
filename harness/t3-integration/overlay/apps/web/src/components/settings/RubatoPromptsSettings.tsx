@@ -194,11 +194,10 @@ export function RubatoPromptsSettingsPanel() {
       >
         <SettingsRow
           id="rubato-user-agents-editor"
-          title={ko ? "사용자 지침" : "User instructions"}
-          description={
+          title={
             <span className="flex flex-wrap items-center gap-2">
               <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{data.agents.path}</code>
-              <span>{textStats(agentsDraft, ko)}</span>
+              {agentsDraft.trim() || data.agents.exists ? <span>{textStats(agentsDraft, ko)}</span> : null}
             </span>
           }
           status={

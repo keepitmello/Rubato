@@ -388,8 +388,7 @@ export function RubatoOnboardingPage() {
     );
   };
 
-  return (
-    <SettingsPageContainer>
+  const assistant = (
       <RubatoSetupAssistant environmentId={environmentId} connected={models.connectedProviders}>
       <SettingsGroup>
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3">
@@ -680,6 +679,6 @@ export function RubatoOnboardingPage() {
         />
       </div>
       </RubatoSetupAssistant>
-    </SettingsPageContainer>
   );
+  return <SettingsPageContainer banner={assistant}>{null}</SettingsPageContainer>;
 }

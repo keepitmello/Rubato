@@ -101,7 +101,7 @@ export const RUBATO_SETTINGS_NAV_LABEL_OVERRIDES: Readonly<Partial<Record<Settin
   "/settings/appearance": msg("Display"),
   "/settings/sidebar": msg("Sidebar"),
   "/settings/notifications": msg("Notifications & Confirmations"),
-  "/settings/source-control": msg("Git & Worktrees"),
+  "/settings/source-control": msg({ context: "settings navigation item" })`Git & Worktrees`,
   "/settings/maintenance": msg("Advanced"),
 };
 

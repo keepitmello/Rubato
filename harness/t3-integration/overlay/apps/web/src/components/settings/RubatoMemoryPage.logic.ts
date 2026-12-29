@@ -11,6 +11,23 @@ import type {
 } from "../../state/rubatoMemory";
 import type { SegnoMemoryView } from "../../state/rubatoSegnoMemory";
 
+/** Never infer ownership from the store key, a parent directory or another machine. */
+export function memoryProjectLabel(
+  store: Pick<MemoryStoreSummary, "roots" | "store">,
+  projects: readonly { workspaceRoot: string; title: string }[],
+): string {
+  const roots = [...new Set(store.roots)];
+  if (!roots.length) return store.store;
+  const names: string[] = [];
+  for (const root of roots) {
+    const matches = projects.filter((project) => project.workspaceRoot === root);
+    if (matches.length !== 1 || !matches[0]?.title.trim()) return store.store;
+    names.push(matches[0].title);
+  }
+  if (new Set(names).size !== names.length) return store.store;
+  return names.join(" · ");
+}
+
 export type MemoryView = "home" | "me" | "projects" | "segno" | "dream" | "proposals";
 export const MEMORY_VIEWS: readonly MemoryView[] = ["home", "me", "projects", "segno", "dream", "proposals"];
 

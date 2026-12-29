@@ -29,7 +29,7 @@ vi.mock("../../components/ui/AppText", () => ({ AppText: host }));
 vi.mock("../../components/ui/GlassSurface", () => ({ GlassSurface: host }));
 vi.mock("./callStore", () => ({ callActions: {} }));
 vi.mock("./CompanionAvatar", () => ({ CompanionAvatar: () => null }));
-vi.mock("./copy", () => ({ copy: { connecting: "Connecting", listening: "Listening" } }));
+vi.mock("./copy", () => ({ copy: { callMe: "나", connecting: "Connecting", listening: "Listening" } }));
 
 const call: CurrentCall = {
   environmentId: "mac" as EnvironmentId, state: "listening", muted: false, speaker: false,
@@ -67,6 +67,20 @@ it.each([{ name: "screen", Surface: CallScreen }, { name: "pill", Surface: CallP
   } finally {
     act(() => root.unmount());
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["me", "companion"] as const)("labels a lone %s subtitle", (who) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    const current = { ...call, call: { ...call.call, title: "Roo" }, lines: [{ who, text: "안녕", at: 1 }] };
+    act(() => root.render(<CallScreen current={current} companion={null} />));
+    expect(container.textContent).toContain(who === "me" ? "나 · 안녕" : "Roo · 안녕");
+  } finally {
+    act(() => root.unmount());
     vi.unstubAllGlobals();
   }
 });

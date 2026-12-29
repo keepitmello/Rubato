@@ -41,17 +41,8 @@ export function browserBackendDescription(
   status: Pick<BrowserAgentSettingsStatus, "asideSupported" | "installed">,
   backend: BrowserAgentBackend,
 ): string {
-  if (backend === "ego") {
-    return status.installed.ego
-      ? "Runs locally with no extra account."
-      : "Runs locally with no extra account. Not installed on this host yet.";
-  }
-  if (!status.asideSupported) {
-    return "Not supported on this host.";
-  }
-  return status.installed.aside
-    ? "Uses its built-in browser."
-    : "Uses its built-in browser. Not installed on this host yet.";
+  if (!isBrowserBackendSelectable(status, backend)) return "Not supported";
+  return status.installed[backend] ? "Installed" : "Not installed";
 }
 
 export function hostPlatformLabel(platform: string): string {

@@ -5,6 +5,16 @@ export const mobileTailscaleOverlays = [];
 
 export const mobileTailscaleEdits = {
   'apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx': [
+    ['import { useMessages, T, useGT } from "gt-react-native";\n',
+      'import { useMessages, T, useGT, useLocale } from "gt-react-native";\n', 'replace'],
+    ['  const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =\n',
+      '  const pairingKo = useLocale().startsWith("ko");\n'],
+    ['          <PairingScanCard\n',
+      '          <Text textRole="footnote" className="px-4 text-foreground-muted">\n' +
+      '            {pairingKo ? "컴퓨터에서 QR 코드 열기: 설정 → 연결 및 기기 → 기기 추가하기" : "On your computer, open Settings → Connections & Devices → Add device."}\n' +
+      '          </Text>\n'],
+    ['  const hint = gt`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`;\n',
+      '  const hint = useLocale().startsWith("ko") ? "컴퓨터에 표시된 QR 코드를 스캔하세요." : "Scan the QR code on your computer.";\n', 'replace'],
     ['                placeholder="192.168.1.100:3773"\n',
       '                placeholder="desktop.tail1234.ts.net"\n', 'replace'],
     ['                  : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}\n            </Text>\n',

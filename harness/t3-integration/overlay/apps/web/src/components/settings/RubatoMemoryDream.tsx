@@ -538,7 +538,7 @@ function RunHistory({ data, stores, targets, onClose, onOpenStore, onTop }: Pick
         </ListRow>;
       })}
       {stores.map((store) => <ListRow key={store.store} onClick={() => { setSelected(store); onTop(); }}>
-        <span className="wrap-anywhere" translate="no">{store.store}</span>
+        <span className="wrap-anywhere" translate="no">{data.projectLabel(store.store)}</span>
         <Muted><Dots parts={[store.running ? "Running" : store.lastRun ? lastResult(store.lastRun.status) : "No dream has run yet",
           store.lastRun ? shortStamp(store.lastRun.finishedAt ?? store.lastRun.startedAt) : null]} /></Muted>
         {store.lastRun && lastResult(store.lastRun.status) === "Failed" && <>
@@ -564,7 +564,7 @@ function ProjectHistory({ data, store, onBack, onOpenStore, onTop }: Pick<ViewPr
   }, [data.environmentId, store.store]);
   if (!run) return <>
     <BackLink label="Run history" onClick={onBack} />
-    <MemoryHeader title={<span translate="no">{store.store}</span>} />
+    <MemoryHeader title={<span translate="no">{data.projectLabel(store.store)}</span>} />
     {failed ? <Quiet error>Could not read dream status</Quiet> : !runs ? <Loading /> : !runs.length ? <Quiet>No dream has run yet</Quiet> :
       <MemoryList>{runs.map((entry) => <ListRow key={entry.runId} onClick={() => { setRun(entry); onTop(); }} trailing={lastResult(entry.status)}>
         <span translate="no">{shortStamp(entry.finishedAt ?? entry.startedAt)}</span>
@@ -572,9 +572,9 @@ function ProjectHistory({ data, store, onBack, onOpenStore, onTop }: Pick<ViewPr
       </ListRow>)}</MemoryList>}
   </>;
   return <>
-    <BackLink label={<span translate="no">{store.store}</span>} onClick={() => { setRun(null); onTop(); }} />
+    <BackLink label={<span translate="no">{data.projectLabel(store.store)}</span>} onClick={() => { setRun(null); onTop(); }} />
     <RunView environmentId={data.environmentId} store={store} runId={run.runId} hero={(detail) => (
-      <DetailHero title={<span translate="no">{store.store}</span>}
+      <DetailHero title={<span translate="no">{data.projectLabel(store.store)}</span>}
         line={<Dots parts={[shortStamp(run.finishedAt ?? run.startedAt), lastResult(run.status), run.model ? { keep: run.model } : null]} />}
         note={store.roots?.[0] ? <span translate="no">{tildePath(store.roots[0], home)}</span> : undefined}
         actions={<DetailActions actions={[

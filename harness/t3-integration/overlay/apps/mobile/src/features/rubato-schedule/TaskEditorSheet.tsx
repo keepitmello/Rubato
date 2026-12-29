@@ -31,6 +31,7 @@ import {
   intervalPresetValue,
   scheduleModelChange,
   taskFormFromTask,
+  targetPreview,
   tildePath,
   validateTaskForm,
   WEEKDAYS,
@@ -86,8 +87,8 @@ export function TaskEditorSheet(props: {
   const ko = props.lang === "ko";
   const [picker, pick] = useState("");
   const [advanced, setAdvanced] = useState(false);
-  const [preview, setPreview] = useState<SchedulePreview | null>(null);
-  const [previewError, setPreviewError] = useState(false);
+  const [attempt, retry] = useState(0);
+  const [response, setResponse] = useState<{ key: string; value: ReturnType<typeof targetPreview> } | null>(null);
   const [conditionResult, report] = useState("");
   const [testing, setTesting] = useState(false);
   const id = props.environmentId;
@@ -106,28 +107,24 @@ export function TaskEditorSheet(props: {
   const again = props.task && !props.task.enabled && props.task.schedule.kind === "once" && props.task.lastRun;
   const moving = props.task && !again && id !== props.owner;
   const schedule = buildScheduleFromForm(form);
-  const scheduleKey = JSON.stringify(schedule);
+  const previewKey = JSON.stringify([id, schedule, list?.timeZone, props.lang, attempt]);
+  // Hide the previous result during render, before effects run or the debounce expires.
+  const preview = response?.key === previewKey ? response.value : undefined;
   useEffect(() => {
-    let active = true;
-    setPreview(null);
-    setPreviewError(false);
-    const timer = setTimeout(
-      () =>
-        void callScheduleAction<SchedulePreview>(id, "preview", { schedule }).then(
-          (result) => {
-            if (active) setPreview(result);
-          },
-          () => {
-            if (active) setPreviewError(true);
-          },
-        ),
-      250,
-    );
+    const controller = new AbortController();
+    setResponse(null);
+    const timer = setTimeout(() => {
+      void callScheduleAction<SchedulePreview>(id, "preview", { schedule }, { signal: controller.signal })
+        .then((result) => targetPreview(result, props.lang, list?.timeZone), () => null)
+        .then((value) => {
+          if (!controller.signal.aborted) setResponse({ key: previewKey, value });
+        });
+    }, 250);
     return () => {
-      active = false;
+      controller.abort();
       clearTimeout(timer);
     };
-  }, [id, scheduleKey]);
+  }, [previewKey]);
   const choice = (key: string, label: string, value: string) => (
     <Pressable
       accessibilityRole="button"
@@ -415,13 +412,13 @@ export function TaskEditorSheet(props: {
                       cwd: matching?.workspaceRoot ?? "",
                       ...scheduleInZone(
                         form,
-                        preview?.nextRunAt ?? props.task?.nextRunAt ?? null,
+                        preview?.nextRunAt ?? null,
                         list?.timeZone,
                         props.lists[m.environmentId]?.timeZone,
                       ),
                     });
                     setShowCustomCwd(false);
-                    setPreview(null);
+                    setResponse(null);
                     props.onMachine(m.environmentId);
                   }
                   pick("");
@@ -631,16 +628,23 @@ export function TaskEditorSheet(props: {
               ) : null}
             </View>
           )}
-          <Text textRole="footnote" className="px-4 py-3 text-foreground-muted tabular-nums">
-            {copy.fields.nextRun}　
-            {previewError
-              ? ko
-                ? "일정과 기기 연결을 확인하세요."
-                : "Check the schedule and connection."
-              : preview
-                ? dualTime(preview.nextRunAt, props.lang, preview.timeZone)
-                : "…"}
-          </Text>
+          <View className="gap-1 px-4 py-3">
+            <Text textRole="footnote" className="text-foreground-muted">
+              {copy.fields.nextRun} · {machine?.label ?? (ko ? "실행 기기" : "Target device")}
+            </Text>
+            {preview === null ? (
+              <>
+                <Text accessibilityRole="alert" textRole="footnote" className="text-danger-foreground">
+                  {ko ? "다음 실행 시각을 확인할 수 없습니다. 일정과 기기 연결을 확인하세요." : "Can’t confirm the next run. Check the schedule and connection."}
+                </Text>
+                <Pressable accessibilityRole="button" className="min-h-11 justify-center" onPress={() => retry(attempt + 1)}>
+                  <Text textRole="body" className="text-primary-text">{ko ? "다시 시도하기" : "Try again"}</Text>
+                </Pressable>
+              </>
+            ) : (
+              <Text textRole="body" className="tabular-nums">{preview?.label ?? (ko ? "확인 중…" : "Checking…")}</Text>
+            )}
+          </View>
         </SettingsSection>
         <Pressable
           accessibilityRole="button"

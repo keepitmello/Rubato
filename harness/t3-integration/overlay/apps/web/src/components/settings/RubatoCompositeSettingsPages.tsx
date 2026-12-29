@@ -2,6 +2,7 @@
 // into a 4-group cognitive layout without splitting upstream panel source files.
 import { useNavigate } from "@tanstack/react-router";
 
+import { isElectron } from "../../env";
 import { setRubatoOnboardingDismissed, useRubatoOnboardingDismissed } from "../../state/rubatoOnboarding";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -48,10 +49,16 @@ export function RubatoSessionsAndThreadsPage() {
 export function RubatoBrowserPage() {
   return (
     <SettingsPageContainer>
-      <RubatoBrowserAgentSettingsSection showModelControls={false} />
-      <RubatoSectionScope>
-        <BrowserSettingsPanel />
-      </RubatoSectionScope>
+      <RubatoBrowserAgentSettingsSection />
+      {isElectron ? (
+        <RubatoSectionScope exclude={["browser-agent-access"]}>
+          <BrowserSettingsPanel />
+        </RubatoSectionScope>
+      ) : (
+        <SettingsSection id="browser" title="Browsing">
+          <SettingsRow title="You can change browsing settings in the desktop app." />
+        </SettingsSection>
+      )}
     </SettingsPageContainer>
   );
 }
@@ -60,6 +67,7 @@ export { RubatoConnectionsAndDevicesPage } from "./RubatoConnectionsAndDevicesPa
 
 /** What the Sidebar tab shows instead of Display: General's sidebar section, the cards and the section sizes. */
 const SIDEBAR_SECTION_IDS = ["sidebar", "section-sizes"];
+const NOTIFICATION_SECTIONS = ["notifications", "rubato-notification-devices", "rubato-notification-sounds", "confirmations"];
 const SIDEBAR_ROW_IDS = ["sidebar-row-layout", "sidebar-material"];
 
 /**
@@ -74,7 +82,7 @@ export function RubatoDisplayAndSidebarPage() {
       <RubatoSectionScope exclude={SIDEBAR_SECTION_IDS} excludeRows={SIDEBAR_ROW_IDS}>
         <AppearanceSettingsPanel />
       </RubatoSectionScope>
-      <RubatoSectionScope exclude={["rubato-about", "notifications", "confirmations", ...SIDEBAR_SECTION_IDS]}>
+      <RubatoSectionScope exclude={["rubato-about", ...NOTIFICATION_SECTIONS, ...SIDEBAR_SECTION_IDS]}>
         <GeneralSettingsPanel />
       </RubatoSectionScope>
     </SettingsPageContainer>
@@ -106,7 +114,7 @@ export function RubatoSidebarSettingsPage() {
 export function RubatoNotificationsPage() {
   return (
     <SettingsPageContainer>
-      <RubatoSectionScope only={["notifications", "confirmations"]}>
+      <RubatoSectionScope only={NOTIFICATION_SECTIONS}>
         <GeneralSettingsPanel />
       </RubatoSectionScope>
     </SettingsPageContainer>

@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,6 +9,9 @@ import {
 } from "./rubatoSettingsSurface";
 import {
   SETTINGS_NAV_GROUPS,
+  SETTINGS_NAV_LABELS,
+  SETTINGS_SECTION_LABELS,
+  searchSettings,
   SETTINGS_SEARCH_ITEMS,
   type SettingsPath,
   type SettingsSearchItem,
@@ -21,6 +25,18 @@ const groupOf = (path: SettingsPath) =>
   SETTINGS_NAV_GROUPS.find((group) => group.paths.includes(path))?.paths;
 
 describe("Rubato on T3's settings", () => {
+  it("uses menu names for breadcrumbs and still finds the old section names", () => {
+    for (const [to, alias] of [
+      ["/settings/appearance", "Appearance"], ["/settings/threads", "Threads"],
+      ["/settings/connections", "Environments"], ["/settings/source-control", "Source control & issues"],
+      ["/settings/maintenance", "Maintenance"], ["/settings/notifications", "Notifications & Confirmations"],
+    ] as const) {
+      expect(mSource(SETTINGS_SECTION_LABELS[to])).toBe(mSource(SETTINGS_NAV_LABELS[to]));
+      const item = { id: "example", title: "Example", to };
+      expect(searchSettings(alias, [item])).toEqual([item]);
+    }
+  });
+
   it("hides rows T3 still has", () => {
     const rows = [...RUBATO_HIDDEN_SETTINGS].filter((id) => id !== "source-control-text-generation");
     expect(rows.filter((id) => byId(ITEMS, id) === undefined)).toEqual([]);
@@ -31,6 +47,8 @@ describe("Rubato on T3's settings", () => {
     expect(results.filter((item) => RUBATO_HIDDEN_SETTINGS.has(item.id)).map((item) => item.id)).toEqual([
       "project-order",
     ]);
+    expect(byId(results, "agent-browser-access")).toBeUndefined();
+    expect(byId(results, "rubato-browser-agent")).toBeDefined();
     expect(byId(ITEMS, "scheduled-tasks")).toBeDefined();
     expect(byId(results, "scheduled-tasks")).toBeUndefined();
     expect(byId(results, "rubato-scheduled-tasks")).toBeDefined();

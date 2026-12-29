@@ -21,7 +21,7 @@ vi.mock("../../state/server", async () => {
     models: state.providers.map(slug => ({ slug })),
   }]) } };
 });
-vi.mock("../../state/entities", () => ({ useThreadShells: () => state.threads }));
+vi.mock("../../state/entities", () => ({ useVisibleThreadShells: () => state.threads }));
 vi.mock("../../state/threads", () => ({ threadEnvironment: { startTurn: state.send } }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { openScratch: state.scratch } }));
 vi.mock("../../state/use-orchestration-command", () => ({ useOrchestrationCommand: (fn: unknown) => fn }));
@@ -106,6 +106,9 @@ it("keeps both manual sections folded and does not mount or scan the picker unti
   await using screen = await render(
     <RubatoSetupAssistant environmentId={env} connected={["agy"]}><p>설정 상세</p></RubatoSetupAssistant>,
   );
+  expect(screen.container.textContent).toContain("대화로 Rubato 설정하기");
+  expect(screen.container.textContent).toContain("가져오기 전에 먼저 물어봅니다");
+  expect(screen.container.querySelector('[data-onboarding-action="start"]')?.textContent).toContain("설정 대화 시작하기");
   expect(screen.container.textContent).not.toContain("설정 상세");
   expect(state.scan).not.toHaveBeenCalled();
   expect(state.send).not.toHaveBeenCalled();

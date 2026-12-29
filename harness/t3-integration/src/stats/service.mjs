@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { resolveSpeedIndexAgentDir } from '../../../rubato-pi/src/speed-index-store.mjs';
 import { loadTitleModels } from '../../../pi-runtime/features/session-title/session-title.mjs';
-import { aggregateStats } from './aggregate.mjs';
+import { aggregateStats, unifiedWorkTime, workIntervals } from './aggregate.mjs';
 import { fallbackStory } from './episodes.mjs';
 import { createStoryWriter, readThinking, runPrint, stockEngineLaunch } from './stories.mjs';
 import { isAgyModelId } from '../../../../packages/model-core/src/agy-acp-run.mjs';
@@ -156,6 +156,21 @@ export function createStatsService(options = {}) {
   return {
     agentDir,
     async handle(action, input = {}) {
+      // Collect work-intervals from each paired server, then POST { devices: [pairs, ...] }
+      // to work-time on one of them. No story generation, remote URLs or credentials.
+      if (action === 'work-intervals') {
+        await scan();
+        return { intervals: workIntervals(lastScan.sessions, now()) };
+      }
+      if (action === 'work-time') {
+        const devices = input?.devices;
+        if (!Array.isArray(devices) || !devices.length || !devices.every((device) =>
+          Array.isArray(device) && device.every((pair) => Array.isArray(pair) && pair.length === 2 &&
+            pair.every(Number.isSafeInteger) && pair[0] >= 0 && pair[1] > pair[0]))) {
+          throw new StatsRequestError(400, 'invalid-intervals', 'Expected arrays of work intervals.');
+        }
+        return unifiedWorkTime(devices, now());
+      }
       if (action === 'warm') {
         // Read the logs ahead of the first visit; no model calls happen here.
         scan().catch(() => {});

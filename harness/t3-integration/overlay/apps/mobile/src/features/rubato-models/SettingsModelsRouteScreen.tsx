@@ -2,7 +2,7 @@
 // role-based agent model allocation (/rubato/models/*) plus title/summary model & language
 // (/rubato/memory/{title-models,config}). Prompts settings are intentionally excluded.
 import { AuthSettingsWriteScope, type EnvironmentId, type ServerSettingsPatch } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -780,7 +780,9 @@ function TitleModelsEditorSheet(props: {
   );
 }
 
-function RubatoModelsAllocationSections(props: { readonly environmentId: EnvironmentId }) {
+export function RubatoModelsAllocationSections(props: { readonly environmentId: EnvironmentId; readonly browserOnly?: boolean }) {
+  const browserOnly = props.browserOnly === true;
+  const ko = useLocale().startsWith("ko");
   const gt = useGT();
   const { seatName, poolDescription, updateImpactText, languageText } = useModelLabels();
   const { environmentId } = props;
@@ -817,11 +819,9 @@ function RubatoModelsAllocationSections(props: { readonly environmentId: Environ
           setStored(next.stored ?? EMPTY_ALLOCATION);
           setAllocationError(null);
         },
-        (error: unknown) => {
+        () => {
           if (signal?.aborted) return;
-          setAllocationError(
-            error instanceof Error ? error.message : gt`Could not load model assignments`,
-          );
+          setAllocationError(gt`Could not load model assignments`);
         },
       );
     },
@@ -855,9 +855,9 @@ function RubatoModelsAllocationSections(props: { readonly environmentId: Environ
     setTitleStatus(null);
     setTitleError(null);
     loadAllocation(controller.signal);
-    loadTitles(controller.signal);
+    if (!browserOnly) loadTitles(controller.signal);
     return () => controller.abort();
-  }, [loadAllocation, loadTitles]);
+  }, [browserOnly, loadAllocation, loadTitles]);
 
   const saveAllocation = (next: Allocation) => {
     const previous = stored;
@@ -870,11 +870,11 @@ function RubatoModelsAllocationSections(props: { readonly environmentId: Environ
           setStored(saved.stored ?? EMPTY_ALLOCATION);
           setAllocationError(null);
         },
-        (error: unknown) => {
+        () => {
           setStored(previous);
           Dialog.alert(
             gt`Could not save model assignments`,
-            error instanceof Error ? error.message : gt`Check your connection and try again.`,
+            gt`Check your connection and try again.`,
           );
         },
       )
@@ -993,7 +993,7 @@ function RubatoModelsAllocationSections(props: { readonly environmentId: Environ
 
   return (
     <>
-      {allocationStatus?.defaultsUpdate?.available ? (
+      {!browserOnly && allocationStatus?.defaultsUpdate?.available ? (
         <SettingsSection title={gt`New recommended defaults available`}>
           <View className="gap-3 px-4 py-3">
             {allocationStatus.defaultsUpdate.summary ? (
@@ -1025,7 +1025,7 @@ function RubatoModelsAllocationSections(props: { readonly environmentId: Environ
       ) : null}
 
       <SettingsSection
-        title={gt`Agent allocation`}
+        title={browserOnly ? ko ? "ego (lite) 모델" : "ego (lite) models" : gt`Agent allocation`}
         footer={
           allocationStatus?.configError
             ? gt`Could not load saved model assignments, so defaults are in use. Saving here creates a new file.`
@@ -1053,21 +1053,14 @@ function RubatoModelsAllocationSections(props: { readonly environmentId: Environ
           </View>
         ) : (
           <>
-            <ListToggleRow
-              label={gt`Consider quota when picking models`}
-              description={gt`Off by default to balance usage evenly. Turn on to prefer models with more quota left.`}
-              value={stored.considerQuota === true}
-              disabled={allocationBusy}
-              onValueChange={(considerQuota) => void saveAllocation({ ...stored, considerQuota })}
-            />
-            {POOL_SEAT_IDS.map((seatId) => {
+            {POOL_SEAT_IDS.filter((seat) => !browserOnly || seat === "workerMain" || seat === "workerLight").map((seatId, index) => {
               const effective = seatLists(stored, availableDefaults, seatId);
               return (
                 <View key={seatId}>
-                  <HairlineDivider />
+                  {index > 0 ? <HairlineDivider /> : null}
                   <ListRow
                     label={seatName(seatId)}
-                    description={poolDescription(seatId)}
+                    description={browserOnly ? undefined : poolDescription(seatId)}
                     detail={seatSummary(effective, nameOf) || gt`None`}
                     disabled={allocationBusy}
                     onPress={() => setEditingSeat(seatId)}
@@ -1075,33 +1068,45 @@ function RubatoModelsAllocationSections(props: { readonly environmentId: Environ
                 </View>
               );
             })}
-            <HairlineDivider />
-            <ListRow
-              label={gt`Exception rules`}
-              detail={rulesSummaryText}
-              disabled={allocationBusy}
-              onPress={() => setRulesOpen(true)}
-            />
-            {allocationStatus.hasCustomSeats && !allocationStatus.defaultsUpdate?.available ? (
+            {!browserOnly ? (
               <>
                 <HairlineDivider />
-                <Pressable
-                  accessibilityRole="button"
+                <ListToggleRow
+                  label={gt`Consider quota when picking models`}
+                  description={gt`Off by default to balance usage evenly. Turn on to prefer models with more quota left.`}
+                  value={stored.considerQuota === true}
                   disabled={allocationBusy}
-                  onPress={() => void handleAdoptDefaults()}
-                  className="px-4 py-3.5 active:opacity-70"
-                >
-                  <Text textRole="body" className="text-center font-t3-medium text-primary-text">
-                    {gt`Reset to defaults`}
-                  </Text>
-                </Pressable>
+                  onValueChange={(considerQuota) => void saveAllocation({ ...stored, considerQuota })}
+                />
+                <HairlineDivider />
+                <ListRow
+                  label={gt`Exception rules`}
+                  detail={rulesSummaryText}
+                  disabled={allocationBusy}
+                  onPress={() => setRulesOpen(true)}
+                />
+                {allocationStatus.hasCustomSeats && !allocationStatus.defaultsUpdate?.available ? (
+                  <>
+                    <HairlineDivider />
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={allocationBusy}
+                      onPress={() => void handleAdoptDefaults()}
+                      className="px-4 py-3.5 active:opacity-70"
+                    >
+                      <Text textRole="body" className="text-center font-t3-medium text-primary-text">
+                        {gt`Reset to defaults`}
+                      </Text>
+                    </Pressable>
+                  </>
+                ) : null}
               </>
             ) : null}
           </>
         )}
       </SettingsSection>
 
-      {stored ? (
+      {!browserOnly && stored ? (
         <SettingsSection
           title={gt`Model notes`}
           footer={gt`Tell Rubato your model preferences in chat (including role or task rules) and they collect here.`}
@@ -1145,46 +1150,48 @@ function RubatoModelsAllocationSections(props: { readonly environmentId: Environ
         </SettingsSection>
       ) : null}
 
-      <SettingsSection title={gt`Titles and summaries`}>
-        {titleError ? (
-          <View className="gap-2 px-4 py-3">
-            <Text textRole="footnote" className="text-danger-foreground">
-              {titleError}
-            </Text>
-            <Button
-              size="compact"
-              tone="secondary"
-              label={gt`Try again`}
-              onPress={() => void loadTitles()}
-            />
-          </View>
-        ) : !titleStatus ? (
-          <View className="flex-row items-center gap-3 px-4 py-3.5">
-            <AppActivityIndicator colorClassName="accent-foreground-muted" />
-            <Text textRole="footnote" className="text-foreground-muted">
-              {gt`Reading the title models`}
-            </Text>
-          </View>
-        ) : (
-          <>
-            <ListRow
-              label={gt`Language`}
-              description={gt`Conversation titles and summaries use this language. Auto follows each conversation.`}
-              detail={languageText(titleStatus.language)}
-              disabled={titleBusy}
-              onPress={() => setLanguageSheetOpen(true)}
-            />
-            <HairlineDivider />
-            <ListRow
-              label={gt`Models`}
-              description={gt`Used for conversation titles and Stats highlights. Falls back to the next model if unavailable.`}
-              detail={titleSummaryText || gt`None`}
-              disabled={titleBusy}
-              onPress={() => setTitleModelsOpen(true)}
-            />
-          </>
-        )}
-      </SettingsSection>
+      {!browserOnly ? (
+        <SettingsSection title={gt`Titles and summaries`}>
+          {titleError ? (
+            <View className="gap-2 px-4 py-3">
+              <Text textRole="footnote" className="text-danger-foreground">
+                {titleError}
+              </Text>
+              <Button
+                size="compact"
+                tone="secondary"
+                label={gt`Try again`}
+                onPress={() => void loadTitles()}
+              />
+            </View>
+          ) : !titleStatus ? (
+            <View className="flex-row items-center gap-3 px-4 py-3.5">
+              <AppActivityIndicator colorClassName="accent-foreground-muted" />
+              <Text textRole="footnote" className="text-foreground-muted">
+                {gt`Reading the title models`}
+              </Text>
+            </View>
+          ) : (
+            <>
+              <ListRow
+                label={gt`Language`}
+                description={gt`Conversation titles and summaries use this language. Auto follows each conversation.`}
+                detail={languageText(titleStatus.language)}
+                disabled={titleBusy}
+                onPress={() => setLanguageSheetOpen(true)}
+              />
+              <HairlineDivider />
+              <ListRow
+                label={gt`Models`}
+                description={gt`Used for conversation titles and Stats highlights. Falls back to the next model if unavailable.`}
+                detail={titleSummaryText || gt`None`}
+                disabled={titleBusy}
+                onPress={() => setTitleModelsOpen(true)}
+              />
+            </>
+          )}
+        </SettingsSection>
+      ) : null}
 
       {editingSeat && stored ? (
         <SeatEditorSheet
@@ -1388,7 +1395,7 @@ export function SettingsModelsRouteScreen() {
               footer={managed}
               onWrite={write}
             />
-            {primaryEnvId ? <RubatoModelsAllocationSections environmentId={primaryEnvId} /> : null}
+            {primaryEnvId ? <RubatoModelsAllocationSections key={primaryEnvId} environmentId={primaryEnvId} /> : null}
           </>
         )}
       </ScrollView>

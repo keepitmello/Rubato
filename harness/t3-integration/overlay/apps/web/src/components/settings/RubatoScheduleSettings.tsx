@@ -2,7 +2,6 @@ import {
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  FilterIcon,
   FlaskConicalIcon,
   FolderIcon,
   FolderOpenIcon,
@@ -51,7 +50,7 @@ import {
 import { visibleMachines } from "../../lib/rubatoMachines";
 import { useClientSettings } from "../../hooks/useSettings";
 import { MemoryList, ListRow } from "./RubatoMemoryParts";
-import { RubatoInactiveSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
+import { RubatoPageTabs, RubatoFilterBar, RubatoInactiveSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
 import { SettingsGroup } from "./SettingsGroup";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 
@@ -72,6 +71,7 @@ import {
   CONDITION_MODES,
   INTERVAL_PRESETS,
   WEEK,
+  classifyTask,
   conditionInputFromForm,
   copyFor,
   durationLabel,
@@ -159,7 +159,8 @@ export function RubatoScheduleSettingsPanel() {
   const [lists, setLists] = useState<Record<string, TaskList | null>>({});
   const [view, setView] = useState<View>({ mode: "list" });
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState(0);
+  const [scope, setScope] = useState("all");
+  const [filter, setFilter] = useState("all");
   const [archive, setArchive] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -206,7 +207,8 @@ export function RubatoScheduleSettingsPanel() {
             if (saved && target) {
               if (!ids.includes(target)) select([target]);
               setSearch("");
-              setFilter(0);
+              setScope("all");
+              setFilter("all");
               reload();
             }
             back();
@@ -374,19 +376,22 @@ export function RubatoScheduleSettingsPanel() {
     now,
   ).filter(
     ({ task, environmentId }) =>
-      [true, !task.sendTo, !!task.sendTo, !!task.condition, taskHasRecentFailure(task)][filter] &&
+      (scope === "all" || scope === classifyTask(task)) &&
+      (filter === "all" || (filter === "conditional" ? !!task.condition : taskHasRecentFailure(task))) &&
       [task.name, titleOf(environmentId, task), task.prompt, task.condition?.summary, task.model, task.cwd]
         .join(" ")
         .toLocaleLowerCase()
         .includes(query),
   );
-  const filters = [
-    copy.tabs.all,
-    ko ? "프로젝트" : "Projects",
-    ko ? "대화" : "Conversations",
-    copy.tags.conditional,
-    copy.tags.recentFailure,
-  ];
+  const loaded = ids.length > 0 && ids.every((id) => lists[id]);
+  const empty = loaded && ids.every((id) => lists[id]?.tasks.length === 0);
+  const create = (
+    <Button size="sm" disabled={!createOn}
+      onClick={() => createOn && setView({ mode: "form", owner: createOn, task: null })}>
+      <PlusIcon aria-hidden="true" />
+      {copy.newTask}
+    </Button>
+  );
   const sections = ko
     ? ["오늘", "내일", "이후", "일시 정지 및 완료"]
     : ["Today", "Tomorrow", "Later", "Paused and completed"];
@@ -455,63 +460,57 @@ export function RubatoScheduleSettingsPanel() {
   return (
     <SettingsPageContainer>
       <div className="@container space-y-5">
-        <div className="flex flex-wrap items-center gap-2 px-4">
-          <h2 className="mr-auto text-xl font-semibold">{copy.back}</h2>
-          {showPicker && (
-            <Menu>
-              <MenuTrigger render={<Button variant="outline" size="sm" />}>
-                <span translate="no">
-                  {ids.length === 1 ? label(ids[0]!) : ko ? `기기 ${ids.length}대` : `${ids.length} machines`}
-                </span>
-                <ChevronDownIcon />
-              </MenuTrigger>
-              <MenuPopup align="end">
-                {machines.map(({ environmentId: id, label: name }) => (
-                  <MenuCheckboxItem
-                    key={id}
-                    closeOnClick={false}
-                    checked={ids.includes(id)}
-                    disabled={ids.length === 1 && ids.includes(id)}
-                    onCheckedChange={(on) => select(on ? [...ids, id] : ids.filter((x) => x !== id))}
-                  >
-                    <span translate="no">{name}</span>
-                    {lists[id] === null ? (ko ? "연결 안 됨" : "Unavailable") : lists[id]?.timeZone}
-                  </MenuCheckboxItem>
-                ))}
-              </MenuPopup>
-            </Menu>
-          )}
-          <Input
-            className="w-40"
-            value={search}
-            aria-label={copy.searchPlaceholder}
-            placeholder={copy.searchPlaceholder}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <Menu>
-            <MenuTrigger
-              render={<Button variant="ghost" size="sm" aria-label={ko ? "필터 선택하기" : "Filter tasks"} />}
-            >
-              <FilterIcon />
-              {filter ? filters[filter] : null}
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {filters.map((name, i) => (
-                <MenuItem key={name} onClick={() => setFilter(i)}>
-                  {name}
-                </MenuItem>
-              ))}
-            </MenuPopup>
-          </Menu>
-          <Button
-            size="sm"
-            disabled={!createOn}
-            onClick={() => createOn && setView({ mode: "form", owner: createOn, task: null })}
-          >
-            <PlusIcon />
-            {copy.createTitle}
-          </Button>
-        </div>
+        <RubatoPageTabs
+          ariaLabel={copy.pageTitle}
+          items={[
+            { value: "all", label: copy.tabs.all },
+            { value: "personal", label: copy.tabs.personal },
+            { value: "companion", label: copy.tabs.companion },
+          ]}
+          value={scope}
+          onValueChange={setScope}
+          actions={<>
+            {showPicker && (
+              <Menu>
+                <MenuTrigger render={<Button variant="outline" size="sm" />}>
+                  <span translate="no">
+                    {ids.length === 1 ? label(ids[0]!) : ko ? `기기 ${ids.length}대` : `${ids.length} machines`}
+                  </span>
+                  <ChevronDownIcon />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  {machines.map(({ environmentId: id, label: name }) => (
+                    <MenuCheckboxItem
+                      key={id}
+                      closeOnClick={false}
+                      checked={ids.includes(id)}
+                      disabled={ids.length === 1 && ids.includes(id)}
+                      onCheckedChange={(on) => select(on ? [...ids, id] : ids.filter((x) => x !== id))}
+                    >
+                      <span translate="no">{name}</span>
+                      {lists[id] === null ? (ko ? "연결 안 됨" : "Unavailable") : lists[id]?.timeZone}
+                    </MenuCheckboxItem>
+                  ))}
+                </MenuPopup>
+              </Menu>
+            )}
+            {!empty && create}
+          </>}
+        />
+        {!empty && <RubatoFilterBar
+          ariaLabel={ko ? "작업 상태" : "Task status"}
+          options={[
+            { value: "all", label: copy.filters.all },
+            { value: "conditional", label: copy.tags.conditional },
+            { value: "failure", label: copy.tags.recentFailure },
+          ]}
+          value={filter}
+          onValueChange={setFilter}
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder={copy.searchPlaceholder}
+          clearSearchLabel={copy.clearSearch}
+        />}
         {ids.map((id) =>
           lists[id] === null ? (
             <div
@@ -533,11 +532,15 @@ export function RubatoScheduleSettingsPanel() {
           ) : null,
         )}
         {ids.some((id) => lists[id] === undefined) && <Spinner />}
-        {rows.length === 0 && ids.length > 0 && ids.every((id) => lists[id]) && (
-          <p className="py-14 text-center text-sm text-muted-foreground">
-            {query || filter ? copy.filteredEmptyTitle : copy.emptyTitle}
-          </p>
-        )}
+        {empty ? (
+          <div className="flex flex-col items-center gap-3 px-4 py-14 text-center text-sm">
+            <h2 className="font-semibold">{copy.emptyTitle}</h2>
+            <p className="max-w-md text-balance text-muted-foreground">{copy.emptyBody}</p>
+            {create}
+          </div>
+        ) : loaded && rows.length === 0 ? (
+          <p className="py-14 text-center text-sm text-muted-foreground">{copy.filteredEmptyTitle}</p>
+        ) : null}
         {sections.slice(0, 3).map((name, i) => {
           const group = rows.filter((r) => r.section === i);
           if (!group.length) return null;

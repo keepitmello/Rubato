@@ -151,11 +151,11 @@ export function RubatoOnboardingEntry({
       <div translate="no" className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 px-4 py-3">
         <div className="min-w-0 flex-1 basis-64 space-y-1">
           <h2 className="text-[13px] font-semibold text-foreground">
-            {ko ? "대화 한 번으로 설정" : "Set up in one conversation"}
+            {ko ? "대화로 Rubato 설정하기" : "Set up Rubato in a conversation"}
           </h2>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            {ko ? "컴퓨터를 설정하고, 전에 쓰던 프로젝트와 스킬 중 가져올 항목만 추려서 보여 드립니다."
-              : "Your agent sets up this computer and suggests which projects, skills and settings to bring over."}
+            {ko ? "에이전트가 이 컴퓨터를 설정합니다. 이전 프로젝트와 스킬, 설정을 가져오기 전에 먼저 물어봅니다."
+              : "Your agent sets up this computer and asks before importing your projects, skills or settings."}
           </p>
           {failed ? <p role="alert" className="text-xs text-destructive">
             {ko ? "대화를 열 수 없습니다. 모델 연결을 확인하고 다시 시도하세요." : "Couldn’t open the conversation. Check your model connection and try again."}
@@ -171,7 +171,7 @@ export function RubatoOnboardingEntry({
           {pending ? ko ? "대화 여는 중…" : "Opening…"
             : !ready ? ko ? "계정 연결하기" : "Connect a provider"
             : existing || launched.current ? ko ? "대화 이어가기" : "Resume conversation"
-            : ko ? "Rubato 시작하기" : "Get started with Rubato"}
+            : ko ? "설정 대화 시작하기" : "Start setup conversation"}
         </Button>
       </div>
     </SettingsGroup>

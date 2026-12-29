@@ -27,6 +27,7 @@ describe("buildRubatoSettingsSections", () => {
       ["SettingsThreads", "Sessions & Threads"],
       ["SettingsScheduledTasks", "Scheduled tasks"],
       ["SettingsMemory", "Memory"],
+      ["SettingsStats", "Stats"],
     ]);
 
     expect(sections[1]!.rows.map((row) => [row.id, row.label, row.value])).toEqual([
@@ -84,6 +85,7 @@ describe("buildRubatoSettingsSections", () => {
       "세션 및 스레드",
       "예약 작업",
       "메모리",
+      "통계",
     ]);
     expect(sections[1]!.rows.map((row) => row.label)).toEqual([
       "도구",

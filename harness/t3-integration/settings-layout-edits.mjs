@@ -32,6 +32,7 @@ export const settingsLayoutOverlays = [
   'apps/web/src/state/rubatoBrowserAgentSettings.ts',
   'apps/web/src/state/rubatoComputerUseSettings.ts',
   'apps/web/src/components/settings/RubatoBrowserAgentSettings.tsx',
+  'apps/web/src/components/settings/RubatoBrowserAgentSettings.browser.test.tsx',
   'apps/web/src/state/rubatoOnboarding.ts',
   'apps/web/src/components/settings/RubatoOnboardingPage.tsx',
   'apps/web/src/routes/_chat.settings.onboarding.tsx',
@@ -152,8 +153,14 @@ export const settingsLayoutEdits = {
       'replace'],
     ['export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {\n',
       '// Rubato: Rubato\'s routes and labels join here (rubatoSettingsRegistry.ts).\n'
-        + 'export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {\n'
+        + 'const ORIGINAL_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {\n'
         + '  ...RUBATO_SETTINGS_SECTION_LABELS,\n', 'replace'],
+    // Keep T3's old section names searchable, but give the breadcrumb the sidebar name.
+    ['export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {\n',
+      'export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {\n'
+        + '  ...ORIGINAL_SECTION_LABELS,\n  ...RUBATO_SETTINGS_NAV_LABEL_OVERRIDES,\n'
+        + '  // Keep T3’s distinct translation contexts for the section and its navigation item.\n'
+        + '  "/settings/source-control": msg("Git & Worktrees"),\n};\n\n'],
     ['  "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,\n};\n',
       '  "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,\n'
         + '  // Rubato: sidebar labels for reorganized tabs (rubatoSettingsRegistry.ts).\n'
@@ -196,6 +203,8 @@ export const settingsLayoutEdits = {
     ['        normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),\n',
       [
         '        normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),',
+        '        normalizeSearchText(mSource(ORIGINAL_SECTION_LABELS[item.to])),',
+        '        normalizeSearchText(translate(ORIGINAL_SECTION_LABELS[item.to])),',
         "        // Rubato's titles are English literals; in Korean they read from Rubato's dictionary.",
         '        normalizeSearchText(uiText(mSource(item.title))),',
         '        normalizeSearchText(uiText(mSource(SETTINGS_SECTION_LABELS[item.to]))),',

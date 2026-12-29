@@ -122,7 +122,7 @@ function StoreDetail({
     setBusy(true);
     try {
       await rubatoMemory.dream(environmentId, store.store);
-      toastManager.add({ type: "info", title: `Dream started for ${store.store}`, description: "This can take several minutes." });
+      toastManager.add({ type: "info", title: `Dream started for ${data.projectLabel(store.store)}`, description: "This can take several minutes." });
       await data.reloadStores();
     } catch (cause) {
       reportError("Could not start the dream", cause);
@@ -131,13 +131,13 @@ function StoreDetail({
   };
   const removeStore = async () => {
     const ok = await confirmAction(
-      `Delete memory for "${store.store}"? A backup is saved first. New notes will start fresh.`,
+      `Delete memory for "${data.projectLabel(store.store)}"? A backup is saved first. New notes will start fresh.`,
       true,
     );
     if (!ok) return;
     try {
       const result = await rubatoMemory.deleteStore(environmentId, store.store);
-      toastManager.add({ type: "success", title: `Deleted ${store.store}`, description: `Archived to ${tildePath(result.archive, home)}` });
+      toastManager.add({ type: "success", title: `Deleted ${data.projectLabel(store.store)}`, description: `Archived to ${tildePath(result.archive, home)}` });
       onTarget(null);
       await data.reloadStores();
     } catch (cause) {
@@ -146,13 +146,13 @@ function StoreDetail({
   };
 
   if (run) return <>
-    <BackLink label={<span translate="no">{store.store}</span>} onClick={() => setRun(null)} />
+    <BackLink label={<span translate="no">{data.projectLabel(store.store)}</span>} onClick={() => setRun(null)} />
     <RunView environmentId={environmentId} store={store} runId={run} hero={(detail) => <MemoryHeader title="What it changed"
-      subtitle={<span translate="no">{store.store}</span>}
+      subtitle={<span translate="no">{data.projectLabel(store.store)}</span>}
       actions={<Button variant="outline" size="sm" disabled={!detail} onClick={() => detail && void ask({ run: detail })}>Ask in chat</Button>} />} />
   </>;
   if (file) return <>
-    <BackLink label={<span translate="no">{store.store}</span>} onClick={() => onTarget({ store: store.store })} />
+    <BackLink label={<span translate="no">{data.projectLabel(store.store)}</span>} onClick={() => onTarget({ store: store.store })} />
     {openEntry ? (
               <QuestionDetail
                 key={`${openEntry.path}:${signal}`}
@@ -174,14 +174,14 @@ function StoreDetail({
   </>;
   return (
     <>
-      <MemoryHeader title={<span translate="no">{store.store}</span>}
+      <MemoryHeader title={<span translate="no">{data.projectLabel(store.store)}</span>}
         subtitle={<Dots parts={[store.files === 1 ? "1 note" : `${store.files} notes`,
           store.running ? "Dreaming" : last ? "Last dream" : "No dream has run yet",
           last && !store.running ? ago(last.finishedAt ?? last.startedAt) : null,
           last && !store.running ? lastResult(last.status) : null]} />}
         actions={<>
           <span>Daily dream</span>
-          <Switch aria-label={`Daily dream for ${store.store}`} checked={store.enabled} disabled={busy} onCheckedChange={(enabled) => void setEnabled(enabled)} />
+          <Switch aria-label={`Daily dream for ${data.projectLabel(store.store)}`} checked={store.enabled} disabled={busy} onCheckedChange={(enabled) => void setEnabled(enabled)} />
           <Button size="sm" variant="outline" disabled={busy || Boolean(store.running)} onClick={() => void runNow()}>Dream now</Button>
           {last?.landed && last.changed ? <Button size="sm" variant="ghost" onClick={() => setRun(last.runId)}>What it changed</Button> : null}
         </>} />
@@ -212,7 +212,7 @@ function StoreDetail({
       {!store.shared && <MemoryFold title="More options">
         <MemoryRow
           actions={
-            <Button size="xs" variant="ghost" className="text-destructive-foreground" aria-label={`Delete the memory of ${store.store}`} disabled={store.running !== null} onClick={() => void removeStore()}>
+            <Button size="xs" variant="ghost" className="text-destructive-foreground" aria-label={`Delete the memory of ${data.projectLabel(store.store)}`} disabled={store.running !== null} onClick={() => void removeStore()}>
               <Trash2Icon className="size-3" />
               Delete
             </Button>
@@ -245,7 +245,7 @@ function QuestionDetail({
   const [editing, setEditing] = useState(false);
   const [editable, setEditable] = useState<boolean | null>(null);
   const remove = async () => {
-    const ok = await confirmAction(`Delete "${entry.path}" from ${store.store}? You can restore it from history.`, true);
+    const ok = await confirmAction(`Delete "${entry.path}" from ${data.projectLabel(store.store)}? You can restore it from history.`, true);
     if (!ok) return;
     try {
       await rubatoMemory.deleteFile(data.environmentId, store.store, entry.path, entry.revision);

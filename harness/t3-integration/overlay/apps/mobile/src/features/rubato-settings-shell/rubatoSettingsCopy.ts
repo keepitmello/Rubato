@@ -33,6 +33,7 @@ const RUBATO_SETTINGS_ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsScheduledTaskNew: "Scheduled tasks",
   SettingsScheduledTaskEdit: "Scheduled tasks",
   SettingsMemory: "Memory",
+  SettingsStats: "Stats",
   SettingsEnvironments: "Connections & Devices",
   SettingsVoice: "Voice",
   SettingsBrowserAgent: "Browser agent",

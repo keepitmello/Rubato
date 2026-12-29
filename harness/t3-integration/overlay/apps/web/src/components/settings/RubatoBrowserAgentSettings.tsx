@@ -1,5 +1,6 @@
 // Settings > Browser: ego (lite) by default, Aside on request.
-import { useNavigate } from "@tanstack/react-router";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { CheckIcon } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import {
@@ -8,7 +9,7 @@ import {
   type BrowserAgentSettingsStatus,
 } from "../../state/rubatoBrowserAgentSettings";
 import { uiText } from "../../rubatoI18n";
-import { Badge } from "../ui/badge";
+import { RubatoBrowserModelAssignments } from "./RubatoAgentAllocation";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
@@ -24,17 +25,17 @@ function reportError(title: string, error: unknown) {
   });
 }
 
-export function RubatoBrowserAgentSettingsSection({
-  showModelControls: _showModelControls = true,
-  embedded = false,
-}: {
-  readonly showModelControls?: boolean;
-  /** Rows only, for a card that already has its own title (the Getting started step). */
-  readonly embedded?: boolean;
-} = {}) {
-  const navigate = useNavigate();
+export function RubatoBrowserAgentSettingsSection({ embedded = false }: { readonly embedded?: boolean } = {}) {
   const environmentId = useReadyEnvironmentId();
+  return environmentId ? (
+    <BrowserAgentSettings key={environmentId} environmentId={environmentId} embedded={embedded} />
+  ) : null;
+}
 
+function BrowserAgentSettings({ environmentId, embedded }: {
+  readonly environmentId: EnvironmentId;
+  readonly embedded: boolean;
+}) {
   const [status, setStatus] = useState<BrowserAgentSettingsStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -90,60 +91,45 @@ export function RubatoBrowserAgentSettingsSection({
 
   if (!status) return null;
 
-  const asideDisabled = !status.asideSupported || saving;
-  const activeBackend = status.effectiveBackend;
-
-  return wrap(
+  return (
     <>
-      <SettingsRow
-        title="Browser engine"
-        description="Aside uses its built-in browser; ego (lite) runs locally with no extra account."
-        control={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant={activeBackend === "aside" ? "default" : "outline"}
-              disabled={asideDisabled}
-              onClick={() => void applyUpdate({ backend: "aside" })}
-            >
-              <span>Aside</span>
-              {status.installed.aside ? (
-                <Badge variant="secondary" className="ml-1.5 text-[10px]">
-                  Installed
-                </Badge>
-              ) : null}
-            </Button>
-
-            <Button
-              type="button"
-              size="sm"
-              variant={activeBackend === "ego" ? "default" : "outline"}
-              disabled={saving}
-              onClick={() => void applyUpdate({ backend: "ego" })}
-            >
-              <span>ego (lite)</span>
-              {status.installed.ego ? (
-                <Badge variant="secondary" className="ml-1.5 text-[10px]">
-                  Installed
-                </Badge>
-              ) : null}
-            </Button>
-          </div>
-        }
-      />
-
-      {activeBackend === "ego" ? (
+      {wrap(
         <SettingsRow
-          title="Models"
-          description="Set the Research and Browser & Computer Use pools in Settings › Models."
+          title="Browser engine"
+          description="Both engines use their own built-in browser."
           control={
-            <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>
-              Open Models
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {(["ego", "aside"] as const).map((backend) => {
+                const unsupported = backend === "aside" && !status.asideSupported;
+                const selected = status.backend === backend;
+                return (
+                  <Button
+                    key={backend}
+                    type="button"
+                    size="sm-multiline"
+                    variant="outline"
+                    className="h-auto flex-1 justify-between gap-3 py-2 text-left aria-pressed:bg-accent"
+                    aria-pressed={selected}
+                    disabled={unsupported || saving}
+                    onClick={() => { if (!selected) void applyUpdate({ backend }); }}
+                  >
+                    <span className="flex flex-col gap-0.5">
+                      <span translate="no">{backend === "aside" ? "Aside" : "ego (lite)"}</span>
+                      <span className="text-xs font-normal text-muted-foreground">
+                        {unsupported ? "Unsupported" : status.installed[backend] ? "Installed" : "Not installed"}
+                      </span>
+                    </span>
+                    <CheckIcon aria-hidden className={selected ? "size-4" : "size-4 invisible"} />
+                  </Button>
+                );
+              })}
+            </div>
           }
-        />
+        />,
+      )}
+      {!embedded && status.backend === "ego" ? (
+        <RubatoBrowserModelAssignments environmentId={environmentId} />
       ) : null}
-    </>,
+    </>
   );
 }

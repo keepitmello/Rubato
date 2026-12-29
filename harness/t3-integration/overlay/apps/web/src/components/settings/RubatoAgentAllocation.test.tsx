@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe("AgentAllocationView", () => {
-  it("renders notes first, four model pools without per-role rows, and Rubato recommended Apply", () => {
+  it("renders four model pools first, without per-role rows, and Rubato recommended Apply", () => {
     const onSave = vi.fn();
     const defaults: Allocation = {
       ...EMPTY_ALLOCATION,
@@ -85,12 +85,16 @@ describe("AgentAllocationView", () => {
       initiallyOpen: ["leadMain", "leadLight"],
     });
 
-    // Notes appear before Models; no per-role Lead/Team/Subagents split, no follow toggles, no selection mode or reorder grips.
+    // Preferences follow the four editable pools.
     const notesSection = container.querySelector("#rubato-allocation-notes");
     const modelsSection = container.querySelector("#rubato-allocation-models");
     expect(notesSection).toBeTruthy();
     expect(modelsSection).toBeTruthy();
-    expect(notesSection!.compareDocumentPosition(modelsSection!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const quota = container.querySelector("[data-allocation-quota-toggle]")!;
+    const rules = container.querySelector("[data-allocation-exception-count]")!;
+    expect(modelsSection!.compareDocumentPosition(quota) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(quota.compareDocumentPosition(rules) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(rules.compareDocumentPosition(notesSection!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const seatTriggers = Array.from(container.querySelectorAll("[data-allocation-seat]")).map(
       (el) => el.getAttribute("data-allocation-seat"),
     );
@@ -108,6 +112,16 @@ describe("AgentAllocationView", () => {
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onSave.mock.calls[0]![0].seats.leadMain).toBeNull();
 
+    unmount();
+  });
+
+  it("limits the browser editor to the two worker pools without exposing global controls", () => {
+    const { container, unmount } = renderView({
+      browserOnly: true, models: MODELS, stored: EMPTY_ALLOCATION, defaults: EMPTY_ALLOCATION, onSave: vi.fn(),
+    });
+    expect(Array.from(container.querySelectorAll("[data-allocation-seat]"), (el) => el.getAttribute("data-allocation-seat")))
+      .toEqual(["workerMain", "workerLight"]);
+    expect(container.querySelector("[data-allocation-quota-toggle], #rubato-allocation-rules, #rubato-allocation-notes")).toBeNull();
     unmount();
   });
 

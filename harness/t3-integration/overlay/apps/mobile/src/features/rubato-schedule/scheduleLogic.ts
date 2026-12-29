@@ -1,3 +1,4 @@
+import { agendaTime } from "@t3tools/shared/rubatoAgenda";
 import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
 import { agyChoiceName, companionModelAccounts, scheduledAgyModelSlug } from "@t3tools/shared/rubatoCompanionModelChoice";
 
@@ -8,6 +9,7 @@ import type {
   Schedule,
   ScheduledTask,
   ScheduleKind,
+  SchedulePreview,
   ScheduleLang,
   ScheduleModelChoice,
   ScheduleRun,
@@ -1017,4 +1019,15 @@ export function scheduleModelChoices(
     });
   }
   return out;
+}
+
+/** Never substitute the phone's local clock for an unknown or unsupported target zone. */
+export function targetPreview(result: SchedulePreview, lang: ScheduleLang, fallbackZone?: string) {
+  const zone = result?.timeZone || fallbackZone;
+  if (!zone || typeof result?.nextRunAt !== "string" || !Number.isFinite(Date.parse(result.nextRunAt))) return null;
+  try {
+    return { nextRunAt: result.nextRunAt, label: agendaTime(result.nextRunAt, lang, true, zone, true) };
+  } catch {
+    return null;
+  }
 }

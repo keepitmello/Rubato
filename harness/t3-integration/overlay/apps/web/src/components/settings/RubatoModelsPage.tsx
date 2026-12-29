@@ -22,7 +22,7 @@ import { ALLOCATION_DEFAULTS_HANDLED_EVENT } from "../desktop/RubatoAllocationDe
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
-import { RubatoAgentAllocationSection } from "./RubatoAgentAllocation";
+import { RubatoAgentAllocationSection, useAllocationCatalogue } from "./RubatoAgentAllocation";
 import { EffortDefaultRow, useEffortSettings } from "./RubatoEffortSettings";
 import { RubatoImageSettingsSection } from "./RubatoImageSettings";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
@@ -92,10 +92,7 @@ export function RubatoModelsPage() {
   const modelSource = useScopedSettingSource(["defaultModelSelection"]);
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const unavailable = connectedEnvironments.length === 0;
-  const catalogue = useMemo(
-    () => providers.find((provider) => provider.driver === "rubato-pi")?.models ?? [],
-    [providers],
-  );
+  const catalogue = useAllocationCatalogue();
 
   const [showCompare, setShowCompare] = useState(false);
   const modelDisabledReason = useScopedModelDisabledReason("defaultModelSelection", scopedSettings, providerEntries);
@@ -202,6 +199,7 @@ export function RubatoModelsPage() {
       </SettingsSection>
 
       <RubatoAgentAllocationSection
+        key={environmentId}
         environmentId={environmentId}
         models={catalogue}
         headerAction={compareButton}

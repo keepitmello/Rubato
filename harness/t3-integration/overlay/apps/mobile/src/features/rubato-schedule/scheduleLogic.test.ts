@@ -455,3 +455,14 @@ it("merges all checked machines without dropping a colliding task id",()=>{
   expect(machines.createOn).toBe("primary");
   expect(machines.showOwner).toBe(true);
 });
+
+import { targetPreview } from "./scheduleLogic";
+
+it("requires a confirmed instant and target clock rather than falling back to phone time", () => {
+  const result = { nextRunAt: "2026-12-31T00:00:00Z", summary: "", nextRunLabel: null };
+  expect(targetPreview(result, "ko", "Asia/Seoul")?.label).toContain("09:00");
+  expect(targetPreview({ ...result, timeZone: "UTC" }, "ko", "Asia/Seoul")?.label).toContain("00:00");
+  expect(targetPreview(result, "ko")).toBeNull();
+  expect(targetPreview(result, "ko", "Bad/Zone")).toBeNull();
+  expect(targetPreview({ ...result, nextRunAt: null }, "en", "UTC")).toBeNull();
+});

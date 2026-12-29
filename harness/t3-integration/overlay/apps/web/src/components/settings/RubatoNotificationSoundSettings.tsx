@@ -14,6 +14,7 @@ import {
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { usePreparedConnection } from "../../state/session";
 import { previewNotificationSound } from "../../threadNotifications";
+import { isMacPlatform } from "../../lib/utils";
 import { Button } from "../ui/button";
 import {
   Select,
@@ -83,7 +84,7 @@ function NotificationSoundRow({
       description={
         {
           completion: "Plays when a thread finishes, if Thread notifications include sound.",
-          input: "Plays when a thread needs input or approval, or fails. Add your own sounds to ~/Library/Sounds.",
+          input: "Plays when a thread needs input or approval, or fails.",
           companion: "Plays for companion messages. Default keeps the usual Mac chime and the iPhone system sound.",
         }[kind]
       }
@@ -91,7 +92,7 @@ function NotificationSoundRow({
         value !== fallback ? <SettingResetButton ariaLabel={`Reset ${subject} to default`} onClick={() => choose(fallback)} /> : null
       }
       control={
-        <div className="flex w-full items-center gap-1.5 sm:w-auto">
+        <div className="flex w-full min-w-0 items-center gap-1.5">
           <Button
             size="icon-sm"
             variant="outline"
@@ -111,7 +112,7 @@ function NotificationSoundRow({
               void previewNotificationSound(kind, next);
             }}
           >
-            <SelectTrigger size="sm" className="min-w-0 flex-1 sm:w-56 sm:flex-none" aria-label={subject}>
+            <SelectTrigger size="sm" className="min-w-0 flex-1 basis-56" aria-label={subject}>
               <SelectValue>{label(value)}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -124,6 +125,11 @@ function NotificationSoundRow({
                   </SelectItem>
                 ))}
               </SelectGroup>
+              {isMacPlatform(navigator.platform) ? (
+                <SelectGroup>
+                  <SelectGroupLabel>Add your own sounds to ~/Library/Sounds.</SelectGroupLabel>
+                </SelectGroup>
+              ) : null}
               {groups.map((group) => (
                 <SelectGroup key={group.folder}>
                   <SelectGroupLabel>{FOLDER_LABELS[group.folder]}</SelectGroupLabel>

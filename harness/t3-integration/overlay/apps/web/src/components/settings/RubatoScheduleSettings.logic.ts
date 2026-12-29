@@ -26,7 +26,7 @@ export type AutomationCategory = "personal" | "companion";
 export const COPY = {
   pageTitle: "Scheduled tasks",
   sectionTasks: "Tasks",
-  newTask: "New task",
+  newTask: "Create task",
   refresh: "Refresh",
   loading: "Loading scheduled tasks",
   loadFailed: "Could not load scheduled tasks",
@@ -40,7 +40,7 @@ export const COPY = {
   schedulerTerminalHint: "Manual setup: run `rubato schedule install` in Terminal.",
   emptyTitle: "No scheduled tasks yet",
   emptyBody:
-    "A scheduled task starts a normal Rubato session in a project at the times you pick. Its sessions show up in the sidebar, where you can read and continue them.",
+    "Start a project session or send a message to a companion at a time you choose.",
   emptyHint: "You can also ask in any session, like “every weekday at 9 AM, check this repo’s dependencies”.",
   filteredEmptyTitle: "No matching scheduled tasks",
   filteredEmptyBody: "Try clearing the search query or switching the status filter.",
@@ -268,7 +268,7 @@ export type ScheduleCopy = WidenCopy<typeof COPY>;
 export const COPY_KO: ScheduleCopy = {
   pageTitle: "예약 작업",
   sectionTasks: "작업",
-  newTask: "새 작업",
+  newTask: "작업 만들기",
   refresh: "새로고침",
   loading: "예약 작업을 불러오는 중",
   loadFailed: "예약 작업을 불러올 수 없습니다",
@@ -282,7 +282,7 @@ export const COPY_KO: ScheduleCopy = {
   schedulerTerminalHint: "수동 설정: 터미널에서 `rubato schedule install`을 실행하세요.",
   emptyTitle: "아직 등록된 예약 작업이 없습니다",
   emptyBody:
-    "예약 작업은 정해진 시각에 프로젝트 폴더에서 일반 Rubato 세션을 자동으로 실행합니다. 실행된 세션은 사이드바 스레드에서 확인하고 이어갈 수 있습니다.",
+    "정해진 시각에 프로젝트 세션을 시작하거나 컴패니언에게 메시지를 보낼 수 있습니다.",
   emptyHint: "일반 대화에서도 “평일 오전 9시마다 이 저장소 의존성 확인해 줘”처럼 바로 등록할 수 있습니다.",
   filteredEmptyTitle: "조건에 맞는 작업이 없습니다",
   filteredEmptyBody: "검색어를 지우거나 상태 필터를 바꾸세요.",

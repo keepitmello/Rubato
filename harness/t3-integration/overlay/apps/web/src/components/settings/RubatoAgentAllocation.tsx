@@ -3,6 +3,8 @@
 // for any role based on task, notes, and quota. The setting itself, its defaults and the text
 // agents read at spawn time live in
 // harness/pi-runtime/features/session-link/agent-allocation.mjs.
+import { useAtomValue } from "@effect/atom-react";
+import { primaryServerProvidersAtom } from "../../state/server";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ChevronRightIcon, MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
@@ -815,6 +817,7 @@ export function AgentAllocationView({
   updatingDefaults = false,
   onAdoptDefaults,
   onDismissDefaultsUpdate,
+  browserOnly = false,
   initiallyOpen = [],
 }: {
   readonly stored: Allocation;
@@ -826,6 +829,7 @@ export function AgentAllocationView({
   readonly updatingDefaults?: boolean;
   readonly onAdoptDefaults?: () => void;
   readonly onDismissDefaultsUpdate?: () => void;
+  readonly browserOnly?: boolean;
   /** Seat ids, or `rule-<index>`, shown open on first render. */
   readonly initiallyOpen?: readonly string[];
 }) {
@@ -839,7 +843,7 @@ export function AgentAllocationView({
   const { notes, exceptionRules } = splitNotesAndRules(stored.rules);
   const rulesInitiallyOpen = initiallyOpen.some((id) => id.startsWith("rule-"));
   const [rulesOpen, setRulesOpen] = useState(rulesInitiallyOpen);
-  const visiblePools = POOL_SEAT_IDS.map((seatId) => ({
+  const visiblePools = POOL_SEAT_IDS.filter((id) => !browserOnly || id === "workerMain" || id === "workerLight").map((seatId) => ({
     seatId, title: SEAT_FULL_NAME[seatId], description: POOL_DESCRIPTIONS[seatId],
   }));
   const rulesSummary =
@@ -848,8 +852,31 @@ export function AgentAllocationView({
       : exceptionRules.length === 1
         ? "1 rule"
         : `${exceptionRules.length} rules`;
+  const poolRows = visiblePools.map(({ seatId, title, description }) => {
+    const effectiveSeat = seatLists(stored, availableDefaults, seatId);
+    return (
+      <DisclosureRow
+        key={seatId}
+        seatId={seatId}
+        title={title}
+        subtitle={description}
+        value={<SeatValueSummary seat={effectiveSeat} nameOf={nameOf} />}
+        defaultOpen={initiallyOpen.includes(seatId)}
+      >
+        <SeatEditor
+          seatId={seatId}
+          stored={stored}
+          defaults={availableDefaults}
+          recommendedModels={availableRecommended}
+          models={models}
+          onSave={onSave}
+        />
+      </DisclosureRow>
+    );
+  });
+  if (browserOnly) return <RubatoGroupedCard>{poolRows}</RubatoGroupedCard>;
   return (
-    <div className="space-y-7">
+    <div className="space-y-(--rb-section-gap)">
       {defaultsUpdate?.available ? (
         <DefaultsUpdateBanner
           defaultsUpdate={defaultsUpdate}
@@ -858,28 +885,14 @@ export function AgentAllocationView({
           {...(onDismissDefaultsUpdate ? { onDismiss: onDismissDefaultsUpdate } : {})}
         />
       ) : null}
-      <RubatoSettingsGroupSection
-        id="rubato-allocation-notes"
-        title="Model notes"
-        footer="Tell Rubato your model preferences in chat (including role or task rules) and they collect here."
-      >
-        {notes.length === 0 ? (
-          <p className="px-4 py-2.5 text-[12px] leading-[17px] text-muted-foreground">
-            No notes yet. Tell Rubato your model preferences in chat or add one here.
-          </p>
-        ) : (
-          notes.map(({ index, rule }) => (
-            <NoteRow
-              key={`note-${index}`}
-              note={rule}
-              onChange={(text) => onSave(replaceRule(stored, index, { kind: "note", text }))}
-              onRemove={() => onSave(replaceRule(stored, index, null))}
-            />
-          ))
-        )}
-        <AddNoteRow onAdd={(text) => onSave(addNote(stored, text))} />
-      </RubatoSettingsGroupSection>
       <RubatoSettingsGroupSection id="rubato-allocation-models" title="Models">
+        {poolRows}
+      </RubatoSettingsGroupSection>
+      <RubatoSettingsGroupSection
+        id="rubato-allocation-rules"
+        title="Rules"
+        footer="A model you name in a request still takes priority."
+      >
         <div
           data-rubato-list-row=""
           className="flex min-h-[48px] items-center justify-between gap-4 px-4 py-2.5"
@@ -899,34 +912,6 @@ export function AgentAllocationView({
             aria-label="Consider quota when picking models"
           />
         </div>
-        {visiblePools.map(({ seatId, title, description }) => {
-          const effectiveSeat = seatLists(stored, availableDefaults, seatId);
-          return (
-            <DisclosureRow
-              key={seatId}
-              seatId={seatId}
-              title={title}
-              subtitle={description}
-              value={<SeatValueSummary seat={effectiveSeat} nameOf={nameOf} />}
-              defaultOpen={initiallyOpen.includes(seatId)}
-            >
-              <SeatEditor
-                seatId={seatId}
-                stored={stored}
-                defaults={availableDefaults}
-                recommendedModels={availableRecommended}
-                models={models}
-                onSave={onSave}
-              />
-            </DisclosureRow>
-          );
-        })}
-      </RubatoSettingsGroupSection>
-      <RubatoSettingsGroupSection
-        id="rubato-allocation-rules"
-        title="Rules"
-        footer="A model you name in a request still takes priority."
-      >
         <Collapsible open={rulesOpen} onOpenChange={setRulesOpen}>
           <CollapsibleTrigger
             data-rubato-list-row=""
@@ -967,8 +952,43 @@ export function AgentAllocationView({
           </CollapsiblePanel>
         </Collapsible>
       </RubatoSettingsGroupSection>
+      <RubatoSettingsGroupSection
+        id="rubato-allocation-notes"
+        title="Model notes"
+        footer="Tell Rubato your model preferences in chat (including role or task rules) and they collect here."
+      >
+        {notes.length === 0 ? (
+          <p className="px-4 py-2.5 text-[12px] leading-[17px] text-muted-foreground">
+            No notes yet. Tell Rubato your model preferences in chat or add one here.
+          </p>
+        ) : (
+          notes.map(({ index, rule }) => (
+            <NoteRow
+              key={`note-${index}`}
+              note={rule}
+              onChange={(text) => onSave(replaceRule(stored, index, { kind: "note", text }))}
+              onRemove={() => onSave(replaceRule(stored, index, null))}
+            />
+          ))
+        )}
+        <AddNoteRow onAdd={(text) => onSave(addNote(stored, text))} />
+      </RubatoSettingsGroupSection>
     </div>
   );
+}
+
+// Allocation and the browser backend are both served by the primary environment.
+export function useAllocationCatalogue() {
+  const providers = useAtomValue(primaryServerProvidersAtom);
+  return useMemo(
+    () => providers.find((provider) => provider.driver === "rubato-pi")?.models ?? [],
+    [providers],
+  );
+}
+
+export function RubatoBrowserModelAssignments({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const models = useAllocationCatalogue();
+  return <RubatoAgentAllocationSection environmentId={environmentId} models={models} browserOnly />;
 }
 
 export function RubatoAgentAllocationSection({
@@ -976,7 +996,9 @@ export function RubatoAgentAllocationSection({
   models,
   headerAction,
   topContent,
+  browserOnly = false,
 }: {
+  readonly browserOnly?: boolean;
   readonly environmentId: EnvironmentId | null;
   readonly models: readonly AllocationModel[];
   readonly headerAction?: ReactNode;
@@ -1075,9 +1097,9 @@ export function RubatoAgentAllocationSection({
   return (
     <SettingsSection
       id="rubato-agent-allocation"
-      title="Model defaults"
+      title={browserOnly ? "ego (lite) models" : "Model defaults"}
       variant="plain"
-      headerAction={combinedHeaderAction}
+      headerAction={browserOnly ? null : combinedHeaderAction}
     >
       {topContent}
       {status && stored ? (
@@ -1090,6 +1112,7 @@ export function RubatoAgentAllocationSection({
             </RubatoGroupedCard>
           ) : null}
           <AgentAllocationView
+            browserOnly={browserOnly}
             stored={stored}
             defaults={status.defaults ?? { ...EMPTY_ALLOCATION, seats: { ...EMPTY_ALLOCATION.seats, leadMain: EMPTY_SEAT } }}
             recommendedModels={status.recommendedModels ?? null}

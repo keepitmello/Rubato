@@ -545,12 +545,11 @@
 [data-rubato-segno-span][data-open] [data-rubato-segno-chevron] {
   transform: rotate(45deg) translate(-1px, -1px);
 }
-/* The opened span: a thread of pieces hanging off a hairline, oldest first. */
+/* Activity is chronological. Spacing separates entries without framing them. */
 [data-rubato-segno-inner-panel] {
   align-self: stretch;
   margin: 0.35rem 0 0.4rem 0.55rem;
   padding: 0.15rem 0 0.15rem 0.85rem;
-  border-left: 2px solid var(--rubato-inner-rule);
   font-size: 0.8rem;
   line-height: 1.5;
   color: color-mix(in oklab, var(--foreground) 80%, transparent);
@@ -560,7 +559,7 @@
   color: var(--rubato-inner-dim);
 }
 [data-rubato-segno-piece] {
-  margin-block: 0.3rem;
+  margin-block: 0.5rem;
 }
 [data-rubato-segno-piece="thinking"] {
   font-style: italic;
@@ -590,7 +589,7 @@
   width: 100%;
   min-width: 0;
   text-align: start;
-  border-radius: 0.45rem;
+  border-radius: var(--rb-radius-control);
   padding: 0.1rem 0;
   transition: color 140ms ease;
 }
@@ -621,7 +620,7 @@
   margin-inline-end: 0.4rem;
 }
 [data-rubato-segno-tool-primary] {
-  color: color-mix(in oklab, var(--foreground) 88%, transparent);
+  color: var(--foreground);
   font-weight: 500;
 }
 [data-rubato-segno-tool] > button:hover [data-rubato-segno-tool-primary],
@@ -644,7 +643,7 @@
 [data-rubato-segno-tool-duration] {
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
-  color: color-mix(in oklab, var(--muted-foreground) 68%, transparent);
+  color: var(--muted-foreground);
 }
 [data-rubato-segno-tool-state] {
   flex: none;
@@ -673,8 +672,8 @@
   padding: 0.4rem 0.55rem;
   max-height: 14rem;
   overflow: auto;
-  border-radius: 0.45rem;
-  background: color-mix(in oklab, var(--muted) 70%, transparent);
+  border-radius: var(--rb-radius-control);
+  background: var(--card);
   font-size: 0.72rem;
   line-height: 1.45;
   white-space: pre-wrap;

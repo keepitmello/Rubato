@@ -34,7 +34,7 @@ describe("browserAgentApi", () => {
     expect(isBrowserBackendSelectable(unsupported, "ego")).toBe(true);
     expect(isBrowserBackendSelectable(unsupported, "aside")).toBe(false);
     expect(browserBackendDescription(unsupported, "aside")).toContain("Not supported");
-    expect(browserBackendDescription(unsupported, "ego")).toBe("Runs locally with no extra account.");
+    expect(browserBackendDescription(unsupported, "ego")).toBe("Installed");
 
     const missing = { asideSupported: true, installed: { ego: false, aside: false } };
     expect(isBrowserBackendSelectable(missing, "aside")).toBe(true);

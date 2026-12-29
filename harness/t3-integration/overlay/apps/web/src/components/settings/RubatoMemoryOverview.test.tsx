@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("gt-react", async (importOriginal) => ({ ...(await importOriginal<typeof import("gt-react")>()), useGT: () => (text: string) => text }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => api.navigate, useSearch: () => useSyncExternalStore((notify) => { window.addEventListener("test-route", notify); return () => window.removeEventListener("test-route", notify); }, () => api.route) }));
+vi.mock("../../state/entities", () => ({ useProjects: () => [] }));
 vi.mock("../../state/rubatoCompanion", () => ({ useRubatoCompanion: () => ({ companions: [] }) }));
 vi.mock("../ui/input", () => ({ Input: ({ onChange }: { onChange: (event: unknown) => void }) => <button data-search-trigger="" onClick={() => onChange({target:{value:"tea"}})}>Search</button> }));
 vi.mock("../../state/rubatoWorkMemory", () => ({ useWorkMemoryLinks: () => [] }));

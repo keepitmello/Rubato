@@ -144,6 +144,7 @@ export const RUBATO_SETTINGS_SEARCH_TERMS = {
     "매일",
     "매주",
   ],
+  SettingsStats: ["stats", "work time", "통계", "작업 시간"],
   SettingsMemory: [
     "memory",
     "memories",

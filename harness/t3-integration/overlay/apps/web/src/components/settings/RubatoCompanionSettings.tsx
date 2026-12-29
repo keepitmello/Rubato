@@ -1,12 +1,13 @@
 // Settings › Companion (intent companion-manage; mockup ~/.rubato/scratch/companion-ux/mock.html).
 // Talking is the way to change a companion; this page is its view and fallback.
 //
-//   [face Segno] [face Roo]                                         + New companion   Talk
+//   [face Segno] [face Roo]                                         + New companion
 //   ┌ picture · name · what it calls you · since ·················· on ┐
+//   Conversation model
 //   ┌ sidebar icon ································ upload · ask to draw ┐
 //   Who Segno is                                     Full text · Change by talking
 //   ┌ label · its words ┐   (one column; each header sits outside its card, DESIGN.md)
-//   What Segno knows about me · Model · Life · Connections · Dream
+//   What Segno knows about me · Life · Connections · Dream
 //   ▸ Advanced: every prompt piece, tools, resident memory, Rubato's defaults
 //
 // The list always shows, even with one companion; "New companion" makes one (create) and opens its
@@ -108,7 +109,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import { RubatoCompanionPicture } from "./RubatoCompanionPicture";
 import { RubatoCompanionIconSetting } from "./RubatoCompanionIconSetting";
-import { RubatoGroupedCard, RubatoInactiveSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
+import { RubatoGroupedCard, RubatoInactiveRow, RubatoInactiveSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
 import {
   ExternalCompanionCreateForm,
   ExternalCompanionDetail,
@@ -384,8 +385,7 @@ const RUBATO_DEFAULT_ACCOUNT = "__rubato_default__";
 const UNSELECTED_MODEL = "__none__";
 
 /**
- * Every companion in one row above the page, the selected one on a raised thumb; New companion and
- * Talk sit at its end. Choosing a provider for a new companion opens as a card under the row.
+ * Every companion in one row above the page, the selected one on a raised thumb. Choosing a provider for a new companion opens as a card under the row.
  */
 function CompanionStrip({
   companions,
@@ -432,7 +432,6 @@ function CompanionStrip({
     }
     setCreating(false);
   };
-  const threadId = selected?.threadId ?? null;
   return (
     <div className="flex min-w-0 flex-col gap-2.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -503,16 +502,6 @@ function CompanionStrip({
             {creating ? <Spinner className="size-3.5" /> : <PlusIcon aria-hidden="true" className="size-3.5" />}
             <span>{creating ? "Starting…" : "New companion"}</span>
           </Button>
-          {selectedExternal === null ? (
-            <Button size="sm" variant="outline" disabled={threadId === null || environmentId === null} onClick={() => void openRoom(threadId)}>
-              {selected?.settings.enabled === true && threadId === null ? (
-                <Spinner className="size-3.5" />
-              ) : (
-                <MessageCircleIcon aria-hidden="true" className="size-3.5" />
-              )}
-              Talk
-            </Button>
-          ) : null}
         </div>
       </div>
       {choosing ? (
@@ -1107,6 +1096,14 @@ function SummarySection({
   onFullText: () => void;
   canTalk: boolean;
 }) {
+  if (!canTalk && !card?.rows.length) {
+    return (
+      <RubatoInactiveRow
+        title={<span translate="no">{title}</span>}
+        trailing={<Button size="xs" variant="ghost" onClick={onFullText}>Full text</Button>}
+      />
+    );
+  }
   return (
     <Section
       id={id}
@@ -1713,7 +1710,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
   const openRoom = useOpenCompanionRoom();
   // Its name as the page shows it ("New companion" in the interface's language), for phrases built here.
   const name = useUiText(companion.title);
-  const threadId = companion.threadId;
+  const threadId = companion.settings.enabled && environmentId !== null ? companion.threadId : null;
   const [pieces, setPieces] = useState<CompanionPiece[] | null>(null);
   const [reviewSupported, setReviewSupported] = useState<boolean>(companion.id === DEFAULT_COMPANION_ID || companion.madeInApp === true);
   const [busy, setBusy] = useState(false);
@@ -1827,6 +1824,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
 
   const settings = companion.settings;
   const enabled = settings.enabled === true;
+  const enableLabel = language === "ko" ? `${name} 켜기` : `Turn ${name} on`;
   const meta = [
     companion.profile?.callsUser ? companionLine("calls-user", companion.profile.callsUser, language) : null,
     sinceLine(companion.profile?.since, language),
@@ -1836,7 +1834,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
     <div data-rubato-companion-detail={companion.id} className="flex min-w-0 flex-col gap-7">
       <div className="flex min-w-0 flex-col gap-2.5">
         <SettingsGroup data-rubato-companion-profile="">
-          <div className="flex items-center gap-4 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-4 px-[var(--rb-card-inset)] py-[var(--rb-row-pad-y)]">
             <RubatoCompanionPicture
               companion={companion}
               environmentId={environmentId}
@@ -1844,7 +1842,15 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
               onAskToDraw={() => talk("draw")}
             />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <div className="truncate font-semibold text-[17px] leading-6 text-foreground">{companion.title}</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span translate="no" className="truncate font-semibold text-[17px] leading-6 text-foreground">{name}</span>
+                {threadId !== null ? (
+                  <Button size="sm" variant="outline" onClick={() => talk()}>
+                    <MessageCircleIcon aria-hidden="true" className="size-3.5" />
+                    Talk
+                  </Button>
+                ) : enabled ? <Spinner className="size-3.5" /> : null}
+              </div>
               {meta.length > 0 ? (
                 <p className="truncate text-muted-foreground text-xs" translate="no">
                   {meta.join(" · ")}
@@ -1853,14 +1859,18 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
                 <p className="truncate text-muted-foreground text-xs">Getting to know you</p>
               ) : null}
             </div>
-            <Switch
-              aria-label={`Turn ${name} on`}
-              checked={enabled}
-              disabled={busy}
-              onCheckedChange={(next) => void save({ enabled: next })}
-            />
+            <label className="flex min-w-0 max-w-full items-center gap-2 text-[13px] leading-[18px]">
+              <span translate="no" className="truncate">{enableLabel}</span>
+              <Switch
+                aria-label={enableLabel}
+                checked={enabled}
+                disabled={busy}
+                onCheckedChange={(next) => void save({ enabled: next })}
+              />
+            </label>
           </div>
         </SettingsGroup>
+        <CompanionModelSection companion={companion} environmentId={environmentId} threadId={threadId} />
         <RubatoCompanionIconSetting key={companion.id} companion={companion} environmentId={environmentId}
           onAsk={threadId === null ? undefined : () => talk("draw-icon")} />
       </div>
@@ -1889,8 +1899,6 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
         onSumUp={() => talk("sum-up-me")}
         onFullText={() => fullText("user")}
       />
-
-      <CompanionModelSection companion={companion} environmentId={environmentId} threadId={threadId} />
 
       {companion.calls ? <CompanionCallSettingsSection companion={companion} busy={busy} save={save} /> : null}
 
