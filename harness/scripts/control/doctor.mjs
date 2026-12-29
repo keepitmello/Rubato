@@ -32,8 +32,8 @@ export async function doctor(ctx, domains) {
       record("models", connected.size > 0, { connectedProviders: [...connected], disabled: [...disabled] }, "auth",
         models.authError ? "Provider status failed. Inspect auth." : models.connectedProviders.length
           ? "Enable a connected provider or connect another." : "Connect a provider using one of its advertised methods.");
-      record("browser", browser.done, { backend: browser.backend, installed: browser.installed }, "browser",
-        `Install ${browser.backend} or choose an installed backend.`);
+      record("browser", browser.done, { backend: browser.backend, installed: browser.installed, ...(browser.remote && { remote: browser.remote }) }, "browser",
+        browser.error ?? `Install ${browser.backend} or choose an installed backend.`);
       record("computerUse", computerUse.done, computerUse, "onboarding",
         computerUseHint(computerUse), computerUse.nextAction === "restart-cua-driver" ? "setup-computer-use" : undefined);
     },

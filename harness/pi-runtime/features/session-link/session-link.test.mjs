@@ -485,7 +485,7 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
     on: (name, fn) => (handlers[name] ??= []).push(fn),
     registerTool: (tool) => tools.set(tool.name, tool),
   };
-  installModelGuideRuntime(pi, { env, configPath, connected: new Set(["anthropic", "agy"]) });
+  installModelGuideRuntime(pi, { platform: "darwin", env, configPath, connected: new Set(["anthropic", "agy"]) });
   const callHook = event => handlers.tool_call[0](event, {});
   const resultHook = (event) => handlers.tool_result.map((fn) => fn(event, {})).find(Boolean);
 
@@ -555,7 +555,7 @@ test("model-guide pre-read gate applies to browser_agent only when ego backend i
   const handlers = {};
   const pi = { on: (name, fn) => (handlers[name] ??= []).push(fn), registerTool() {} };
   const backendPath = join(dir, "browser-agent.json");
-  installModelGuideRuntime(pi, { env: { HOME: dir, RUBATO_BROWSER_AGENT_CONFIG: backendPath }, configPath, connected: new Set(["anthropic"]) });
+  installModelGuideRuntime(pi, { platform: "darwin", env: { HOME: dir, RUBATO_BROWSER_AGENT_CONFIG: backendPath }, configPath, connected: new Set(["anthropic"]) });
   const callHook = event => handlers.tool_call[0](event, {});
   const resultHook = (event) => handlers.tool_result.map((fn) => fn(event, {})).find(Boolean);
 
@@ -565,6 +565,9 @@ test("model-guide pre-read gate applies to browser_agent only when ego backend i
   assert.equal((await callHook({ toolName: "computer_use", toolCallId: "c1", input: {} }))?.block, true);
   writeFileSync(backendPath, JSON.stringify({ backend: "ego" }));
   assert.equal((await callHook({ toolName: "browser_agent", toolCallId: "b-ego", input: {} }))?.block, true);
+  writeFileSync(backendPath, JSON.stringify({ remotePeer: "desktop" }));
+  assert.equal(await callHook({ toolName: "browser_agent", toolCallId: "remote", input: {} }), undefined);
+  writeFileSync(backendPath, JSON.stringify({ backend: "ego" }));
   // Reading ONLY model-guide (not dispatching) unblocks browser_agent (ego) and computer_use.
   await callHook({ toolName: "read", toolCallId: "r1", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
   resultHook({ toolName: "read", toolCallId: "r1", isError: false, content: [{ type: "text", text: rawSkill }] });
@@ -1184,4 +1187,22 @@ test("session_read formats view=notes text, agents list, provenance labels, and 
   assert.equal(calls.at(-1).args.offsetChars, 100);
   await execute(extPi, "session_search", { query: "needle", sessionId: "current" });
   assert.equal(calls.at(-1).args.sessionId, "current", "externalBridge keeps literal current on session_search");
+});
+
+test("headless relay never demands the caller's model allocation from a native or ACP lead or companion", async t => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const HOME = mkdtempSync(join(tmpdir(), "relay-guide-"));
+  t.after(() => rmSync(HOME, { recursive: true, force: true }));
+  for (const companion of [false, true]) for (const acp of [false, true]) {
+    const handlers = {};
+    installModelGuideRuntime({ on: (name, fn) => (handlers[name] ??= []).push(fn), registerTool() {} }, {
+      companion, env: { HOME, PATH: "" }, platform: "linux",
+    });
+    const sessionManager = acp ? { [Symbol.for("rubato.agy.syncSkillReads")]: async () => null } : {};
+    const call = handlers.tool_call[0];
+    assert.equal(await call({ toolName: "browser_agent", input: {} }, { sessionManager }), undefined);
+    assert.equal((await call({ toolName: "computer_use", input: {} }, { sessionManager }))?.block, true);
+  }
 });

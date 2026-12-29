@@ -129,6 +129,7 @@ test("browser_agent delegates to ego-browser-run using unified agent-allocation 
 	const calls = [];
 	const tools = new Map();
 	const jobs = researchJobs({
+		browserOptions: { platform: "darwin" },
 		inlineRoot: () => join(dir, "inline"),
 		notifyMirror: async () => {},
 		start(command, args, cwd, stdout, stderr, done) {

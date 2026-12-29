@@ -1,6 +1,8 @@
 // Mount RubatoPeerRoute (`/rubato/peer/*`) on T3's server so Rubato's deferred peer tools
 // can use T3's Linked Environments & Remote Delegation without attaching the 50-tool t3-code MCP.
 export const peerBridgeOverlays = [
+  'apps/server/src/RubatoBrowserRelay.ts',
+  'apps/server/src/RubatoBrowserRelay.test.ts',
   'apps/server/src/RubatoProjectTransfer.ts',
   'apps/server/src/RubatoProjectTransferRoute.ts',
   'apps/server/src/RubatoProjectTransferRoute.test.ts',
@@ -15,11 +17,11 @@ export const peerBridgeEdits = {
   'apps/server/src/server.ts': [
     [
       'import * as DeviceService from "./device/DeviceService.ts";',
-      'import { rubatoPeerRouteLayer } from "./RubatoPeerRoute.ts";\nimport { rubatoProjectTransferRouteLayer } from "./RubatoProjectTransferRoute.ts";\n',
+      'import { rubatoBrowserRelayLayer } from "./RubatoBrowserRelay.ts";\nimport { rubatoPeerRouteLayer } from "./RubatoPeerRoute.ts";\nimport { rubatoProjectTransferRouteLayer } from "./RubatoProjectTransferRoute.ts";\n',
     ],
     [
       '    ServerBrowserStream.routeLayer,\n',
-      '    rubatoPeerRouteLayer,\n    rubatoProjectTransferRouteLayer,\n',
+      '    rubatoBrowserRelayLayer,\n    rubatoPeerRouteLayer,\n    rubatoProjectTransferRouteLayer,\n',
     ],
   ],
 };

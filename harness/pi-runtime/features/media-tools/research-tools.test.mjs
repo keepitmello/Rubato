@@ -39,6 +39,7 @@ function fixture(t) {
 	const pids = new Set();
 	const jobHarness = (notifyMirror = null, options = {}) => {
 		const harness = researchJobs({
+			browserOptions: { platform: "darwin" },
 			notifyMirror,
 			queryAside: () => ({ sessions: [] }),
 			...options,

@@ -180,6 +180,7 @@ export function registerResearchTools(pi, jobs = researchJobs(), { platform = pr
 					content: [{ type: "text", text: job.existing
 						? `${label} (${job.id}) was already queued in this conversation. Rubato did not send it again.`
 						: `${label} started (${job.id}). Rubato will bring the result back to this conversation when it finishes. Do not poll it or resend this request; a different question can run alongside it.`
+							+ (job.relayed ? `\nRouting to a linked browser. To stop, call ${WORKER_STOP} with this id.` : "")
 							+ (job.progress ? `\nProgress: ${job.progress}\nRead this file only if you need to inspect actions.`
 								+ (job.backend === "aside" ? " Wait for Aside to finish before taking over the browser."
 									: ` To stop before taking over the UI directly via CLI, call ${WORKER_STOP} with this id. After it finishes, pass this id as continue_id for follow-up steps in the same worker session.`) : "") }],
@@ -200,7 +201,7 @@ export function registerResearchTools(pi, jobs = researchJobs(), { platform = pr
 				if (result.shutdownConfirmed === false) {
 					return { content: [{ type: "text", text: `Worker ${result.id}: ${UNCONFIRMED_SHUTDOWN}` }], details: result, isError: true };
 				}
-				return { content: [{ type: "text", text: `Worker ${result.id}: ${result.status}. The worker is no longer controlling the UI.\nProgress: ${result.progress}` }], details: result };
+				return { content: [{ type: "text", text: `Worker ${result.id}: ${result.status}. The worker is no longer controlling the UI.${result.progress ? `\nProgress: ${result.progress}` : ""}` }], details: result };
 			} catch (error) {
 				return { content: [{ type: "text", text: error.message }], isError: true };
 			}

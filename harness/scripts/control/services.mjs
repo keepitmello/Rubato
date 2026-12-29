@@ -101,14 +101,14 @@ const onboarding = {
 };
 
 const browser = {
-  description: "Browser agent backend and installed browsers. Worker pools are in models.",
-  operations: { update: "Set {backend} or null to restore the platform default." },
+  description: "Browser agent backend, local browsers and active linked desktop. Worker pools are in models.",
+  operations: { update: "Set {backend?:ego|aside, remotePeer?:environmentId} using the full-access linked desktop ID from peer_links. null resets a field. With no override, Linux without local browsers discovers a peer automatically." },
   async show(ctx) {
     const values = await ctx.request("/rubato/browser-agent/status");
     return { values, choices: { backend: values.validBackends } };
   },
   async change(ctx, operation, input) {
-    if (!Object.hasOwn(input, "backend") || Object.keys(input).length !== 1) throw new Error("Expected {backend}.");
+    if (!Object.keys(input).length || Object.keys(input).some(key => !["backend", "remotePeer"].includes(key))) throw new Error("Expected backend or remotePeer.");
     return post("browser-agent")(ctx, operation, input);
   },
 };

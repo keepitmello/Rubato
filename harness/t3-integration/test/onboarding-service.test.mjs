@@ -234,3 +234,16 @@ test('automatic native and ACP selections come from the running engine, never a 
   state.companionModelError = 'cannot restore';
   assert.equal((await service.handle('status')).modelReady, false);
 });
+
+test("a remote Aside browser is ready without local CLI or instructions", async t => {
+  const remote = { environmentId: "mac", backend: "aside" };
+  const service = createOnboardingService({
+    env: fixtureHome(t), platform: "linux", agySignedIn: () => false,
+    getBrowserStatus: async () => ({ effectiveBackend: remote.backend, remote, installed: { aside: false, ego: false } }),
+    getAuthStatus: async () => ({ providers: [] }), getCompanionStatus: async () => ({ settings: {} }),
+    probeAside: () => assert.fail("no local probe"), checkComputerUse: () => ({ done: false }),
+  });
+  const { steps } = await service.handle("status");
+  assert.equal(steps.browser.done, true);
+  assert.deepEqual(steps.browser.remote, remote);
+});

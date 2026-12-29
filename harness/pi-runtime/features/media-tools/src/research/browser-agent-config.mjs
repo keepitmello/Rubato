@@ -97,6 +97,30 @@ export function asideCliSearchDirs({ platform = process.platform, env = process.
 	return [...new Set(dirs)];
 }
 
+export function detectBrowsers({ platform = process.platform, env = process.env } = {}) {
+	const windows = platform === "win32";
+	const dirs = (env.PATH ?? env.Path ?? "").split(windows ? ";" : ":").filter(Boolean);
+	const installed = (name, extra = []) => [...extra, ...dirs].some(dir => {
+		try {
+			accessSync(join(dir, windows ? `${name}.exe` : name), windows ? fsConstants.F_OK : fsConstants.X_OK);
+			return true;
+		} catch { return false; }
+	});
+	const local = join(env.HOME ?? env.USERPROFILE ?? homedir(), ".local", "bin");
+	return { aside: installed("aside", asideCliSearchDirs({ platform, env })), ego: installed("ego-browser", [local]) };
+}
+
+export function needsBrowserPeer(settings, { platform = process.platform, env = process.env, installed } = {}) {
+	if (settings.remotePeer) return true;
+	if (platform !== "linux") return false;
+	const local = installed ?? detectBrowsers({ platform, env });
+	return !local.ego && !local.aside;
+}
+
+function validPeer(value) {
+	return typeof value === "string" && /^[\w.@:-]{1,512}$/.test(value);
+}
+
 function readRaw(configPath) {
 	let text;
 	try {
@@ -135,11 +159,12 @@ export function readBrowserAgentSettings({
 	return {
 		backend: effectiveBackend,
 		savedBackend,
+		remotePeer: validPeer(config?.remotePeer) ? config.remotePeer : null,
 		effectiveBackend,
 		defaultBackend,
 		asideSupported,
 		configPath: resolvedPath,
-		configError: error,
+		configError: config?.remotePeer != null && !validPeer(config.remotePeer) ? "invalid-peer" : error,
 	};
 }
 
@@ -175,6 +200,12 @@ export function writeBrowserAgentSettings(patch, {
 	}
 
 	const payload = nextBackend ? { backend: nextBackend } : {};
+
+	const peer = patch.remotePeer === undefined ? current.remotePeer : patch.remotePeer;
+	if ((patch.remotePeer === undefined && current.configError === "invalid-peer") || (peer !== null && !validPeer(peer))) {
+		throw new BrowserAgentSettingsError("invalid-peer", "remotePeer must be a linked environment ID or null.", "remotePeer");
+	}
+	if (peer) payload.remotePeer = peer;
 
 	mkdirSync(dirname(resolvedPath), { recursive: true, mode: 0o700 });
 	const tmpPath = `${resolvedPath}.${randomUUID()}.tmp`;

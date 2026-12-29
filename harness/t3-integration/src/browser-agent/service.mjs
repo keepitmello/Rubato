@@ -1,55 +1,33 @@
 // Settings > General > Browser agent: server half for choosing between Aside and ego (lite).
 // Persists to ~/.rubato/browser-agent.json via media-tools/src/research/browser-agent-config.mjs
 // so both Pi sessions and the desktop UI share the exact same config and platform rules.
-import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import path from 'node:path';
+import { callBrowserRelay, discoverBrowserPeer } from '../../../pi-runtime/features/media-tools/src/research/browser-relay.mjs';
 import {
   BrowserAgentSettingsError,
   VALID_BACKENDS,
-  asideCliSearchDirs,
+  detectBrowsers, needsBrowserPeer,
   readBrowserAgentSettings,
   writeBrowserAgentSettings,
 } from '../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs';
-
-function hasExecutable(name, { platform = process.platform, env = process.env } = {}) {
-  const home = env.HOME ?? env.USERPROFILE ?? homedir();
-  if (platform !== 'win32') {
-    const localBin = path.join(home, '.local', 'bin', name);
-    if (existsSync(localBin)) return true;
-  } else {
-    if (name === 'aside') {
-      for (const dir of asideCliSearchDirs({ platform, env })) {
-        if (existsSync(path.join(dir, 'aside.exe'))) return true;
-      }
-    }
-    const localBinExe = path.join(home, '.local', 'bin', `${name}.exe`);
-    if (existsSync(localBinExe)) return true;
-  }
-  const checker = platform === 'win32' ? 'where' : 'which';
-  const result = spawnSync(checker, [name], { stdio: 'ignore', timeout: 3_000, env, windowsHide: true });
-  return result.status === 0;
-}
 
 export function createBrowserAgentService({
   configPath,
   platform = process.platform,
   env = process.env,
   detectInstalled,
+  relay = input => callBrowserRelay(input, undefined, env),
 } = {}) {
-  const probeInstalled = detectInstalled ?? (() => ({
-    aside: hasExecutable('aside', { platform, env }),
-    ego: hasExecutable('ego-browser', { platform, env }),
-  }));
-
-  function buildStatus(settings) {
-    return {
-      ...settings,
-      platform,
-      validBackends: [...VALID_BACKENDS],
-      installed: probeInstalled(),
-    };
+  async function buildStatus(settings) {
+    const installed = detectInstalled ? detectInstalled() : detectBrowsers({ platform, env });
+    const status = { ...settings, platform, validBackends: [...VALID_BACKENDS], installed };
+    if (settings.configError === 'invalid-peer') return { ...status, relayError: 'Invalid browser remotePeer. Set a linked environment ID or null.' };
+    if (!needsBrowserPeer(settings, { platform, installed })) return status;
+    try {
+      const { peer, peers } = await discoverBrowserPeer(settings.remotePeer, relay);
+      return { ...status, effectiveBackend: peer.backend, remote: peer, peers };
+    } catch (error) {
+      return { ...status, relayError: error.message };
+    }
   }
 
   return {

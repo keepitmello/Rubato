@@ -6,7 +6,7 @@
 //    team_create, and re-requires only model-guide if ~/.rubato/agent-allocation.json changed mid-window.
 // 3. Registers the deferred `agent_allocation_note` tool (behind tool_search) to save standing model
 //    preferences into ~/.rubato/agent-allocation.json without materializing untouched default seats.
-import { readBrowserAgentSettings } from "../media-tools/src/research/browser-agent-config.mjs";
+import { needsBrowserPeer, readBrowserAgentSettings } from "../media-tools/src/research/browser-agent-config.mjs";
 import {
   LIVE_ALLOCATION_START,
   allocationConfigStamp,
@@ -202,7 +202,7 @@ export function resolveLiveModelGuide({ env = process.env, configPath, connected
  * gating for `Agent` and `team_create` (with mid-window allocation change detection), and the
  * deferred `agent_allocation_note` tool.
  */
-export function installModelGuideRuntime(pi, { env = process.env, configPath, connected, companion = false, injectionOnly = false } = {}) {
+export function installModelGuideRuntime(pi, { env = process.env, platform = process.platform, configPath, connected, companion = false, injectionOnly = false } = {}) {
   let readDispatching = false;
   let readModelGuideStamp = null;
   let windowBoundary;
@@ -279,7 +279,11 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
     const spawn = !injectionOnly && GATED_SPAWN_TOOLS.has(event?.toolName);
     const worker = !injectionOnly && WORKER_GUIDE_ONLY_TOOLS.has(event?.toolName);
     if (companion && event.toolName === "session_create") return undefined;
-    if (worker && event.toolName === "browser_agent" && readBrowserAgentSettings({ env }).effectiveBackend !== "ego") return undefined;
+    if (worker && event.toolName === "browser_agent") {
+      const browser = readBrowserAgentSettings({ env });
+      // A relay uses the desktop's allocation, not this machine's model guide.
+      if (browser.effectiveBackend !== "ego" || needsBrowserPeer(browser, { env, platform })) return undefined;
+    }
     let remote;
     // Bind local reads to the same generation, even when the first gate call
     // happens after compaction. Never cache a remote grant across requests.

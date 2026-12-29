@@ -153,6 +153,10 @@ export function createOnboardingService(options = {}) {
   async function browserStatus() {
     const state = await readBrowser();
     const backend = state.effectiveBackend ?? defaultBrowserBackend;
+    if (state.remote || state.relayError) {
+      return { backend, installed: state.installed, done: Boolean(state.remote),
+        ...(state.remote ? { remote: state.remote } : { error: state.relayError }) };
+    }
     const aside = backend === 'aside' ? await (options.probeAside ?? probeAside)(context) : null;
     const installed = { aside: aside?.done ?? Boolean(state.installed?.aside), ego: Boolean(state.installed?.ego) };
     const soul = probeBrowserSoul(context);
