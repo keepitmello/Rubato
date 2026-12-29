@@ -173,9 +173,11 @@ function usePackagedReleaseInfo() {
  * means `rubato update`, not T3's own updater.
  */
 export function RubatoAboutSection() {
-  const environmentId = useRubatoEnvironment();
+  const connectedEnvironmentId = useRubatoEnvironment();
   const packagedRelease = usePackagedReleaseInfo();
   const release = useRubatoRelease();
+  // Packaged Settings follows Electron's live updater, not the source checkout's restart job.
+  const environmentId = release.known && !release.packaged && !packagedRelease?.isPackaged ? connectedEnvironmentId : null;
   const updater = useDesktopUpdater();
   const [version, setVersion] = useState<RubatoVersion | null>(null);
   const [versionError, setVersionError] = useState<string | null>(null);

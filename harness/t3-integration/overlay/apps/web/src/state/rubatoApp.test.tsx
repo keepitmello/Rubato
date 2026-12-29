@@ -1,3 +1,6 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -14,7 +17,7 @@ vi.mock("./session", async (importOriginal) => {
 
 const { __resetRubatoUpdateCheckForTests, checkRubatoUpdate, useRubatoUpdateCheck } = await import("./rubatoApp");
 const { renderToStaticMarkup } = await import("react-dom/server");
-const { RubatoUpdateDot, jobDescription, runningJob, waitForRestart } = await import("../components/settings/RubatoAboutSection");
+const { RubatoAboutSection, RubatoUpdateDot, jobDescription, runningJob, waitForRestart } = await import("../components/settings/RubatoAboutSection");
 
 const mac = "mac" as EnvironmentId;
 const update = { available: true, commits: 2, changes: [] };
@@ -137,4 +140,36 @@ describe("a scheduled update or restart", () => {
     expect(descriptions.every((text) => text.length > 0)).toBe(true);
     expect(new Set(descriptions).size).toBe(5);
   });
+});
+
+it.each([true, false])("only source Settings polls for source restart jobs (packaged: %s)", async (packaged) => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const bridge = Object.getOwnPropertyDescriptor(window, "desktopBridge");
+  const release = { currentVersion: "0.2.46", phase: "up-to-date" };
+  Object.defineProperty(window, "desktopBridge", { configurable: true, value: { rubatoRelease: {
+    getInfo: async () => ({ isPackaged: packaged, version: release.currentVersion }),
+    getState: async () => packaged ? release : null,
+    onState: () => () => {},
+  } } });
+  __resetRubatoUpdateCheckForTests();
+  postRubato.mockReset().mockResolvedValue({ available: false, busy: false, job: null, result: null });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () => { root.render(<RubatoAboutSection />); });
+    if (packaged) {
+      expect(container.textContent).toContain("v0.2.46");
+      expect(postRubato).not.toHaveBeenCalled();
+    }
+    postRubato.mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(postRubato.mock.calls.filter(([, , action]) => action === "restart-status")).toHaveLength(packaged ? 0 : 20);
+  } finally {
+    act(() => root.unmount());
+    if (bridge) Object.defineProperty(window, "desktopBridge", bridge);
+    else Reflect.deleteProperty(window, "desktopBridge");
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
