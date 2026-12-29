@@ -10,7 +10,7 @@ import { AuthOrchestrationOperateScope, resolveEnvironmentMachineKind, type Scop
 import { CheckIcon, FolderIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getClientSettings, persistClientSettingsUpdate, useClientSettings, useClientSettingsHydrationStatus } from "../hooks/useSettings";
-import { openWorkLocations, projectPresence, useWorkActivity, useWorkLocationRequest, workLocationLabel } from "../lib/rubatoWorkLocation";
+import { openWorkLocations, projectPresence, useWorkActivity, useWorkLocationRequest, visibleWorkActivity, workLocationLabel } from "../lib/rubatoWorkLocation";
 import { machineId, routeMachine, visibleMachines } from "../lib/rubatoMachines";
 import { newProjectId } from "../lib/utils";
 import { uiText } from "../rubatoI18n";
@@ -58,10 +58,11 @@ export type WorkLocationRelayCommand =
       readonly targetWorkspaceRoot?: string;
       readonly targetTitle?: string;
       readonly createWorkspaceRootIfMissing?: boolean;
+      readonly syncFiles?: boolean;
       readonly setAsDefault?: boolean;
     }
   | {
-      readonly kind: "reset_work_location";
+      readonly kind: "reset_work_location" | "pause_sync" | "resume_sync";
       readonly sourceEnvironmentId?: string;
       readonly sourceProjectId?: string;
       readonly sourceWorkspaceRoot?: string;
@@ -243,8 +244,12 @@ async function runCommand(
           deriveLogicalProjectKeyFromSettings(p, settings) === logicalKey);
         const members = link?.members ?? group.map(locationRef);
         const devices = members.map(member => environments.find(e => e.environmentId === member.environmentId));
-        const activity = useWorkActivity.getState()[logicalKey];
         const paused = settings.rubatoPausedWorkSync.includes(logicalKey);
+        const syncFiles = !paused && Boolean(automaticSyncPair(group, link, p => {
+          const env = environments.find(e => e.environmentId === p.environmentId);
+          return env ? machineId(env, environments) : p.environmentId;
+        }));
+        const activity = visibleWorkActivity(useWorkActivity.getState()[logicalKey], syncFiles);
         return {
           environmentId: project.environmentId,
           projectId: project.id,
@@ -254,10 +259,7 @@ async function runCommand(
           logicalKey,
           presence: projectPresence(devices.map(env => env ? machineId(env, environments) : ""),
             devices.every(env => env?.connection.phase === "connected"), activity),
-          syncFiles: !paused && Boolean(automaticSyncPair(group, link, p => {
-            const env = environments.find(e => e.environmentId === p.environmentId);
-            return env ? machineId(env, environments) : p.environmentId;
-          })),
+          syncFiles,
           syncPaused: paused,
           ...(activity?.error ? { syncError: activity.error } : {}),
           linked: Boolean(link),
@@ -363,7 +365,7 @@ async function runCommand(
     const owner = targetProject && linkedLocations(before, locationRef(targetProject));
     if (targetProject?.archivedAt != null || (owner && owner !== previous))
       throw new Error(uiText("This folder is unavailable or already linked to another project."));
-    if (command.automatic && (!targetProject || operation !== "sync" || settingsBefore.rubatoPausedWorkSync.includes(key)))
+    if (command.automatic && (!previous?.syncFiles || !targetProject || operation !== "sync" || settingsBefore.rubatoPausedWorkSync.includes(key)))
       throw new Error(uiText("Project settings changed. Try again."));
     if (transfer) {
       if (previous && (previous.members.length !== 2 || owner !== previous)) throw new Error("Check the linked work locations.");
@@ -407,16 +409,21 @@ async function runCommand(
     }
 
     const targetRef = locationRef(targetProject);
+    if (previous && owner === previous && operation === "sync") {
+      // A retry can enable file sync, but must never rewrite the memory routes.
+      if (!previous.syncFiles || settingsBefore.rubatoPausedWorkSync.includes(key)) {
+        await updateFileSync(key, true, before);
+      }
+      return { key, preferred: previous.preferred, memorySynced: true, filesSynced: true, source: sourceRef, target: targetRef };
+    }
     const linkedAfter = saveWorkLocations(before, key, sourceRef, targetRef);
     if (linkedAfter === before) throw new Error(uiText("This folder is unavailable or already linked to another project."));
-    const preferred = operation === "sync" ? previous?.preferred ?? sourceRef :
+    const preferred = operation === "sync" ? sourceRef :
       operation === "move" || command.setAsDefault !== false ? targetRef : sourceRef;
+    const syncFiles = transfer || (command.syncFiles ?? (!sourceProject.repositoryIdentity && !targetProject.repositoryIdentity));
     const after = linkedAfter.map(item => item.key === key
-      ? { ...item, preferred, syncFiles: item.members.length === 2 } : item);
+      ? { ...item, preferred, syncFiles: syncFiles && item.members.length === 2 } : item);
     const latestProjects = [...deps.projects(), targetProject];
-    if (previous?.syncFiles && sameLocation(previous.preferred, preferred) && owner === previous && transfer) {
-      return { key, preferred, memorySynced: true, filesSynced: true, source: sourceRef, target: targetRef };
-    }
     await syncMemory(before, after, latestProjects);
     try {
       await persistSettings((latest) => {
@@ -429,7 +436,7 @@ async function runCommand(
       await syncMemory(after, getSettings().rubatoWorkLocations, deps.projects());
       throw failure;
     }
-    // An explicit new link supersedes the status of an earlier Git-only pair.
+    // A new link supersedes the status of any previous transfer.
     if (!transfer) useWorkActivity.setState({ [key]: undefined });
     return {
       key,
@@ -452,7 +459,21 @@ async function runCommand(
     };
   }
 
-  if (command.kind === "reset_work_location") {
+  async function updateFileSync(key: string, enabled: boolean, before: ReturnType<typeof getSettings>["rubatoWorkLocations"]) {
+    await persistSettings(latest => {
+      if (JSON.stringify(latest.rubatoWorkLocations) !== JSON.stringify(before))
+        throw new Error(uiText("Project settings changed. Try again."));
+      const paused = latest.rubatoPausedWorkSync.filter(k => k !== key);
+      return {
+        ...latest,
+        rubatoWorkLocations: before.map(item => item.key === key ? { ...item, syncFiles: enabled } : item),
+        rubatoPausedWorkSync: enabled ? paused : [...paused, key],
+      };
+    });
+    useWorkActivity.setState({ [key]: undefined });
+  }
+
+  if (command.kind === "reset_work_location" || command.kind === "pause_sync" || command.kind === "resume_sync") {
     const sourceEnv = resolveEnvironmentTarget(environments, command.sourceEnvironmentId, primaryId,
       command.sourceWorkspaceRoot, command.sourceProjectId, projects);
     if (!sourceEnv) throw new Error("Source environment not found.");
@@ -469,6 +490,14 @@ async function runCommand(
     const before = settingsBefore.rubatoWorkLocations;
     const key = deriveLogicalProjectKeyFromSettings(sourceProject, settingsBefore);
     const link = before.find((item) => item.key === key);
+    if (command.kind !== "reset_work_location") {
+      if (!link || !link.members.some(ref => sameLocation(ref, locationRef(sourceProject))))
+        throw new Error("This folder is not linked.");
+      const enabled = command.kind === "resume_sync";
+      if (enabled && link.members.length !== 2) throw new Error("Check the linked work locations.");
+      await updateFileSync(key, enabled, before);
+      return { key, preferred: link.preferred, syncFiles: enabled, syncPaused: !enabled };
+    }
     if (link?.members.some(({ environmentId }) => {
       const env = environments.find((item) => item.environmentId === environmentId);
       return env?.connection.phase !== "connected";
@@ -518,7 +547,7 @@ export async function reconcileWorkLocations(deps: WorkLocationRelayDeps, stoppe
     // entire rescan on every timer, React remount or unrelated settings edit.
     if (latest.rubatoPausedWorkSync.includes(key) || useWorkActivity.getState()[key]?.state === "blocked") continue;
     const link = latest.rubatoWorkLocations.find(item => item.key === key);
-    const pair = automaticSyncPair(group, link, machine, deps.primaryEnvironmentId());
+    const pair = automaticSyncPair(group, link, machine);
     if (!pair || !pair.every(p => environments.some(env =>
       env.environmentId === p.environmentId && env.connection.phase === "connected"))) continue;
     const [source, target] = pair;
@@ -636,7 +665,8 @@ function WorkLocations({ source }: { source: ScopedProjectRef }) {
   const canBrowse = useFilesystemReadAccess(target?.environmentId ?? null);
   const connected = target?.connection.phase === "connected" && !!target.serverConfig && hasSnapshot;
   const [saving, setBusy] = useState(false);
-  const activity = useWorkActivity(s => key ? s[key] : undefined);
+  const paused = !!key && settings.rubatoPausedWorkSync.includes(key);
+  const activity = useWorkActivity(s => key ? visibleWorkActivity(s[key], !!link?.syncFiles && !paused) : undefined);
   const busy = saving || activity?.state === "syncing" || activity?.state === "moving";
   const [error, setError] = useState<string | null>(null);
   const debounced = useDebouncedValue(path.trim(), 160);
@@ -653,10 +683,8 @@ function WorkLocations({ source }: { source: ScopedProjectRef }) {
   const create = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const close = () => openWorkLocations(null);
   const other = members.length === 2 ? members.find(p => machine(p.environmentId) !== machine(source.environmentId)) : null;
-  const paused = !!key && settings.rubatoPausedWorkSync.includes(key);
-  const canPause = !link && !paused && (activity?.state === "blocked" ||
-    automaticSyncPair(grouped, undefined, p => machine(p.environmentId)) !== null);
-  const save = async (choice: ScopedProjectRef | "link" | "reset" | "sync" | "move") => {
+  const canPause = link?.syncFiles && !paused;
+  const save = async (choice: ScopedProjectRef | "link" | "pause_sync" | "reset" | "sync" | "move") => {
     if (!key || !current || busy) return;
     setBusy(true);
     setError(null);
@@ -670,7 +698,9 @@ function WorkLocations({ source }: { source: ScopedProjectRef }) {
         environments: () => environments, primaryEnvironmentId: readPrimaryEnvironmentId,
         projects: () => projects, createProject: args => create(args),
       };
-      if (choice === "reset") {
+      if (choice === "pause_sync") {
+        await executeWorkLocationCommand({ kind: choice, ...origin }, deps);
+      } else if (choice === "reset") {
         await executeWorkLocationCommand({ kind: "reset_work_location", ...origin }, deps);
       } else if (typeof choice !== "string" && link?.members.some(item => sameLocation(item, choice))) {
         // Changing the default alone needs only that checkout; the memory owner never changes.
@@ -780,7 +810,7 @@ function WorkLocations({ source }: { source: ScopedProjectRef }) {
         </DialogPanel>
         <DialogFooter className="flex-wrap">
           {link && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void save("reset")}>Reset links</Button>}
-          {canPause && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void save("reset")}>Pause automatic sync</Button>}
+          {canPause && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void save("pause_sync")}>Pause automatic sync</Button>}
           <Button variant="outline" size="sm" disabled={busy} onClick={close}>Cancel</Button>
           {other && <Button size="sm" disabled={busy || !current} onClick={() => void save("sync")}>
             {paused ? "Resume sync" : "Sync now"}

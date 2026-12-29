@@ -50,6 +50,10 @@ const settingsPath = path.join(userdata, 'settings.json');
 let settings = {};
 try { settings = JSON.parse(await readFile(settingsPath, 'utf8')); } catch { /* first install */ }
 if (!settings || typeof settings !== 'object') settings = {};
+// 구형 T3의 연결 설정이다. 현재 핀은 관리 정책의 limits.linkedEnvironments를 따른다.
+if (process.env.RUBATO_GUI_SERVER_ONLY === '1' && !Object.hasOwn(settings, 'linkedEnvironmentsEnabled')) {
+  settings.linkedEnvironmentsEnabled = true;
+}
 const instances = settings.providerInstances && typeof settings.providerInstances === 'object'
   ? settings.providerInstances : {};
 // 우리가 예전에 만들어 둔 인스턴스는 끈다 — 같은 드라이버가 둘 뜨면 목록이

@@ -6,7 +6,7 @@ import { page } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { openWorkLocations } from "../lib/rubatoWorkLocation";
 import { RubatoWorkLocationsHost, executeWorkLocationCommand, reconcileWorkLocations } from "./RubatoWorkLocations";
-import { ProjectPresenceIcon } from "./RubatoProjectPresence";
+import { ProjectPresenceIcon, RubatoProjectPresence } from "./RubatoProjectPresence";
 import { useWorkActivity } from "../lib/rubatoWorkLocation";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
 import { applyThemePalette } from "../themePalette";
@@ -56,7 +56,7 @@ vi.mock("../state/query", async (original) => ({ ...(await original<Record<strin
   return { data: root ? { parentPath: root } : null, isSuccess: !!root && root !== "/missing", error: root === "/missing" };
 } }));
 vi.mock("../hooks/useSettings", async (original) => ({ ...(await original<Record<string, unknown>>()),
-  useClientSettings: () => fixtures.settings,
+  useClientSettings: (select?: (s: ClientSettings) => unknown) => select ? select(fixtures.settings!) : fixtures.settings,
   getClientSettings: () => fixtures.settings,
   persistClientSettingsUpdate: async (update: (value: ClientSettings) => ClientSettings) => {
     await fixtures.persist();
@@ -77,7 +77,29 @@ it("keeps a failed Git discovery neutral until a work location has been linked",
   expect(document.querySelector('[data-rubato-presence] .text-warning')).not.toBeNull();
 });
 
-it("syncs Git files without changing either memory store, latches a failure, and respects pause and retry", async () => {
+it("suppresses stale sidebar errors when sync is paused or disabled in another window", async () => {
+  const key = "book";
+  const sidebar = (syncFiles: boolean, paused: boolean) => {
+    fixtures.settings = { ...DEFAULT_CLIENT_SETTINGS,
+      rubatoWorkLocations: [{ key, preferred: remote, members: [local, remote], syncFiles }],
+      rubatoPausedWorkSync: paused ? [key] : [],
+    };
+    return <RubatoProjectPresence group={{ projectKey: key } as never} />;
+  };
+  useWorkActivity.setState({ [key]: { state: "blocked", error: "stale" } });
+  try {
+    await using screen = await render(sidebar(true, false), { router: false });
+    await expect.element(screen.getByRole("img")).toHaveAttribute("data-rubato-presence", "blocked");
+    await screen.rerender(sidebar(true, true));
+    await expect.element(screen.getByRole("img")).toHaveAttribute("data-rubato-presence", "multiple");
+    await screen.rerender(sidebar(false, false));
+    await expect.element(screen.getByRole("img")).toHaveAttribute("data-rubato-presence", "multiple");
+  } finally {
+    useWorkActivity.setState({}, true);
+  }
+});
+
+it("requires opt-in for Git files and pauses or resumes without changing memory or the preferred project", async () => {
   fixtures.settings = DEFAULT_CLIENT_SETTINGS;
   const pair = fixtures.projects.map(p => ({ ...p, repositoryIdentity: { canonicalKey: "github.com/example/book" } }));
   const wait = Promise.withResolvers<void>();
@@ -89,35 +111,54 @@ it("syncs Git files without changing either memory store, latches a failure, and
   };
   const state = async () => (await executeWorkLocationCommand({ kind: "list_work_locations" }, deps) as
     { projects: Array<{ presence: string; syncFiles: boolean }> }).projects[0]!;
+  const link = { kind: "link_work_location", sourceProjectId: local.projectId,
+    targetProjectId: remote.projectId, targetEnvironmentId: remote.environmentId } as const;
+  await reconcileWorkLocations(deps);
+  expect(await state()).toMatchObject({ presence: "multiple", syncFiles: false, linked: false });
+  await executeWorkLocationCommand(link, deps);
+  await reconcileWorkLocations(deps);
+  expect(transfer).not.toHaveBeenCalled();
+  expect(syncMemory).toHaveBeenCalledTimes(1);
+  const saved = fixtures.settings.rubatoWorkLocations[0]!;
+  expect(saved).toMatchObject({ preferred: remote, members: [local, remote], syncFiles: false });
+  useWorkActivity.setState({ [saved.key]: { state: "blocked", error: "stale" } });
+  expect(await state()).toMatchObject({ presence: "multiple", syncFiles: false, linked: true });
+  expect(await state()).not.toHaveProperty("syncError");
+  await executeWorkLocationCommand({ ...link, syncFiles: true }, deps);
   const first = reconcileWorkLocations(deps);
   expect((await state()).presence).toBe("syncing");
   wait.resolve();
   await first;
   expect(await state()).toMatchObject({ presence: "synced", syncFiles: true });
-  expect(transfer.mock.calls[0]![0].environmentId).toBe("mac");
-  expect(fixtures.settings.rubatoWorkLocations).toHaveLength(0);
-  expect(syncMemory).not.toHaveBeenCalled();
   transfer.mockRejectedValueOnce(new Error("conflict"));
   await reconcileWorkLocations(deps);
-  expect((await state()).presence).toBe("blocked");
+  expect(await state()).toMatchObject({ presence: "blocked", syncError: "conflict" });
   for (let tick = 0; tick < 4; tick++) await reconcileWorkLocations(deps);
-  expect(transfer).toHaveBeenCalledTimes(2);
-  await executeWorkLocationCommand({ kind: "reset_work_location", sourceProjectId: local.projectId }, deps);
+  await executeWorkLocationCommand({ kind: "pause_sync", sourceProjectId: local.projectId }, deps);
+  expect(useWorkActivity.getState()[saved.key]).toBeUndefined();
+  expect(await state()).not.toHaveProperty("syncError");
+  expect(await state()).toMatchObject({ presence: "multiple", syncPaused: true, syncFiles: false, linked: true });
+  expect(fixtures.settings.rubatoWorkLocations).toEqual([saved]);
   await reconcileWorkLocations(deps);
   expect(transfer).toHaveBeenCalledTimes(2);
-  expect(fixtures.settings.rubatoWorkLocations).toEqual([]);
-  expect(await state()).toMatchObject({ presence: "multiple", syncPaused: true, syncFiles: false });
-  await executeWorkLocationCommand({ kind: "link_work_location", operation: "sync",
-    sourceProjectId: local.projectId, targetProjectId: remote.projectId, targetEnvironmentId: remote.environmentId }, deps);
+  await executeWorkLocationCommand({ kind: "resume_sync", sourceProjectId: local.projectId }, deps);
+  expect(fixtures.settings.rubatoPausedWorkSync).toEqual([]);
+  expect(fixtures.settings.rubatoWorkLocations).toEqual([{ ...saved, syncFiles: true }]);
+  await reconcileWorkLocations(deps);
+  expect(transfer).toHaveBeenCalledTimes(3);
+  await executeWorkLocationCommand({ kind: "pause_sync", sourceProjectId: local.projectId }, deps);
+  await executeWorkLocationCommand({ ...link, operation: "sync" }, deps);
   expect(await state()).toMatchObject({ presence: "synced", syncPaused: false, syncFiles: true });
-  await reconcileWorkLocations(deps);
-  expect(transfer).toHaveBeenCalledTimes(4);
-  expect(syncMemory).not.toHaveBeenCalled();
-  expect(fixtures.settings.rubatoWorkLocations).toHaveLength(0);
+  expect(syncMemory).toHaveBeenCalledTimes(2);
+  await executeWorkLocationCommand({ kind: "reset_work_location", sourceProjectId: local.projectId }, deps);
+  await executeWorkLocationCommand({ ...link, operation: "sync" }, deps);
+  expect(fixtures.settings.rubatoWorkLocations).toEqual([]);
+  expect(syncMemory).toHaveBeenCalledTimes(3);
+  expect(transfer).toHaveBeenCalledTimes(5);
   useWorkActivity.setState({}, true);
 });
 
-it("lets the user dismiss an unlinked Git conflict in Korean without ever pairing memory", async () => {
+it("lets the user pause a linked Git conflict in Korean without unlinking memory", async () => {
   fixtures.settings = DEFAULT_CLIENT_SETTINGS;
   const original = fixtures.projects;
   fixtures.projects = original.map(p => ({ ...p, repositoryIdentity: { canonicalKey: "github.com/example/book" } })) as never;
@@ -129,6 +170,9 @@ it("lets the user dismiss an unlinked Git conflict in Korean without ever pairin
   fixtures.post.mockClear();
   try {
     await setUiLanguage("ko");
+    await executeWorkLocationCommand({ kind: "link_work_location", syncFiles: true,
+      sourceProjectId: local.projectId, targetProjectId: remote.projectId, targetEnvironmentId: remote.environmentId },
+      { ...deps, syncMemory: vi.fn() });
     await reconcileWorkLocations(deps);
     await using screen = await render(<RubatoWorkLocationsHost />, { router: false });
     await act(() => openWorkLocations(local));
@@ -145,7 +189,7 @@ it("lets the user dismiss an unlinked Git conflict in Korean without ever pairin
     fixtures.post.mockRejectedValueOnce(new Error("Project file conflict: src/read me.ts"));
     await page.getByRole("button", { name: resumeLabel }).click();
     await expect.poll(() => page.getByRole("alert").element().textContent ?? "").toContain("src/read me.ts");
-    expect(fixtures.settings.rubatoWorkLocations).toHaveLength(0);
+    expect(fixtures.settings.rubatoWorkLocations).toHaveLength(1);
     expect(fixtures.settings.rubatoPausedWorkSync).toHaveLength(1);
   } finally {
     await act(() => openWorkLocations(null));
@@ -188,7 +232,7 @@ it("routes a desktop path to WSL, verifies the move before registration and reta
   const wsl = { ...linux!, label: "Studio WSL (Ubuntu)", serverConfig: { environment: {
     ...linux!.serverConfig.environment, desktopHostScope: "machine", wslDistro: "Ubuntu" } } };
   const model = { instanceId: "original", model: "selected" };
-  const projects = [{ ...fixtures.projects[0]!, defaultModelSelection: model }];
+  const projects = [{ ...fixtures.projects[0]!, repositoryIdentity: { canonicalKey: "github.com/example/book" }, defaultModelSelection: model }];
   const wait = Promise.withResolvers<void>();
   const createProject = vi.fn().mockResolvedValue({ _tag: "Success" });
   const transfer = vi.fn().mockReturnValueOnce(wait.promise);
@@ -214,6 +258,7 @@ it("routes a desktop path to WSL, verifies the move before registration and reta
     expect(createProject).not.toHaveBeenCalled();
     await executeWorkLocationCommand(command, deps);
     expect(createProject.mock.calls[0]![0].input.defaultModelSelection).toEqual(model);
+    expect(fixtures.settings.rubatoWorkLocations[0]?.syncFiles).toBe(true);
     expect(fixtures.settings.rubatoWorkLocations[0]?.preferred.environmentId).toBe("linux");
     expect(fixtures.settings.rubatoWorkLocations[0]?.members[0]).toEqual(local);
   } finally {

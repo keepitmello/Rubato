@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -154,7 +154,7 @@ test('install-macos-app removes other app bundles from the runtime directory', (
 //   fail        언제나 실패한다 (서명 키가 낡은 corepack 같은 것)
 //   rejectArch  --cpu/--os 를 거절한다 (전역 vp 0.3.x 가 실제로 그랬다)
 // 받기에 성공하면 T3 의 devDependency 처럼 node_modules/.bin/vp 가 생긴다.
-function installCalls(hostOs, tools, { staged = null } = {}) {
+function installCalls(hostOs, tools, { staged = null, serverOnly = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'rb-install-gui-deps-'));
   try {
     const bin = path.join(root, 'bin');
@@ -184,10 +184,11 @@ function installCalls(hostOs, tools, { staged = null } = {}) {
       writeFileSync(path.join(bin, name), script + '\n');
       chmodSync(path.join(bin, name), 0o755);
     }
-    const start = src.indexOf('build_desktop() {');
+    const start = src.indexOf('build_bundle() {');
     const fn = src.slice(start, src.indexOf('\n}\n', start) + 3);
     const wrapper = [
       'set -uo pipefail',
+      `SERVER_ONLY=${serverOnly ? 1 : 0}`,
       `HOST_OS='${hostOs}'`,
       'is_darwin() { [ "$HOST_OS" = Darwin ]; }',
       `T3_DIR='${t3}'`,
@@ -196,7 +197,7 @@ function installCalls(hostOs, tools, { staged = null } = {}) {
       `staged_build() { echo 'staged_build' >> '${log}'; ${staged === 'fail' ? 'return 1' : 'return 0'}; }`,
       `swap_staged() { echo 'swap_staged' >> '${log}'; }`,
       fn,
-      'build_desktop',
+      'build_bundle',
     ].join('\n');
     const result = spawnSync('bash', ['-c', wrapper], {
       encoding: 'utf8',
@@ -331,7 +332,7 @@ test('a staged bundle is swapped in whole, and the old one goes', async (t) => {
   outputs(root, '', 'old');
   outputs(root, '.rubato-next', 'new');
   writeFileSync(path.join(root, '.rubato-gui-staged'), 'fp\n');
-  const result = runShell([`T3_DIR='${root}'`, 'STAGE_SUFFIX=.rubato-next', `STAGED_STAMP='${root}/.rubato-gui-staged'`,
+  const result = runShell([`T3_DIR='${root}'`, 'SERVER_ONLY=0', 'STAGE_SUFFIX=.rubato-next', `STAGED_STAMP='${root}/.rubato-gui-staged'`,
     'OUTPUT_DIRS="apps/web/dist apps/server/dist apps/desktop/dist-electron"', helpers(), 'swap_staged']);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(path.join(root, 'apps/server/dist/bin.mjs'), 'utf8'), 'new');
@@ -350,7 +351,7 @@ test('a staged bundle that cannot be swapped whole leaves the live one as it was
   outputs(root, '', 'old');
   outputs(root, '.rubato-next', 'new');
   // The last output cannot move into place after the first two did.
-  const result = runShell([`T3_DIR='${root}'`, 'STAGE_SUFFIX=.rubato-next', `STAGED_STAMP='${root}/.rubato-gui-staged'`,
+  const result = runShell([`T3_DIR='${root}'`, 'SERVER_ONLY=0', 'STAGE_SUFFIX=.rubato-next', `STAGED_STAMP='${root}/.rubato-gui-staged'`,
     'OUTPUT_DIRS="apps/web/dist apps/server/dist apps/desktop/dist-electron"', helpers(),
     // A mv that refuses the desktop output, the way a busy or read-only directory would.
     'mv() { case "$1" in apps/desktop/dist-electron.rubato-next) return 1 ;; esac; command mv "$@"; }',
@@ -369,9 +370,9 @@ function prepareRun(t, { stamp = 'old', staged = '', complete = false, deps = tr
   writeFileSync(path.join(root, 'main.cjs'), '');
   writeFileSync(path.join(root, 'stamp'), `${stamp}\n`);
   if (staged) writeFileSync(path.join(root, 'staged'), `${staged}\n`);
-  const block = slice('if [ "$PREPARE" = 1 ]; then', '\nbuilt=0');
+  const block = slice('bundle_current() {', '\nbuilt=0');
   const result = runShell([
-    'PREPARE=1', 'WANT=new', 'DIM=; RST=', `BUNDLE='${root}/main.cjs'`, `STAMP='${root}/stamp'`, `STAGED_STAMP='${root}/staged'`,
+    'SERVER_ONLY=0', 'TARGET=데스크톱', 'BUNDLE_NAME=데스크톱', 'PREPARE=1', 'WANT=new', 'DIM=; RST=', `BUNDLE='${root}/main.cjs'`, `STAMP='${root}/stamp'`, `STAGED_STAMP='${root}/staged'`,
     'ok() { echo "ok $1"; }', 'say() { echo "say $1"; }', 'err() { echo "err $1"; }', 'record_deps_stamp() { :; }',
     `staged_complete() { ${complete ? 'true' : 'false'}; }`, `deps_current() { ${deps ? 'true' : 'false'}; }`,
     `staged_build() { echo BUILD; ${build ? 'true' : 'false'}; }`,
@@ -506,4 +507,82 @@ test('an install right after a prepare does not set up the sources again', (t) =
   const noManifest = spawnSync('bash', [installGui, '--apply'], { encoding: 'utf8', env: { ...process.env,
     RUBATO_GUI_PREPARED: '1', RUBATO_HOST_OS: 'Linux', RUBATO_T3_SOURCE: t3, RUBATO_T3_HOME: path.join(root, 'home') } });
   assert.equal(noManifest.status, 1, 'a failed fingerprint must not be treated as a cache hit');
+});
+
+test('the unstaged server fallback builds only t3', () => {
+  const run = installCalls('Linux', { vp: 'ok' }, { serverOnly: true });
+  assert.equal(run.status, 0, run.output);
+  assert.equal(run.calls.at(-1), 'local-vp run --filter t3 build');
+});
+
+test('server-only installs seed peers once, stage only web/server and reuse the applied fingerprint', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rb-headless-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, 'home');
+  const t3 = path.join(home, '.rubato/t3-source');
+  const here = path.join(root, 'integration');
+  const put = (file, text, mode = 0o644) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text, { mode });
+  };
+  // Stub only the checkout, overlay manifest and compilers. Exercise the real
+  // installer, settings writer, fingerprint, remote entry and directory swaps.
+  mkdirSync(here);
+  copyFileSync(installGui, path.join(here, 'install-gui.sh'));
+  for (const name of ['../scripts', 'assets', 'upstream.json', 'write-gui-settings.mjs', 'desktop-build-fingerprint.mjs']) {
+    symlinkSync(path.resolve(path.dirname(installGui), name), path.resolve(here, name));
+  }
+  mkdirSync(path.join(t3, '.git'), { recursive: true });
+  mkdirSync(path.join(t3, 'apps/web/public'), { recursive: true });
+  const { upstreamCommit } = JSON.parse(readFileSync(path.join(here, 'upstream.json')));
+  put(path.join(root, 'corepack'), '#!/bin/sh\nexit 1\n', 0o755);
+  put(path.join(root, 'git'), `#!/bin/sh
+case "$*" in *"cat-file -e ${upstreamCommit}^{commit}"|*"checkout --force ${upstreamCommit}") exit 0;; *) exit 1;; esac
+`, 0o755);
+  put(path.join(here, 'apply.mjs'), `import { writeFileSync } from 'node:fs';
+if (process.argv.includes('--preserve-edits')) console.log('{"preserved":[]}');
+else writeFileSync(process.argv[3] + '/.rubato-pi-overlay.json', JSON.stringify({ version: 1,
+  upstreamCommit: '${upstreamCommit}', files: { server: { installedHash: process.env.REVISION } } }));`);
+  put(path.join(t3, 'pnpm-lock.yaml'), 'lock');
+  put(path.join(t3, 'node_modules/.bin/vp'), `#!/bin/sh
+[ "$1" = i ] && exit 0
+[ "$*" = 'build --outDir dist.rubato-next --emptyOutDir' ] || exit 1
+mkdir -p "$3" && echo "$REVISION" > "$3/index.html" && echo web >> "$HOME/builds"
+`, 0o755);
+  put(path.join(t3, 'apps/server/scripts/cli.ts'), `import { mkdirSync, writeFileSync } from 'node:fs';
+const dir = 'dist' + process.env.RUBATO_T3_OUT_SUFFIX;
+mkdirSync(dir + '/client', { recursive: true });
+writeFileSync(dir + '/bin.mjs', process.env.REVISION);
+if (process.env.REVISION !== 'broken') writeFileSync(dir + '/client/index.html', 'ok');`);
+  const run = (revision, expected, ...args) => {
+    const result = spawnSync('bash', [path.join(here, 'install-gui.sh'), ...args], {
+      encoding: 'utf8', env: { HOME: home, PATH: `${root}:${process.env.PATH}`, RUBATO_NODE: process.execPath,
+        RUBATO_HOST_OS: 'Linux', REVISION: revision },
+    });
+    assert.equal(result.status, expected, result.stdout + result.stderr);
+  };
+  const settings = path.join(home, '.rubato/t3-home/userdata/settings.json');
+  const entry = path.join(home, '.rubato/t3-remote-server.mjs');
+  const bundle = path.join(t3, 'apps/server/dist/bin.mjs');
+  const builds = () => readFileSync(path.join(home, 'builds'), 'utf8').trim().split('\n').length;
+  run('first', 11, '--prepare', '--server-only');
+  assert.equal(JSON.parse(readFileSync(settings)).linkedEnvironmentsEnabled, true);
+  assert.ok(readFileSync(entry, 'utf8').includes(t3));
+  put(settings, JSON.stringify({ linkedEnvironmentsEnabled: false }));
+  run('first', 0, '--apply'); // Only the remote entry exists.
+  assert.equal(readFileSync(bundle, 'utf8'), 'first');
+  rmSync(entry);
+  run('first', 0, '--apply'); // Only the server bundle exists.
+  assert.equal(builds(), 1);
+  run('next', 10, '--prepare');
+  assert.equal(readFileSync(bundle, 'utf8'), 'first');
+  run('next', 0, '--apply');
+  assert.equal(readFileSync(bundle, 'utf8'), 'next');
+  assert.equal(builds(), 2);
+  assert.equal(JSON.parse(readFileSync(settings)).linkedEnvironmentsEnabled, false);
+  assert.equal(existsSync(path.join(t3, 'apps/desktop')), false);
+  run('broken', 1, '--apply');
+  assert.equal(readFileSync(bundle, 'utf8'), 'next');
+  run('next', 0, '--apply');
+  assert.equal(builds(), 3, 'failed build kept the previous stamp');
 });

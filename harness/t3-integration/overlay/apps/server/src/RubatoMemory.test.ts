@@ -326,6 +326,28 @@ it("keeps server IDs when a window has a different saved ID, and registers folde
   expect(await unlinked.text()).toMatch(/not linked to saved.*peer_links.*linked.*desktop/);
 });
 
+it("forwards file sync preferences and source-only pause/resume to the desktop", async () => {
+  const poll = async () => (await (await peer("client_poll", { timeoutMs: 3000 })).json() as {
+    request: { id: string; command: { kind: string } };
+  }).request;
+  for (const operation of ["pause_sync", "resume_sync", "link"]) {
+    const first = poll();
+    const result = peer("work_location", { operation, sourceProjectId: "local",
+      ...(operation === "link" ? { targetEnvironmentId: "ssh", targetProjectId: "work", syncFiles: false } : {}) });
+    let request = await first;
+    if (operation === "link") {
+      expect(request.command.kind).toBe("list_work_locations");
+      await peer("client_reply", { id: request.id, ok: true, data: {
+        environments: [{ environmentId: "ssh", label: "Linux", phase: "connected" }], projects: [],
+      } });
+      request = await poll();
+      expect(request.command).toMatchObject({ kind: "link_work_location", syncFiles: false, targetProjectId: "work" });
+    } else expect(request.command).toEqual({ kind: operation, sourceProjectId: "local" });
+    await peer("client_reply", { id: request.id, ok: true, data: { key: "book" } });
+    expect((await result).status).toBe(200);
+  }
+});
+
 it("does not equate a linked peer with a different connected desktop just because their labels match", async () => {
   const view = {
     environments: [{ environmentId: "other", label: "desktop", phase: "connected" }], projects: [],

@@ -72,6 +72,8 @@ export interface ClientBridgeCommand {
     | "prefer_work_location"
     | "create_project"
     | "link_work_location"
+    | "pause_sync"
+    | "resume_sync"
     | "reset_work_location";
   readonly [key: string]: unknown;
 }
@@ -615,7 +617,7 @@ export const peerRouteCoreLayer = Layer.unwrap(
               const workspaceRoot = optionalNonEmptyString(body.targetWorkspaceRoot ?? body.workspaceRoot);
               const targetTitle = optionalNonEmptyString(body.targetTitle ?? body.title);
               const createWorkspaceRootIfMissing = body.createWorkspaceRootIfMissing === true;
-              if (["connect", "prefer", "link", "sync", "move", "reset"].includes(operation) && !isLocalBridgeAuthorized(request)) {
+              if (["connect", "prefer", "link", "sync", "pause_sync", "resume_sync", "move", "reset"].includes(operation) && !isLocalBridgeAuthorized(request)) {
                 return Effect.fail(new OrchestratorMcpFailure({
                   code: "capability_denied", message: "Run this operation from the local Rubato desktop.",
                 }));
@@ -668,12 +670,13 @@ export const peerRouteCoreLayer = Layer.unwrap(
                 sourceProjectId: optionalNonEmptyString(body.sourceProjectId),
                 sourceWorkspaceRoot: optionalNonEmptyString(body.sourceWorkspaceRoot),
               };
+              if (operation === "pause_sync" || operation === "resume_sync") return dispatchRelay({ kind: operation, ...source });
               if (operation === "reset") return dispatchRelay({ kind: "reset_work_location", ...source });
               if (!["link", "sync", "move"].includes(operation) || !selector) {
                 return Effect.fail(new OrchestratorMcpFailure({
                   code: "invalid_request", message: !selector
                     ? "Pass targetEnvironmentId from a workLocationConnected entry in peer_projects."
-                    : 'Expected operation "connect", "link", "prefer", "sync", "move", "create_project", or "reset".',
+                    : 'Expected operation "connect", "link", "prefer", "sync", "pause_sync", "resume_sync", "move", "create_project", or "reset".',
                 }));
               }
               return directory.select(selector, true).pipe(Effect.flatMap((target) => dispatchRelay({
@@ -685,6 +688,7 @@ export const peerRouteCoreLayer = Layer.unwrap(
                 targetWorkspaceRoot: workspaceRoot,
                 targetTitle,
                 createWorkspaceRootIfMissing,
+                ...(operation === "link" && typeof body.syncFiles === "boolean" ? { syncFiles: body.syncFiles } : {}),
                 setAsDefault: operation === "move" || (operation === "link" && body.setAsDefault !== false),
               })));
             }

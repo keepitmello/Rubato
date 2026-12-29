@@ -89,11 +89,13 @@ const workLocationParams = Type.Object({
 		Type.Literal("connect"),
 		Type.Literal("prefer"),
 		Type.Literal("sync"),
+		Type.Literal("pause_sync"),
+		Type.Literal("resume_sync"),
 		Type.Literal("move"),
 		Type.Literal("create_project"),
 		Type.Literal("reset"),
 	], {
-		description: "connect: attach a full-access linked peer. link (default): connect folders for automatic sync and shared project + user memory. prefer: switch new chats to an already linked targetProjectId. sync: retry or resume file sync without changing the default; matching Git projects do not need a memory link. move: transfer verified files and switch new chats, keeping the source and its history. create_project: register a folder only. reset: pause automatic sync (even without a link) and unlink any shared memory without deleting projects.",
+		description: "connect: attach a full-access linked peer. link (default): share project and user memory and set the work location. prefer: switch new chats to a linked targetProjectId. sync: transfer now and enable recurring sync for a linked pair; unlinked matching Git checkouts sync once without sharing memory. pause_sync / resume_sync: stop or enable recurring transfers for a linked pair using only the source project, preserving memory and default. move: copy and verify files, switch new chats and enable sync, keeping the source. create_project: register a folder only. reset: unlink memory and stop syncing without deleting projects.",
 	})),
 	sourceEnvironmentId: optionalString("Source machine environmentId or label (defaults to the primary/local machine)."),
 	sourceProjectId: optionalString("Source project ID from peer_projects (or pass sourceWorkspaceRoot)."),
@@ -104,6 +106,9 @@ const workLocationParams = Type.Object({
 	targetTitle: optionalString("Optional display title when creating/registering the target project."),
 	createWorkspaceRootIfMissing: Type.Optional(Type.Boolean({
 		description: "Create the folder on disk if it does not exist yet (default: false; only registers an existing folder).",
+	})),
+	syncFiles: Type.Optional(Type.Boolean({
+		description: "link only: enable recurring two-way file sync for two folders. Defaults off for Git repositories and on for non-Git folders.",
 	})),
 	setAsDefault: Type.Optional(Type.Boolean({
 		description: "Make the linked target machine the default work location for new chats (default: true).",
@@ -229,11 +234,11 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"peer_work_location",
 		"work_location",
 		"Peer Work Location & Memory Link",
-		"Read peer_projects first. connect adds a full-access peer from peer_links to desktop work locations (targetEnvironmentId only; verify with peer_projects). Link, sync files or move a project using targetProjectId or an absolute targetWorkspaceRoot. Existing conversations and models stay on their original host; moves keep the source intact. reset stops sharing. create_project registers a folder only.",
+		"Read peer_projects first. connect adds a full-access peer from peer_links to desktop work locations (targetEnvironmentId only; verify with peer_projects). Pause or resume file sync independently of shared memory. Link, sync files or move a project using targetProjectId or an absolute targetWorkspaceRoot. Existing conversations and models stay on their original host; moves keep the source intact. reset stops sharing. create_project registers a folder only.",
 		workLocationParams,
 		{
 			transformParams: (p) => ({ operation: "link", ...p }),
-			searchKeywords: ["peer", "linked", "machine", "windows", "mac", "wsl", "ssh", "remote", "project", "register", "create", "add", "work", "location", "link", "memory", "sync", "share", "move", "transfer"],
+			searchKeywords: ["peer", "linked", "machine", "windows", "mac", "wsl", "ssh", "remote", "project", "register", "create", "add", "work", "location", "link", "memory", "sync", "pause", "resume", "share", "move", "transfer"],
 		},
 	);
 }

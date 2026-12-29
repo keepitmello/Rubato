@@ -18,6 +18,11 @@ export function openWorkLocations(project: ScopedProjectRef | null, onSaved?: On
 export type WorkActivity = { state: "syncing" | "moving" | "synced" | "blocked"; error?: string };
 export const useWorkActivity = create<Readonly<Record<string, WorkActivity | undefined>>>(() => ({}));
 
+// Settings may change in another window while a failed transfer is still cached here.
+export function visibleWorkActivity(activity: WorkActivity | undefined, enabled: boolean) {
+  return !enabled && activity?.state === "blocked" ? undefined : activity;
+}
+
 export function projectPresence(ids: readonly string[], online: boolean, activity?: WorkActivity) {
   if (activity?.state === "moving" || activity?.state === "syncing") return activity.state;
   if (!online) return "offline";

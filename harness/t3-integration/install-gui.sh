@@ -22,13 +22,16 @@ HOST_OS="${RUBATO_HOST_OS:-$(uname -s)}"
 is_darwin() { [ "$HOST_OS" = Darwin ]; }
 APPLY=0
 PREPARE=0
+SERVER_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
+    --server-only) SERVER_ONLY=1 ;;
     --prepare) APPLY=1; PREPARE=1 ;;
     --help|-h)
-      printf '%s\n' '사용법: harness/t3-integration/install-gui.sh [--apply | --prepare]' \
+      printf '%s\n' '사용법: harness/t3-integration/install-gui.sh [--apply | --prepare] [--server-only]' \
         '  T3 Code를 받아 Rubato overlay를 얹고, 제공자 이름을 Rubato로 연결한다.' \
+        '  --server-only 는 SSH 원격 서버와 웹만 빌드한다. Tailscale Serve 설정은 바꾸지 않는다.' \
         '  --prepare 는 앱을 켜 둔 채 새 번들을 옆 폴더에 미리 빌드한다.'
       exit 0 ;;
     *) printf '모르는 옵션: %s\n' "$1" >&2; exit 2 ;;
@@ -58,7 +61,26 @@ DEPS_STAMP="$T3_DIR/.rubato-gui-deps"
 # 도장은 그 번들이 어느 지문으로 만들어졌는지다.
 STAGE_SUFFIX=.rubato-next
 STAGED_STAMP="$T3_DIR/.rubato-gui-staged"
-OUTPUT_DIRS="apps/web/dist apps/server/dist apps/desktop/dist-electron"
+REMOTE_ENTRY="$HOME/.rubato/t3-remote-server.mjs"
+SERVER_BUNDLE="$T3_DIR/apps/server/dist/bin.mjs"
+# Windows 데스크톱 설치가 중간에 멈춰도 SSH 진입점은 먼저 생긴다.
+case "$HOST_OS" in
+  Darwin|MINGW*|MSYS*|CYGWIN*) ;;
+  *)
+    if [ ! -f "$BUNDLE" ] && { [ -f "$SERVER_BUNDLE" ] || [ -f "$REMOTE_ENTRY" ]; }; then
+      SERVER_ONLY=1
+    fi ;;
+esac
+OUTPUT_DIRS="apps/web/dist apps/server/dist"
+TARGET=데스크톱
+BUNDLE_NAME=데스크톱
+if [ "$SERVER_ONLY" = 1 ]; then
+  TARGET="SSH 원격 서버"
+  BUNDLE_NAME="$TARGET 번들"
+  BUNDLE="$SERVER_BUNDLE"
+else
+  OUTPUT_DIRS="$OUTPUT_DIRS apps/desktop/dist-electron"
+fi
 RUNTIME_STAMP="$T3_DIR/.rubato-gui-runtime"
 
 # T3 는 packageManager 로 pnpm 을 선언하고, 그 설치가 vite-plus 를 devDependency
@@ -69,7 +91,7 @@ RUNTIME_STAMP="$T3_DIR/.rubato-gui-runtime"
 # 새 의존성이 늘어도 옛 node_modules 를 그대로 쓰고 빌드에서 resolve 실패로 터진다
 # (@daypicker/react). 락파일이 달라졌으면 받는다.
 #
-# 도장은 build_desktop 안에서만 찍으면 안 된다. 지문이 맞아 빌드를 통째로 건너뛰는
+# 도장은 build_bundle 안에서만 찍으면 안 된다. 지문이 맞아 빌드를 통째로 건너뛰는
 # 길에서는 node_modules 가 이미 이 핀의 것인데도 도장이 비어 있어, 다음 업데이트가
 # 멀쩡한 설치를 다시 받는다. 두 길 모두에서 남긴다.
 record_deps_stamp() {
@@ -104,18 +126,23 @@ staged_build() {
     for dir in $OUTPUT_DIRS; do rm -rf "$dir$STAGE_SUFFIX"; done
     (cd apps/web && "$vp" build --outDir "dist$STAGE_SUFFIX" --emptyOutDir) || exit 1
     (cd apps/server && RUBATO_T3_OUT_SUFFIX="$STAGE_SUFFIX" "$NODE" scripts/cli.ts build) || exit 1
-    (cd apps/desktop && "$NODE" scripts/build-browser-secret.mjs \
-      && "$NODE" scripts/build-apple-speech.mjs \
-      && "$NODE" scripts/build-preview-annotation-css.mjs \
-      && "$vp" pack --out-dir "dist-electron$STAGE_SUFFIX") || exit 1
+    if [ "$SERVER_ONLY" = 0 ]; then
+      (cd apps/desktop && "$NODE" scripts/build-browser-secret.mjs \
+        && "$NODE" scripts/build-apple-speech.mjs \
+        && "$NODE" scripts/build-preview-annotation-css.mjs \
+        && "$vp" pack --out-dir "dist-electron$STAGE_SUFFIX") || exit 1
+    fi
     staged_complete
   )
 }
 staged_complete() {
-  [ -f "$T3_DIR/apps/web/dist$STAGE_SUFFIX/index.html" ] \
-    && [ -f "$T3_DIR/apps/server/dist$STAGE_SUFFIX/bin.mjs" ] \
-    && [ -f "$T3_DIR/apps/server/dist$STAGE_SUFFIX/client/index.html" ] \
-    && [ -f "$T3_DIR/apps/desktop/dist-electron$STAGE_SUFFIX/main.cjs" ]
+  outputs_complete "$STAGE_SUFFIX"
+}
+outputs_complete() {
+  [ -f "$T3_DIR/apps/web/dist$1/index.html" ] \
+    && [ -f "$T3_DIR/apps/server/dist$1/bin.mjs" ] \
+    && [ -f "$T3_DIR/apps/server/dist$1/client/index.html" ] \
+    && { [ "$SERVER_ONLY" = 1 ] || [ -f "$T3_DIR/apps/desktop/dist-electron$1/main.cjs" ]; }
 }
 # 앱이 내려간 사이에 미리 만든 폴더를 이름만 바꿔 끼운다. 하나라도 못 바꾸면
 # 바꾼 것을 되돌리고 실패한다 — 그러면 부르는 쪽이 그 자리에서 빌드한다.
@@ -154,7 +181,7 @@ runtime_fingerprint() {
     "$T3_DIR/apps/desktop/scripts/electron-launcher.mjs" "$T3_DIR/apps/desktop/package.json" 2>/dev/null \
     | cut -d' ' -f1 | shasum -a 256 | cut -d' ' -f1
 }
-build_desktop() {
+build_bundle() {
   (
     cd "$T3_DIR" || exit 1
     export PATH="$(dirname "$NODE"):$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0
@@ -202,14 +229,16 @@ build_desktop() {
     # 앱이 꺼져 있어도 제자리에 바로 쓰지 않는다. 빌드가 도중에 실패하거나 끊기면
     # 세 폴더 중 일부만 새것이 되고, 옛 번들로 다시 켠 앱은 그 섞인 것을 읽는다.
     # 옆에 다 만든 뒤에만 바꿔 끼우면 실패해도 옛 번들이 통째로 남는다.
+    set -- --filter t3 build
+    [ "$SERVER_ONLY" = 1 ] || set -- --filter @t3tools/desktop "$@"
     if [ -x node_modules/.bin/vp ] && grep -q 'RUBATO_T3_OUT_SUFFIX' apps/server/scripts/cli.ts 2>/dev/null; then
       staged_build && swap_staged
     elif [ -x node_modules/.bin/vp ]; then
-      ./node_modules/.bin/vp run --filter @t3tools/desktop --filter t3 build
+      ./node_modules/.bin/vp run "$@"
     elif command -v corepack >/dev/null 2>&1; then
-      corepack pnpm --filter @t3tools/desktop --filter t3 build
+      corepack pnpm "$@"
     else
-      pnpm --filter @t3tools/desktop --filter t3 build
+      pnpm "$@"
     fi
   )
 }
@@ -236,7 +265,9 @@ if [ "$APPLY" -eq 0 ]; then
   plan "overlay를 적용하고 이름·아이콘·제공자를 Rubato로 쓴다"
   plan "T3 데이터는 $T3_HOME, Pi 서버는 $AGENT_DIR"
   plan "SSH 원격 진입점 $HOME/.rubato/t3-remote-server.mjs 를 만든다"
-  if is_darwin; then
+  if [ "$SERVER_ONLY" = 1 ]; then
+    plan "SSH 원격 서버와 웹만 빌드한다"
+  elif is_darwin; then
     plan "데스크톱을 빌드하고 /Applications/Rubato.app 을 만든다"
   else
     plan "데스크톱을 빌드한다. 실행은 start-gui.sh (T3 electron)"
@@ -247,7 +278,7 @@ fi
 # 소스를 핀 + overlay 로 맞추고 설정·진입점을 쓴다. restart-gui.sh 가 같은 잠금 안에서
 # 방금 --prepare 로 이 일을 마쳤으면(RUBATO_GUI_PREPARED=1) 앱이 내려간 사이에 다시 하지
 # 않는다 — 그동안 소스가 바뀔 틈이 없고, 앱이 꺼져 있는 시간만 1초 남짓 는다.
-if is_darwin; then
+if is_darwin && [ "$SERVER_ONLY" = 0 ]; then
   bash "$HERE/install-macos-app.sh" --check-target || exit 1
 fi
 prepare_sources() {
@@ -306,6 +337,7 @@ for icon in "$HERE"/assets/web/*; do
 done
 ok "아이콘 Rubato"
 
+export RUBATO_GUI_SERVER_ONLY="$SERVER_ONLY"
 export RUBATO_GUI_T3_HOME="$T3_HOME"
 export RUBATO_GUI_BRIDGE="$BRIDGE"
 export RUBATO_GUI_DESCRIPTOR="$DESCRIPTOR"
@@ -316,7 +348,6 @@ ok "제공자 이름 Rubato, 프로젝트 트리 사이드바"
 # 다른 기계의 데스크톱이 이 기계를 SSH 환경으로 붙일 때 부르는 진입점이다.
 # overlay 가 데스크톱의 원격 실행기를 원격 $HOME 기준 이 경로로 고정한다
 # (apply.mjs 의 apps/desktop/src/main.ts 편집). 경로를 바꾸면 거기도 바꿔야 한다.
-REMOTE_ENTRY="$HOME/.rubato/t3-remote-server.mjs"
 mkdir -p "$(dirname "$REMOTE_ENTRY")"
 "$NODE" -e '
 const [out, mod, t3Source, t3Home, node] = process.argv.slice(1);
@@ -329,62 +360,76 @@ require("node:fs").writeFileSync(out, [
   "",
 ].join("\n"));
 ' "$REMOTE_ENTRY" "$HERE/remote-server.mjs" "$T3_DIR" "$T3_HOME" "$NODE" \
-  && ok "SSH 원격 진입점 $REMOTE_ENTRY" || warn "SSH 원격 진입점을 만들지 못했다: $REMOTE_ENTRY"
+  && ok "SSH 원격 진입점 $REMOTE_ENTRY" || {
+    warn "SSH 원격 진입점을 만들지 못했다: $REMOTE_ENTRY"
+    [ "$SERVER_ONLY" = 0 ] || exit 1
+  }
 }
 if [ "$PREPARE" = 1 ] || [ "${RUBATO_GUI_PREPARED-}" != 1 ]; then
   prepare_sources
 fi
 
-WANT="$(build_fingerprint)" || { err "데스크톱 빌드 입력을 확인할 수 없다"; exit 1; }
+WANT="$(build_fingerprint)" || { err "$TARGET 빌드 입력을 확인할 수 없다"; exit 1; }
+# 두 모드는 웹·서버 출력 폴더를 공유한다. 서버만 바꾼 뒤 옛 데스크톱 도장을 믿지 않는다.
+[ "$SERVER_ONLY" = 0 ] || WANT="server:$WANT"
+bundle_current() {
+  [ -f "$BUNDLE" ] && [ "$(cat "$STAMP" 2>/dev/null || true)" = "$WANT" ] || return 1
+  [ "$SERVER_ONLY" = 0 ] || outputs_complete ''
+}
 
 # 앱이 켜져 있을 수 있다. 켜진 앱이 읽는 폴더는 건드리지 않고 옆에만 만든다.
 if [ "$PREPARE" = 1 ]; then
-  if [ -f "$BUNDLE" ] && [ "$(cat "$STAMP" 2>/dev/null || true)" = "$WANT" ]; then
-    ok "데스크톱은 이미 이 핀에 맞다"
+  if bundle_current; then
+    ok "${BUNDLE_NAME}은 이미 이 핀에 맞다"
     record_deps_stamp
     exit 0
   fi
   if [ "$(cat "$STAGED_STAMP" 2>/dev/null || true)" = "$WANT" ] && staged_complete; then
-    ok "새 데스크톱 번들은 이미 옆에 만들어 뒀다"
+    ok "새 $TARGET 번들은 이미 옆에 만들어 뒀다"
     exit 10
   fi
   if ! deps_current; then
-    say "의존성이 바뀌었다. 앱을 끈 뒤에 받고 빌드한다"
+    say "의존성이 바뀌었다. 적용할 때 받고 빌드한다"
     exit 11
   fi
-  say "새 데스크톱 번들을 옆에 만든다 ${DIM}(앱은 켜 둔 채로)${RST}"
+  say "새 $TARGET 번들을 옆에 만든다"
   rm -f "$STAGED_STAMP"
   if staged_build; then
     printf '%s\n' "$WANT" > "$STAGED_STAMP"
-    ok "새 데스크톱 번들 (켤 때 바꿔 끼운다)"
+    ok "새 $TARGET 번들 (적용할 때 바꿔 끼운다)"
     exit 10
   fi
-  err "데스크톱 빌드 실패"
+  err "$TARGET 빌드 실패"
   exit 1
 fi
 
 built=0
-if [ -f "$BUNDLE" ] && [ "$(cat "$STAMP" 2>/dev/null || true)" = "$WANT" ]; then
-  ok "데스크톱은 이미 이 핀에 맞다"
+if bundle_current; then
+  ok "${BUNDLE_NAME}은 이미 이 핀에 맞다"
   record_deps_stamp
   built=1
 elif [ "$(cat "$STAGED_STAMP" 2>/dev/null || true)" = "$WANT" ] && swap_staged; then
   printf '%s\n' "$WANT" > "$STAMP"
-  ok "데스크톱 번들을 미리 만든 것으로 바꿨다"
+  ok "$TARGET 번들을 미리 만든 것으로 바꿨다"
   record_deps_stamp
   built=1
 else
-  say "데스크톱을 빌드한다 ${DIM}(처음이면 몇 분 걸려요)${RST}"
-  if build_desktop; then
+  say "${BUNDLE_NAME}을 빌드한다 ${DIM}(처음이면 몇 분 걸려요)${RST}"
+  if build_bundle && { [ "$SERVER_ONLY" = 0 ] || outputs_complete ''; }; then
     printf '%s\n' "$WANT" > "$STAMP"
     # 다른 지문으로 미리 만들어 둔 번들이 있었다면 이제 쓸 일이 없다.
     for dir in $OUTPUT_DIRS; do rm -rf "$T3_DIR/$dir$STAGE_SUFFIX"; done
     rm -f "$STAGED_STAMP"
-    ok "데스크톱 빌드"
+    ok "$TARGET 빌드"
     built=1
   else
-    err "데스크톱 빌드 실패"
+    err "$TARGET 빌드 실패"
   fi
+fi
+
+if [ "$SERVER_ONLY" = 1 ]; then
+  [ "$built" = 1 ] || exit 1
+  exit 0
 fi
 
 # T3 런처는 아이콘을 mtime 으로만 판단해서, 원본을 Rubato 것으로 바꿔도 먼저 만들어

@@ -4,7 +4,7 @@ import { machineId, machineLabel, machineOptions, visibleMachines } from "../lib
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { SettingsGroup } from "./settings/SettingsGroup";
-import { openWorkLocations, projectPresence, useWorkActivity } from "../lib/rubatoWorkLocation";
+import { openWorkLocations, projectPresence, useWorkActivity, visibleWorkActivity } from "../lib/rubatoWorkLocation";
 import { uiText } from "../rubatoI18n";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import { useEnvironments } from "../state/environments";
@@ -62,7 +62,8 @@ export function RubatoProjectPresence({ group, manage = false }: {
 }) {
   const { environments } = useEnvironments();
   const link = useClientSettings(s => s.rubatoWorkLocations.find(item => item.key === group.projectKey));
-  const activity = useWorkActivity(s => s[group.projectKey]);
+  const paused = useClientSettings(s => s.rubatoPausedWorkSync.includes(group.projectKey));
+  const activity = useWorkActivity(s => visibleWorkActivity(s[group.projectKey], !!link?.syncFiles && !paused));
   if (!link && !activity && visibleMachines(environments).length < 2) return null;
   const refs = link?.members ?? group.memberProjectRefs;
   const devices = new Map<string, string>();

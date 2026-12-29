@@ -141,6 +141,10 @@ gui_installed() {
 }
 gui_broken() {
   gui_installed || return 1
+  if [ "${RUBATO_HOST_OS:-$(uname -s)}" = Linux ] && [ ! -f "$GUI_T3_DIR/apps/desktop/dist-electron/main.cjs" ] \
+    && { [ -f "$GUI_T3_DIR/apps/server/dist/bin.mjs" ] || [ -f "$HOME/.rubato/t3-remote-server.mjs" ]; }; then
+    [ -f "$GUI_T3_DIR/apps/server/dist/bin.mjs" ] && return 1 || return 0
+  fi
   [ -f "$GUI_T3_DIR/apps/desktop/dist-electron/main.cjs" ] || return 0
   # 아래 둘은 맥 앱 번들 얘기다. 다른 OS 에는 .app 도 /Applications 도 없어서,
   # 보면 매번 '깨져 있다' 가 된다.

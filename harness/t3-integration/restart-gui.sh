@@ -20,10 +20,16 @@
 # 종료 코드로 호출한 쪽에 결과를 말한다 — 셋은 서로 달라 보여야 한다.
 #   0  무언가 했다 (번들을 맞췄거나, 껐다 켰다)
 #   1  하려다 실패했다
-#   2  이 머신에 데스크톱 앱이 없다
+#   2  이 머신에 데스크톱 앱도 SSH 원격 서버도 없다
 set -u
 PREPARE_ONLY=0
-[ "${1-}" = --prepare-only ] && PREPARE_ONLY=1
+SERVER_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --prepare-only) PREPARE_ONLY=1 ;;
+    --server-only) SERVER_ONLY=1 ;;
+  esac
+done
 
 HERE="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 # 진행 표시. tty 가 아니면 스스로 빠지므로 파이프·테스트가 보는 것은 그대로다.
@@ -110,12 +116,14 @@ app_running() {
 sync_bundle() {
   [ -f "$INSTALL_GUI" ] || return 0
   mkdir -p "$(dirname "$INSTALL_LOG")" 2>/dev/null || true
-  progress_start "데스크톱 번들을 맞추는 중"
+  progress_start "$TARGET 번들을 맞추는 중"
   # install-gui.sh 는 bash 스크립트다. 리눅스의 sh(dash)로는 못 돈다.
   # 이 실행이 잠금을 쥔 채 방금 준비를 마쳤으면 소스 맞추기는 건너뛴다.
+  set -- --apply
+  [ "$SERVER_ONLY" = 0 ] || set -- "$@" --server-only
   case "${PREPARE_STATUS-1}" in
-    10|11) RUBATO_GUI_PREPARED=1 bash "$INSTALL_GUI" --apply >>"$INSTALL_LOG" 2>&1 ;;
-    *) bash "$INSTALL_GUI" --apply >"$INSTALL_LOG" 2>&1 ;;
+    10|11) RUBATO_GUI_PREPARED=1 bash "$INSTALL_GUI" "$@" >>"$INSTALL_LOG" 2>&1 ;;
+    *) bash "$INSTALL_GUI" "$@" >"$INSTALL_LOG" 2>&1 ;;
   esac
   sync_status=$?
   progress_stop
@@ -181,7 +189,19 @@ if is_darwin && [ -z "${RUBATO_GUI_APP-}" ] && ! rubato_home_is_account_home; th
   exit 2
 fi
 
-if [ ! -e "$GUI_APP" ]; then
+TARGET=데스크톱
+# Windows 데스크톱 설치가 중간에 멈춰도 SSH 진입점은 먼저 생긴다.
+case "$HOST_OS" in
+  Darwin|MINGW*|MSYS*|CYGWIN*) ;;
+  *)
+    if [ ! -f "$GUI_BUNDLE" ] && { [ -f "$T3_DIR/apps/server/dist/bin.mjs" ] || [ -f "$HOME/.rubato/t3-remote-server.mjs" ]; }; then
+      SERVER_ONLY=1
+    fi ;;
+esac
+if [ "$SERVER_ONLY" = 1 ]; then
+  TARGET="SSH 원격 서버"
+  [ -f "$INSTALL_GUI" ] || { ui_fail "서버 설치 스크립트가 없어요: $INSTALL_GUI"; exit 1; }
+elif [ ! -e "$GUI_APP" ]; then
   # Darwin keeps the .app gate. Windows install never creates that path;
   # presence is the T3 desktop build start-gui.sh already launches.
   if is_darwin || [ ! -f "$GUI_BUNDLE" ]; then
@@ -200,11 +220,23 @@ if [ "$PREPARE_ONLY" = 1 ]; then
   PREPARE_LOG="${RUBATO_GUI_PREPARE_LOG:-$HOME/.rubato-pi/logs/rubato-gui-prepare.log}"
   mkdir -p "$(dirname "$PREPARE_LOG")" 2>/dev/null || true
   prepare_status=0
-  bash "$INSTALL_GUI" --prepare >"$PREPARE_LOG" 2>&1 || prepare_status=$?
+  set -- --prepare
+  [ "$SERVER_ONLY" = 0 ] || set -- "$@" --server-only
+  bash "$INSTALL_GUI" "$@" >"$PREPARE_LOG" 2>&1 || prepare_status=$?
   case "$prepare_status" in
     0|10|11) exit 0 ;;
     *) exit 1 ;;
   esac
+fi
+
+if [ "$SERVER_ONLY" = 1 ]; then
+  if ! sync_bundle; then
+    ui_fail "SSH 원격 서버 번들을 맞추지 못했습니다 — 손으로: bash \"$INSTALL_GUI\" --apply --server-only"
+    exit 1
+  fi
+  ui_ok "SSH 원격 서버 번들"
+  restart_ssh_servers || exit 1
+  exit 0
 fi
 
 if ! app_running; then

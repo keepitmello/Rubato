@@ -35,27 +35,16 @@ export function saveWorkLocations(
   return [...links.filter((link) => link !== previous), { ...previous, key, members: next, preferred }];
 }
 
-// A name, path suffix or common host isn't a project identity. Never guess
-// between worktrees, or join a new checkout to an existing pair by accident.
+// A matching Git remote groups checkouts; only a linked pair can opt into recurring transfers.
 export function automaticSyncPair<T extends Member & {
   archivedAt?: string | null | undefined;
   isScratch?: boolean | undefined;
-  repositoryIdentity?: { canonicalKey: string } | null | undefined;
-}>(group: readonly T[], link: WorkLocations[number] | undefined, machine: (p: T) => string,
-  primary?: string | null): readonly [T, T] | null {
+}>(group: readonly T[], link: WorkLocations[number] | undefined,
+  machine: (p: T) => string): readonly [T, T] | null {
+  if (!link?.syncFiles || link.members.length !== 2) return null;
   const active = group.filter(p => !p.isScratch && p.archivedAt == null);
-  if (link) {
-    if (link.members.length !== 2 || !link.syncFiles) return null;
-    const [a, b] = link.members.map(ref => active.find(p => sameLocation(locationRef(p), ref)));
-    return a && b && machine(a) !== machine(b) ? [a, b] : null;
-  }
-  if (active.length !== 2) return null;
-  const [a, b] = active;
-  if (!a?.repositoryIdentity?.canonicalKey || !b || machine(a) === machine(b) ||
-    a.repositoryIdentity.canonicalKey !== b.repositoryIdentity?.canonicalKey) return null;
-  // Unlinked pairs are only for bidirectional file reconciliation. Neither
-  // checkout's ID, nor which desktop noticed it first, confers memory ownership.
-  return b.environmentId === primary ? [b, a] : [a, b];
+  const [a, b] = link.members.map(ref => active.find(p => sameLocation(locationRef(p), ref)));
+  return a && b && machine(a) !== machine(b) ? [a, b] : null;
 }
 
 /** Missing is distinct from unconfigured. A missing default must never become local work. */

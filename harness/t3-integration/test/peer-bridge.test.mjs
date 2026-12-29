@@ -96,13 +96,15 @@ test('the nine deferred peer tools bind the engine session, not a model-selected
   assert.match(cancelRes.content[0].text, /peer_task_cancel failed: Task already finished/);
 
   const workLocTool = registered.find((t) => t.name === 'peer_work_location');
-  for (const operation of ['connect', 'prefer', 'sync', 'move']) {
+  for (const operation of ['connect', 'prefer', 'sync', 'pause_sync', 'resume_sync', 'move']) {
     assert.ok(workLocTool.parameters.properties.operation.anyOf.some(choice => choice.const === operation));
     const args = { operation, sourceProjectId: 'book', targetEnvironmentId: 'Desktop', targetWorkspaceRoot: '/home/user/book' };
     await workLocTool.execute(operation, args, undefined, undefined, ctx);
     assert.deepEqual(calls.at(-1), { action: 'work_location', params: { ...args, sessionId: 'engine-session' } });
   }
+  assert.equal(workLocTool.parameters.properties.syncFiles.type, 'boolean');
   const linkRes = await workLocTool.execute('call-3', {
+    syncFiles: false,
     sourceWorkspaceRoot: '/Users/wy/Github-repos/demo',
     targetEnvironmentId: 'WY-DESKTOP',
     targetWorkspaceRoot: '/home/keepi/code/demo',
@@ -113,6 +115,7 @@ test('the nine deferred peer tools bind the engine session, not a model-selected
     action: 'work_location',
     params: {
       operation: 'link',
+      syncFiles: false,
       sourceWorkspaceRoot: '/Users/wy/Github-repos/demo',
       targetEnvironmentId: 'WY-DESKTOP',
       targetWorkspaceRoot: '/home/keepi/code/demo',

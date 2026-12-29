@@ -456,3 +456,49 @@ test('--prepare-only builds beside the open app and touches nothing else', (t) =
   assert.equal(h.relaunched(), undefined);
   assert.equal(existsSync(join(h.home, '.rubato-pi', 'gui-update', 'app.lock')), false);
 });
+
+for (const marker of ['t3-source/apps/server/dist/bin.mjs', 't3-remote-server.mjs']) {
+  test(`Linux recognizes ${marker} without Electron, even with a matching unrelated process`, (t) => {
+    const h = harness(t, { hostOs: 'Linux', running: true });
+    const file = join(h.home, '.rubato', marker);
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, '');
+    const result = h.run({ RUBATO_T3_SOURCE: join(h.home, '.rubato/t3-source') });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.equal(h.calls(), 'INSTALL-GUI --apply --server-only\nSSH-SERVERS\n');
+    assert.equal(existsSync(join(h.home, '.rubato-pi/gui-update/app.lock')), false);
+  });
+}
+
+test('explicit server preparation uses the lock and leaves SSH running; restart reports SSH failure', (t) => {
+  const h = harness(t, { hostOs: 'Linux', sshServers: 1 });
+  const run = (...args) => spawnSync('sh', [restartGui, '--server-only', ...args], { env: h.env });
+  const lock = join(h.home, '.rubato-pi/gui-update/app.lock');
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, 'pid'), String(process.pid));
+  assert.equal(run().status, 1);
+  assert.equal(h.calls(), '');
+  rmSync(lock, { recursive: true });
+  assert.equal(run('--prepare-only').status, 0);
+  assert.equal(h.calls(), 'INSTALL-GUI --prepare --server-only\n');
+  assert.equal(run().status, 1);
+  assert.equal(h.calls(), 'INSTALL-GUI --prepare --server-only\nINSTALL-GUI --apply --server-only\nSSH-SERVERS\n');
+});
+
+test('a failed server build leaves the connected desktop on the old SSH server', (t) => {
+  const h = harness(t, { hostOs: 'Linux' });
+  executable(h.env.RUBATO_INSTALL_GUI, '#!/bin/sh\nexit 1\n');
+  const result = spawnSync('sh', [restartGui, '--server-only'], { env: h.env });
+  assert.equal(result.status, 1);
+  assert.equal(h.calls(), '');
+});
+
+test('a leftover SSH entry does not bypass the Darwin or Windows desktop gate', (t) => {
+  for (const hostOs of ['Darwin', 'MINGW64_NT-10.0-19045']) {
+    const h = harness(t, { hostOs });
+    mkdirSync(join(h.home, '.rubato'));
+    writeFileSync(join(h.home, '.rubato/t3-remote-server.mjs'), '');
+    assert.equal(h.run().status, 2);
+    assert.equal(h.calls(), '');
+  }
+});
