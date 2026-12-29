@@ -140,8 +140,10 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
   const records = new Map(Object.entries(safe(() => store?.load(), onError) ?? {}).filter(([, record]) => valid(record)));
   // A conversation no record follows any more gives back what inspecting it held (`release`).
   const targetOf = (key, record) => record?.targetId ?? key;
-  const drop = (id) => {
-    const targetId = targetOf(id, records.get(id));
+  const drop = (id, record) => {
+    // A second send can replace this handoff while its first notice is being delivered.
+    if (records.get(id) !== record) return;
+    const targetId = targetOf(id, record);
     records.delete(id);
     if (![...records].some(([key, record]) => targetOf(key, record) === targetId)) safe(() => release(targetId), onError);
   };
@@ -157,11 +159,11 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
   async function check(id, record) {
     const targetId = record.targetId ?? id;
     // Saved as ended before it was let go (an older engine): nothing of this handoff is left to tell.
-    if (record.ended && !followsOn(targetId, record)) { drop(id); return true; }
+    if (record.ended && !followsOn(targetId, record)) { drop(id, record); return true; }
     let current;
     try { current = await inspect(targetId, record); }
     catch (error) {
-      if (error?.code === 'unknown_session') { drop(id); return true; }
+      if (error?.code === 'unknown_session') { drop(id, record); return true; }
       throw error;
     }
     const at = now();
@@ -215,7 +217,7 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
       }
     }
     // After an end, a runtime unloaded with nothing running cannot be woken by its own work again.
-    if (!outcome && record.ended && !record.started && current.status === 'stored') { drop(id); return true; }
+    if (!outcome && record.ended && !record.started && current.status === 'stored') { drop(id, record); return true; }
     // Saved once seen: an engine killed mid-turn leaves the lead stored, and only a saved `started`
     // lets the next engine report it lost.
     if (!outcome) return changedActivity;
@@ -241,7 +243,7 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
         ui: current.ui }); }
     catch (error) {
       record.failures = (record.failures ?? 0) + 1;
-      if (record.failures >= noticeTries) drop(id);
+      if (record.failures >= noticeTries) drop(id, record);
       onError(error);
       return true;
     }
@@ -253,7 +255,7 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
     } else {
       const summary = panelSummary(current.goal?.status === 'blocked' ? current.goal.reason : undefined)
         ?? record.summary ?? null;
-      if (outcome === 'lost' || outcome === 'lost-waiting' || current.status === 'error' || !followsOn(targetId, record)) drop(id);
+      if (outcome === 'lost' || outcome === 'lost-waiting' || current.status === 'error' || !followsOn(targetId, record)) drop(id, record);
       else {
         // Told once: only a final written after this one is a new end. Its later turns are no
         // handoff of their own, so neither the handed message nor a busy turn's skip applies.
