@@ -2,6 +2,7 @@
 // Rubato from the phone (macRestart.ts). Asks first, then follows the job through the computer's
 // absence to its result. An update runs on that computer's own release updater (update-app), never
 // T3's server update.
+import { useIsFocused } from "@react-navigation/native";
 import { AuthEnvironmentMaintainScope, type EnvironmentId } from "@t3tools/contracts";
 import { useLocale } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
@@ -9,6 +10,7 @@ import { Alert, Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { useAppForeground } from "../../lib/appState";
 import { useEnvironmentScope } from "../../state/session";
 import { isRubatoRequestError, postRubato } from "../companions/rubatoHttp";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -28,6 +30,8 @@ export function MacRestartSection(props: {
   const locale = useLocale();
   const ko = locale.startsWith("ko");
   const l = (korean: string, english: string) => (ko ? korean : english);
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
   const canMaintain = useEnvironmentScope(props.environmentId, AuthEnvironmentMaintainScope);
   const canRestart = props.supported && props.connected && canMaintain;
   const [job, setJob] = useState<{ token: string; startedAt: number; kind: MacJobKind } | null>(null);
@@ -43,9 +47,9 @@ export function MacRestartSection(props: {
   const settled = view.phase === "idle" || view.phase === "succeeded" ||
     view.phase === "failed" || view.phase === "unconfirmed";
 
-  // While a restart runs, ask the Mac again; no answer means it is between processes.
+  // The computer owns the job. Only poll while its status is visible; read it immediately on return.
   useEffect(() => {
-    if (job === null || settled) return;
+    if (job === null || settled || !focused || !foreground) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
@@ -68,7 +72,7 @@ export function MacRestartSection(props: {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [props.environmentId, job, settled]);
+  }, [props.environmentId, job, settled, focused, foreground]);
 
   function startJob(kind: MacJobKind) {
     setStarting(kind);
