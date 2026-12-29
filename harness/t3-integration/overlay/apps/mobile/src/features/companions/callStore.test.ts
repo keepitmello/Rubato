@@ -819,6 +819,35 @@ describe("iOS CallKit audio coordination", () => {
     expect(gate.isCallAudioActive()).toBe(false);
   });
 
+  it("can call the same companion back before the Mac acknowledges the CallKit hangup", async () => {
+    native.refuseCallKit = false;
+    let active = false;
+    let sequence = 0;
+    native.dial.mockImplementation(async ({ companion }: { companion: string }) => {
+      if (active) throw new Error("already on a call");
+      active = true;
+      const id = String(++sequence);
+      return { call: { id, uuid: "uuid-" + id, companion, status: "active" }, url: "wss://mac", token: "t" };
+    });
+    let acknowledge!: () => void;
+    native.hangup.mockImplementationOnce(() => new Promise<void>(resolve => {
+      acknowledge = () => { active = false; resolve(); };
+    }));
+    const { startCallBridge, callActions, readCallView } = await store();
+    startCallBridge();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    native.onNativeEnd({ uuid: "uuid-1", by: "person" });
+    await vi.waitFor(() => expect(native.hangup).toHaveBeenCalledOnce());
+    expect(readCallView().current).toBeNull();
+    const redial = callActions.dial("mac" as never, "roo", "Roo");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    acknowledge();
+    await redial;
+    expect(readCallView().error).toBeNull();
+    expect(readCallView().current?.call.id).toBe("2");
+    expect(native.dial).toHaveBeenCalledTimes(2);
+  });
+
   it("claims callAudioGate before CallKit starts and configures playAndRecord/voiceChat policy before connect", async () => {
     native.os = "ios";
     native.refuseCallKit = false;
