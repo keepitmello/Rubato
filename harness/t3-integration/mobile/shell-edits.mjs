@@ -507,11 +507,11 @@ export const shellEdits = {
   ],
   'apps/mobile/src/App.tsx': [
     ["import { ThreadArrangementHost } from \"./features/threads/ThreadArrangementSheet\";\n",
-      "import { ThreadArrangementHost } from \"./features/threads/ThreadArrangementSheet\";\nimport { RubatoCallHost } from \"./features/rubato-shell/companionSurface\";\nimport { RubatoPushHost } from \"./features/rubato-push\";\nimport { RubatoAndroidUpdateHost } from \"./features/rubato-shell/RubatoAndroidUpdateHost\";\n", 'replace'],
+      "import { ThreadArrangementHost } from \"./features/threads/ThreadArrangementSheet\";\nimport { RubatoCallHost } from \"./features/rubato-shell/companionSurface\";\nimport { RubatoPushHost } from \"./features/rubato-push\";\nimport { RubatoLinkedEnvironmentsHost } from \"./features/rubato-projects/RubatoLinkedEnvironmentsHost\";\nimport { RubatoAndroidUpdateHost } from \"./features/rubato-shell/RubatoAndroidUpdateHost\";\n", 'replace'],
     // The call on screen and the ring of an open app, over every route; push tokens kept in line
     // with the relay and every paired Mac (features/rubato-push).
     ["                <ThreadArrangementHost />\n",
-      "                <ThreadArrangementHost />\n                <RubatoCallHost />\n                <RubatoPushHost />\n                <RubatoAndroidUpdateHost />\n", 'replace'],
+      "                <ThreadArrangementHost />\n                <RubatoCallHost />\n                <RubatoPushHost />\n                <RubatoAndroidUpdateHost />\n                <RubatoLinkedEnvironmentsHost />\n", 'replace'],
     // The Live Activity's rows link with upstream's scheme (widgets/AgentActivity.tsx); a tap reaches
     // this app all the same, and opens that thread.
     ["    \"t3code://\",\n    \"t3code-dev://\",\n    \"t3code-preview://\",\n",

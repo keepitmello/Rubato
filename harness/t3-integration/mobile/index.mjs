@@ -46,6 +46,7 @@ import { mobileSessionPromptEdits, mobileSessionPromptOverlays } from './session
 import { mobileWorkingAgentsEdits, mobileWorkingAgentsOverlays } from './working-agents-edits.mjs';
 import { mobileSubagentVendorEdits, mobileSubagentVendorOverlays } from './subagent-vendor-edits.mjs';
 import { mobileSubagentOpenEdits, mobileSubagentOpenOverlays } from './subagent-open-edits.mjs';
+import { linkedEnvironmentEdits, linkedEnvironmentOverlays } from './linked-environment-edits.mjs';
 import { mobileProjectListEdits, mobileProjectListOverlays } from './project-list-edits.mjs';
 import { mobileDefaultModelEdits, mobileDefaultModelOverlays } from './default-model-edits.mjs';
 import { mobileMarkdownPreviewEdits, mobileMarkdownPreviewOverlays } from './markdown-preview-edits.mjs';
@@ -88,6 +89,7 @@ const tables = [
   [mobileWorkingAgentsEdits, mobileWorkingAgentsOverlays],
   [mobileSubagentVendorEdits, mobileSubagentVendorOverlays],
   [mobileSubagentOpenEdits, mobileSubagentOpenOverlays],
+  [linkedEnvironmentEdits, linkedEnvironmentOverlays],
   [mobileProjectListEdits, mobileProjectListOverlays],
   [mobileDefaultModelEdits, mobileDefaultModelOverlays],
   [mobileMarkdownPreviewEdits, mobileMarkdownPreviewOverlays],
