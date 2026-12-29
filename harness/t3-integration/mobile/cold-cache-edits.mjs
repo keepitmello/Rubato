@@ -12,6 +12,7 @@ export const mobileColdCacheOverlays = [
 
 export const mobileColdCacheEdits = {
   'apps/mobile/src/state/use-thread-composer-state.ts': [
+    ['  composerContextImportsAtom,\n', '  composerDraftsAtom,\n'],
     ['import { enqueueThreadOutboxMessage } from "./thread-outbox";\n',
       [
         'import {',
@@ -47,6 +48,8 @@ export const mobileColdCacheEdits = {
         '            activeProviderThread,',
         '          )',
         '        : null;',
+        '      // The editor stays live while the Mac replies. Only this thread’s original draft may be sent and cleared.',
+        '      const draftBeforeCache = appAtomRegistry.get(composerDraftsAtom)[threadKey];',
         '      const confirmed = await confirmColdCacheBeforeSend({',
         '        threadKey,',
         '        environmentId: thread.environmentId,',
@@ -54,6 +57,8 @@ export const mobileColdCacheEdits = {
         '        contextWindow,',
         '      });',
         '      if (!confirmed) return null;',
+        '      if (appAtomRegistry.get(composerDraftsAtom)[threadKey] !== draftBeforeCache ||',
+        '          appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;',
         '    }',
         '    const metadata = makeQueuedMessageMetadata();',
         '',
