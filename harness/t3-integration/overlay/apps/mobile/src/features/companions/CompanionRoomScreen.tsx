@@ -60,7 +60,7 @@ import { openSessionActivity } from "./sessionActivityNavigation";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { buildThreadFeed, createThreadFeedCache } from "@t3tools/client-runtime/work-log/thread-feed";
 import type { ComposerEditorHandle, ComposerTextPaste } from "../../native/T3ComposerEditor.types";
-import { useComposerDraft } from "../../state/use-composer-drafts";
+import { getComposerDraftSnapshot, useComposerDraft } from "../../state/use-composer-drafts";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import {
@@ -104,7 +104,7 @@ import { reviewCopy, type ProposalDecision, type ProposalDraft } from "@t3tools/
 import { ProposalCard, ProposalReview } from "./ProposalCard";
 import type { Proposal } from "./proposalModel";
 import { isClosedProposal, isRevisedProposal, isStaleProposal, proposalActions, useProposals } from "./proposalsStore";
-import { takeRoomRequest, useRoomRequest } from "./roomRequests";
+import { roomPromptText, takeRoomRequest, useRoomRequest } from "./roomRequests";
 import { SENT_FOREGROUND, sentBubbleColor } from "./roomColors";
 import {
   BUBBLE_LINE_RATIO,
@@ -871,7 +871,10 @@ function RoomBody(props: {
   const [focusRequest, setFocusRequest] = useState(0);
   const [placeholder, setPlaceholder] = useState<string>(copy.placeholder);
   const focusComposer = useCallback((text: string | null, hint: string = copy.placeholder) => {
-    if (text !== null) composer.onChangeDraftMessage(text);
+    if (text !== null && composer.composerDraftKey) {
+      const draft = getComposerDraftSnapshot(composer.composerDraftKey);
+      composer.onChangeDraftMessage(roomPromptText(draft.text, text));
+    }
     setPlaceholder(hint);
     setFocusRequest((value) => value + 1);
   }, [composer]);
@@ -879,7 +882,7 @@ function RoomBody(props: {
   const request = useRoomRequest(props.environmentId, props.companionId);
   useEffect(() => {
     if (request === null) return;
-    takeRoomRequest(props.environmentId, props.companionId, request.id);
+    if (!takeRoomRequest(props.environmentId, props.companionId, request.id)) return;
     focusComposer(request.text);
   }, [request, props.environmentId, props.companionId, focusComposer]);
   const proposalLocale = useLocale();

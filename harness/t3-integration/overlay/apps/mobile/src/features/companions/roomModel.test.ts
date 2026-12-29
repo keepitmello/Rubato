@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { RUBATO_VOICE_MARK } from "@t3tools/contracts";
 import { replyBubbleGapMs } from "@t3tools/shared/rubatoReplyBubbles";
 
+import { roomPromptText } from "./roomRequests";
 import type { CallRecord } from "./callTypes";
 import {
   callHeadline, callPreviewLines, companionTyping, feedRoomPreview, fileLines, roomItems, roomLaunchAfter, roomLiveWork, roomPreview, roomTool, sameLiveWork,
@@ -23,6 +24,13 @@ const call = (patch: Partial<CallRecord> & { minutes: number; length?: number })
 };
 
 describe("a companion room", () => {
+  it("keeps an unsent message when a profile or proposal action prefills the room", () => {
+    for (const prompt of ["Draw a new picture", "Redo this change"]) {
+      expect(roomPromptText("Keep my notes", prompt)).toBe(`Keep my notes\n\n${prompt}`);
+      expect(roomPromptText("", prompt)).toBe(prompt);
+    }
+  });
+
   it("draws what the person spoke without its voice mark, underlined, and what they typed as typed", () => {
     const rows = roomItems([
       message("d", "user", `${RUBATO_VOICE_MARK}받아쓴 말`, 0),
