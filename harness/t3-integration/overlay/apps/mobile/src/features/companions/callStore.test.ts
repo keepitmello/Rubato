@@ -11,6 +11,7 @@ const native = vi.hoisted(() => ({
   endCall: vi.fn(),
   requestEnd: vi.fn(),
   onNativeEnd: vi.fn(),
+  onNativeAnswer: vi.fn(),
   setSpeaker: vi.fn(),
   refuseCallKit: true,
   history: vi.fn(),
@@ -161,6 +162,7 @@ vi.mock("../../../modules/rubato-call", () => ({
     getVoipToken: () => native.voipToken,
     activeCalls: () => native.calls,
     addListener: (name: string, handler: unknown) => {
+      if (name === "answer") native.onNativeAnswer.mockImplementation(handler as () => void);
       if (name === "end") native.onNativeEnd.mockImplementation(handler as () => void);
       return { remove() {} };
     },
@@ -772,6 +774,22 @@ describe("Android calls", () => {
 });
 
 describe("iOS CallKit audio coordination", () => {
+  it("does not join a call ended in CallKit while the Mac was answering", async () => {
+    const { startCallBridge, readCallView } = await store();
+    let deliver!: (joined: unknown) => void;
+    native.answer.mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }));
+    startCallBridge();
+    const info = { uuid: "incoming-1", callId: "r1", companion: "roo", state: "answering" };
+    native.onNativeAnswer(info);
+    await vi.waitFor(() => expect(native.answer).toHaveBeenCalledOnce());
+    native.onNativeEnd({ ...info, by: "person" });
+    deliver({ call: { id: "r1", companion: "roo", status: "active" }, url: "wss://mac", token: "t" });
+    await vi.waitFor(() => expect(native.hangup.mock.calls.length || native.events.includes("connect")).toBeTruthy());
+    expect(readCallView().current).toBeNull();
+    expect(native.events).not.toContain("connect");
+    expect(native.hangup).toHaveBeenCalledWith({ callId: "r1" });
+  });
+
   it("keeps the new call's audio policy when an earlier CallKit hangup finishes late", async () => {
     native.refuseCallKit = false;
     const { callActions, startCallBridge, readCallView, gate } = await store();
