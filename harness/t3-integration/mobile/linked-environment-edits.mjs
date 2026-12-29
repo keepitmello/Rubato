@@ -23,6 +23,9 @@ export const linkedEnvironmentEdits = {
   ],
   'apps/mobile/src/features/threads/NewTaskDraftScreen.tsx': [
     ['            setProject(directProject, props.group);', '            setProject(directProject, props.group, true);', 'replace'],
+    // A share is reserved to its route project; importing into a different checkout stays blocked.
+    ['if (showsDirectProject) return;\n        setProject(directProject, props.group);',
+      'if (showsDirectProject) return;\n        setProject(directProject, props.group, Boolean(props.incomingShareId));', 'replace'],
     ['import { readNewThreadProject } from "../../state/new-thread-project";\n',
       'import { useConfirmWorkLocation } from "../rubato-projects/confirmWorkLocation";\n'],
     ['  const lastInitialProjectRefRef = useRef(props.initialProjectRef);',

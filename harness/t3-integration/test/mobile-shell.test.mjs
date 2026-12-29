@@ -179,3 +179,25 @@ test('an edit rewinds only for a replacement going to the phone outbox', {skip: 
     assert.ok(at >= 0 && at < rewind, `must not rewind before ${gate}`);
   }
 });
+
+test('a resumed phone share stays on its reserved project when a linked checkout is preferred', {skip: !process.env.T3_SOURCE}, async () => {
+  const pin = JSON.parse(await readFile(new URL('../upstream.json', import.meta.url), 'utf8'));
+  const path = 'apps/mobile/src/features/threads/NewTaskDraftScreen.tsx';
+  const source = execFileSync('git', ['-C', process.env.T3_SOURCE, 'show', `${pin.upstreamCommit}:${path}`], {encoding: 'utf8'});
+  const edited = mobileEdits[path].reduce((text, [anchor, addition, mode]) =>
+    text.replace(anchor, mode === 'replace' ? addition : addition + anchor), source);
+  // Execute the route's binding, not a copy of the condition. A normal draft takes the default;
+  // the share importer accepts only the environment AND project stamped on its incoming route.
+  const binding = edited.match(/if \(showsDirectProject\) return;\s*(setProject\(directProject,[^;]+;)/)?.[1];
+  assert.ok(binding, 'route-to-draft binding');
+  const applyRoute = new Function('props', 'directProject', 'setProject', binding);
+  const reserved = { environmentId: 'mac', id: 'local' };
+  const preferred = { environmentId: 'linux', id: 'remote' };
+  for (const [shareId, expected] of [[undefined, preferred], ['pending-share', reserved]]) {
+    let target;
+    applyRoute({ incomingShareId: shareId }, reserved, (project, _group, exact) => {
+      target = exact ? project : preferred;
+    });
+    assert.deepEqual(target, expected);
+  }
+});
