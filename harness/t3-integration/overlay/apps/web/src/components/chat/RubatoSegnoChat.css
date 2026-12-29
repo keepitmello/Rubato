@@ -973,3 +973,14 @@ section[data-rubato-proposal] > [data-rubato-proposal-label] {
   font-size: 0.65rem;
   opacity: 0.85;
 }
+
+[data-rubato-segno-bubble] .chat-markdown [data-markdown-alert]:not(:first-child) { margin-top: 0.85em; }
+[data-rubato-segno-bubble] .chat-markdown [data-markdown-alert]:not(:last-child) { margin-bottom: 0.18em; }
+[data-rubato-segno-bubble] .chat-markdown [data-markdown-alert] > [data-markdown-alert-label] {
+  font-size: 1em;
+  margin-block: 0 0.35em;
+}
+[data-side="me"] > [data-rubato-segno-bubble] .chat-markdown [data-markdown-alert] {
+  --rb-alert-ink: currentColor;
+  --rb-alert-mark: currentColor;
+}

@@ -405,8 +405,10 @@ function Bubble({
         {item.images.length > 0 && environmentId ? <Images images={item.images} environmentId={environmentId} /> : null}
         {segnoSplit ? (
           segnoSplit.text ? (
-            <ChatMarkdown text={segnoSplit.text} cwd={cwd} threadRef={threadRef} isStreaming={item.streaming} lineBreaks />
+            <ChatMarkdown text={segnoSplit.text} cwd={cwd} threadRef={threadRef} isStreaming={item.streaming} renderInsights lineBreaks />
           ) : null
+        ) : /^ {0,3}>[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/im.test(item.text) ? (
+          <ChatMarkdown text={item.text} cwd={cwd} threadRef={threadRef} isStreaming={false} parseRawHtml={false} lineBreaks className="text-inherit" />
         ) : item.text ? (
           <p className="whitespace-pre-wrap break-words" style={item.voiced ? VOICE_UNDERLINE : undefined}>
             {item.text}

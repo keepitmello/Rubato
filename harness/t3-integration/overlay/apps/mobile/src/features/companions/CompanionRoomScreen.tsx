@@ -44,7 +44,7 @@ import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { TableParentPanContext } from "../../native/RubatoTableBlock";
-import { hasRubatoBlockSegments } from "../../lib/rubatoMarkdownSegments";
+import { hasRubatoBlockSegments, splitRubatoMarkdownSegments } from "../../lib/rubatoMarkdownSegments";
 import { mobileColumn } from "../../lib/rubatoResponsive";
 import { useSidebarToggle } from "../layout/useSidebarToggle";
 import { composerStripAttachments } from "../../lib/composerImages";
@@ -400,7 +400,9 @@ const Bubble = memo(function Bubble(props: {
   const current = hit && hits.active === messageIdOf(item);
   // Keep links, tables and styled replies in the native markdown renderer. Their
   // bubble carries the highlight; unformatted text can mark each exact occurrence.
-  const inline = pieces && pieces.length > 1 && (mine || !/[`*_~#>[\]|]|https?:|^[-+] /m.test(item.text));
+  const sentAlert = mine && hasRubatoBlockSegments(item.text) &&
+    splitRubatoMarkdownSegments(item.text).some((segment) => segment.kind === "alert");
+  const inline = !sentAlert && pieces && pieces.length > 1 && (mine || !/[`*_~#>[\]|]|https?:|^[-+] /m.test(item.text));
   const block = !mine && hasRubatoBlockSegments(item.text);
   const width = block ? blockWidth : bubbleWidth;
   const contentWidth = width - 2 * BUBBLE_PADDING_X;
@@ -447,8 +449,8 @@ const Bubble = memo(function Bubble(props: {
             ))}
           </View>
         ) : null}
-        {item.text && !mine && !inline ? (
-          <BubbleMarkdown contentWidth={contentWidth} markdown={item.text} body={props.body} media={props.media} />
+        {item.text && (!mine || sentAlert) && !inline ? (
+          <BubbleMarkdown mine={mine} contentWidth={contentWidth} markdown={item.text} body={props.body} media={props.media} />
         ) : item.text || (item.streaming && item.attachments.length === 0) ? (
           <Text
             selectable={!mine}

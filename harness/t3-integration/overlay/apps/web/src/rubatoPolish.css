@@ -772,3 +772,94 @@ button[data-rubato-summary-card]:focus-visible {
   padding: 0;
   list-style: none;
 }
+
+/* The label interrupts the prose; only a short, single paragraph shares its centre. */
+.chat-markdown [data-markdown-alert] {
+  border: 0;
+  padding: 0;
+  margin-block: 1.25em;
+  min-width: 0;
+  text-align: start;
+  color: inherit;
+}
+.chat-markdown [data-markdown-alert="note"] {
+  --rb-alert-ink: var(--rb-note-ink);
+  --rb-alert-mark: var(--rb-note-mark);
+  --rb-alert-user-ink: var(--rb-note-user-ink);
+  --rb-alert-user-mark: var(--rb-note-user-mark);
+}
+.chat-markdown [data-markdown-alert="tip"] {
+  --rb-alert-ink: var(--rb-tip-ink);
+  --rb-alert-mark: var(--rb-tip-mark);
+  --rb-alert-user-ink: var(--rb-tip-user-ink);
+  --rb-alert-user-mark: var(--rb-tip-user-mark);
+}
+.chat-markdown [data-markdown-alert="important"] {
+  --rb-alert-ink: var(--rb-important-ink);
+  --rb-alert-mark: var(--rb-important-mark);
+  --rb-alert-user-ink: var(--rb-important-user-ink);
+  --rb-alert-user-mark: var(--rb-important-user-mark);
+}
+.chat-markdown [data-markdown-alert="warning"] {
+  --rb-alert-ink: var(--rb-warning-ink);
+  --rb-alert-mark: var(--rb-warning-mark);
+  --rb-alert-user-ink: var(--rb-warning-user-ink);
+  --rb-alert-user-mark: var(--rb-warning-user-mark);
+}
+.chat-markdown [data-markdown-alert="caution"] {
+  --rb-alert-ink: var(--rb-caution-ink);
+  --rb-alert-mark: var(--rb-caution-mark);
+  --rb-alert-user-ink: var(--rb-caution-user-ink);
+  --rb-alert-user-mark: var(--rb-caution-user-mark);
+}
+.chat-markdown [data-markdown-alert="insight"] {
+  --rb-alert-ink: var(--rb-insight-ink);
+  --rb-alert-mark: var(--rb-insight-mark);
+  --rb-alert-user-ink: var(--rb-insight-user-ink);
+  --rb-alert-user-mark: var(--rb-insight-user-mark);
+}
+.chat-markdown.user-message-markdown [data-markdown-alert] {
+  --rb-alert-ink: var(--rb-alert-user-ink);
+  --rb-alert-mark: var(--rb-alert-user-mark);
+}
+.chat-markdown [data-markdown-alert]:first-child { margin-top: 0; }
+.chat-markdown [data-markdown-alert]:last-child { margin-bottom: 0; }
+.chat-markdown [data-markdown-alert] > [data-markdown-alert-label] {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35em;
+  color: var(--rb-alert-ink);
+  font-size: 1.055em;
+  font-weight: 700;
+  letter-spacing: -0.016em;
+  line-height: 1.4;
+  margin-block: 0 0.48em;
+}
+.chat-markdown [data-markdown-alert-label] svg {
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+  stroke-width: 2.2;
+  color: var(--rb-alert-mark);
+}
+.chat-markdown [data-markdown-alert-label]::before,
+.chat-markdown [data-markdown-alert-label]::after {
+  content: "";
+  flex: 1 0 0.75em;
+  height: 1px;
+  margin-inline-start: 0.48em;
+  background: linear-gradient(to right, color-mix(in oklab, var(--rb-alert-mark) 60%, transparent),
+    color-mix(in oklab, var(--rb-alert-mark) 4%, transparent));
+}
+.chat-markdown [data-markdown-alert-label]::before {
+  transform: scaleX(-1);
+  margin-inline: 0 0.48em;
+}
+.chat-markdown [data-markdown-alert] > :nth-child(2) { margin-top: 0; }
+.chat-markdown [data-markdown-alert] > :last-child { margin-bottom: 0; }
+.chat-markdown [data-markdown-alert]:not([data-alert-long]) > p:nth-child(2):last-child {
+  text-align: center;
+  text-wrap: balance;
+}

@@ -115,6 +115,8 @@ export function telegramText(text) {
 }
 
 const TONE_DOTS = { good: '🟢', warn: '🟡', bad: '🔴' };
+const ALERT = /^ {0,3}>[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/i;
+const QUOTE = /^ {0,3}>[ \t]?/;
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 
 function tableCells(line) {
@@ -144,8 +146,18 @@ export function telegramMarkup(text) {
   const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
   const out = [];
   let fence = null;
+  let inAlert = false;
+  const content = (line = '') => inAlert ? (QUOTE.test(line) ? line.replace(QUOTE, '') : '') : line;
   for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
+    const raw = lines[index];
+    if (!QUOTE.test(raw)) inAlert = false;
+    const alert = !fence && ALERT.exec(raw)?.[1];
+    if (alert) {
+      out.push(`${alert[0].toUpperCase()}${alert.slice(1).toLowerCase()}:`);
+      inAlert = true;
+      continue;
+    }
+    const line = content(raw);
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence) {
       out.push(line);
@@ -153,10 +165,10 @@ export function telegramMarkup(text) {
       continue;
     }
     if (marker) { fence = marker; out.push(line); continue; }
-    if (line.includes('|') && TABLE_SEPARATOR.test(lines[index + 1] ?? '')) {
+    if (line.includes('|') && TABLE_SEPARATOR.test(content(lines[index + 1]))) {
       let end = index + 2;
-      while (end < lines.length && lines[end].includes('|') && lines[end].trim()) end += 1;
-      out.push(...tableLines(lines.slice(index, end).map(inlineMarkup)));
+      while (end < lines.length && content(lines[end]).includes('|')) end += 1;
+      out.push(...tableLines(lines.slice(index, end).map((value) => inlineMarkup(content(value)))));
       index = end - 1;
       continue;
     }

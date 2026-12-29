@@ -1,3 +1,21 @@
+import { RUBATO_THEMES } from './overlay/packages/shared/src/rubatoThemes.ts';
+import { rubatoAlertPalette } from './overlay/packages/shared/src/rubatoAlertPalette.ts';
+
+// Emit the phone's semantic role pairs into the existing unlayered chat stylesheet.
+// The dark roles already clear every dark surface, so only light needs overrides.
+function alertRoles(selector, id, mode) {
+  const roles = Object.entries(rubatoAlertPalette(id, mode)).map(([kind, colors]) =>
+    ['ink', 'mark', 'user-ink', 'user-mark'].map((role, i) =>
+      `  --rb-${kind}-${role}: ${colors[i]};`).join('\n')).join('\n');
+  return `${selector} {\n${roles}\n}`;
+}
+
+const alertTokens = [
+  alertRoles(':root', 'nocturne', 'light'),
+  alertRoles(':root.dark', 'nocturne', 'dark'),
+  ...RUBATO_THEMES.map(({ id }) => alertRoles(`:root:not(.dark)[data-theme-id="${id}"]`, id, 'light')),
+].join('\n');
+
 // One import site, before @property (a late @import is ignored). Material must follow polish.
 export const indexCssOverlays = [
   'apps/web/src/rubatoPolish.css',
@@ -84,6 +102,6 @@ export const indexCssEdits = {
 `, 'replace'],
     // Keep T3's table layout and copy menu. Korean wraps between words, not characters.
     [`${table}\n  word-break: normal;`, `${table}\n  word-break: keep-all;`, 'replace'],
-    [widthPresets, chatRules, 'replace'],
+    [widthPresets, `${chatRules}\n${alertTokens}\n`, 'replace'],
   ],
 };

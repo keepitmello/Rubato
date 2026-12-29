@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildMobileHtmlPreviewDocument,
+  centerAlertBody,
   computeMobileTableLayout,
   hasRubatoBlockSegments,
   mobileHtmlPreviewHeight,
@@ -225,5 +226,43 @@ describe("html preview segments", () => {
     expect(fullDoc).toContain("Content-Security-Policy");
     expect(fullDoc).toContain("color-scheme:light");
     expect(fullDoc).toContain("rubato-html-height");
+  });
+});
+
+describe("markdown alerts", () => {
+  it("centers a short paragraph but not structured or long bodies", () => {
+    expect(centerAlertBody("**백업**이 끝날 때까지 기다려 주세요.")).toBe(true);
+    for (const body of ["first\n\nsecond", "- item", "1. item", "```js\nf()\n```", "    code", "long prose ".repeat(15)]) {
+      expect(centerAlertBody(body)).toBe(false);
+    }
+  });
+
+  it.each(["note", "tip", "important", "warning", "caution"])("segments %s and keeps body markdown", (alert) => {
+    const markdown = `before\r\n > [!${alert.toUpperCase()}]\r\n > **bold**\r\n >\r\n > - [link](https://example.org)\r\nafter`;
+    expect(hasRubatoBlockSegments(markdown)).toBe(true);
+    expect(splitRubatoMarkdownSegments(markdown)).toMatchObject([
+      { kind: "markdown", content: "before" },
+      { kind: "alert", alert, body: "**bold**\n\n- [link](https://example.org)" },
+      { kind: "markdown", content: "after" },
+    ]);
+  });
+
+  it("keeps examples and ordinary quotes intact", () => {
+    const content = "~~~md\n> [!TIP]\n> hello\n~~~\n> quote\n> [!NOTE] inline\n> [!OTHER]\n    > [!TIP]";
+    expect(splitRubatoMarkdownSegments(content)).toMatchObject([{ kind: "markdown", content }]);
+  });
+
+  it("separates adjacent and streaming alerts without splitting quoted code", () => {
+    const content = ">[!tip]\n> ```md\n> [!WARNING]\n> ```\n> [!NOTE]";
+    expect(splitRubatoMarkdownSegments(content)).toMatchObject([
+      { kind: "alert", alert: "tip", body: "```md\n[!WARNING]\n```" },
+      { kind: "alert", alert: "note", body: "" },
+    ]);
+  });
+
+  it("recognizes the assistant's insight delimiters and resumes ordinary markdown", () => {
+    expect(splitRubatoMarkdownSegments("`★ Insight ───`\nhello\n`───`\nafter")).toMatchObject([
+      { kind: "alert", alert: "insight", body: "hello" }, { kind: "markdown", content: "after" },
+    ]);
   });
 });

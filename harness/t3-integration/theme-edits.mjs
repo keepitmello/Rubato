@@ -25,7 +25,7 @@
 // paints before React mounts cannot drift from the runtime palettes.
 import { RUBATO_THEMES } from './overlay/packages/shared/src/rubatoThemes.ts';
 
-export const themeOverlays = ['packages/shared/src/rubatoThemes.ts'];
+export const themeOverlays = ['packages/shared/src/rubatoThemes.ts', 'packages/shared/src/rubatoAlertPalette.ts'];
 
 const ids = RUBATO_THEMES.map((theme) => theme.id);
 
@@ -202,6 +202,7 @@ export const themeEdits = {
       'export const BUILT_IN_THEME_IDS = ["t3-chat", "grove", "ocean", "ember", "iris"] as const;\n',
       [
         'import { RUBATO_THEMES } from "./rubatoThemes.ts";',
+        'export { rubatoAlertPalette, type RubatoAlertKind } from "./rubatoAlertPalette.ts";',
         '',
         '// Rubato\'s themes replace T3\'s built-ins (rubatoThemes.ts). T3\'s palettes below stay',
         '// defined for the code and tests that name them; no list offers them.',

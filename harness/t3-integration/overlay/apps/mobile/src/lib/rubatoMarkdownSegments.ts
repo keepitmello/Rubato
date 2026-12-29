@@ -1,5 +1,5 @@
 /**
- * Splits a markdown reply into native-rendered markdown runs, GFM tables, `<details>` blocks, and
+ * Splits a markdown reply into native-rendered markdown runs, alerts, GFM tables, `<details>` blocks, and
  * interactive `html preview` fences so the mobile app can render tables with responsive column
  * sizing + `data-tone` text colours, collapsible `<details>`, and live HTML previews (reply-visuals-edits.mjs).
  */
@@ -31,6 +31,20 @@ export interface RubatoTableSegment {
   readonly alignments: ReadonlyArray<TableAlignment>;
 }
 
+export type AlertKind = import("@t3tools/shared/themePalettes").RubatoAlertKind;
+
+/** Center a short sentence, never a list, quotation, code block or extended reading. */
+export function centerAlertBody(body: string): boolean {
+  return body.length <= 120 && !/\n|^(?: {4}|\t)|^\s*(?:[-*+]\s|\d+[.)]\s|[#>|<]|`{3}|~{3}|!\[)/.test(body);
+}
+
+export interface RubatoAlertSegment {
+  readonly kind: "alert";
+  readonly key: string;
+  readonly alert: AlertKind;
+  readonly body: string;
+}
+
 export interface RubatoDetailsSegment {
   readonly kind: "details";
   readonly key: string;
@@ -56,6 +70,7 @@ export interface RubatoMarkdownTextSegment {
 export type RubatoMarkdownSegment =
   | RubatoMarkdownTextSegment
   | RubatoTableSegment
+  | RubatoAlertSegment
   | RubatoDetailsSegment
   | RubatoHtmlPreviewSegment;
 
@@ -72,6 +87,10 @@ export type MobileTableLayout =
       readonly scrollContentWidth: number;
     };
 
+const ALERT = /^ {0,3}>[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*$/im;
+const QUOTE = /^ {0,3}>[ \t]?/;
+const INSIGHT = /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/m;
+const INSIGHT_END = /^( {0,3})(`?)─{3,}\2[ \t]*$/;
 const FENCE_OPEN = /^[ \t]{0,3}(`{3,}|~{3,})/;
 const HTML_PREVIEW_FENCE_OPEN =
   /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*(?:html-preview\b([^\n]*)|html[ \t]+([^\n]*\bpreview\b[^\n]*))$/i;
@@ -200,9 +219,10 @@ function decodeEntities(value: string): string {
   );
 }
 
-/** Fast pre-check so messages without tables, `<details>`, or `html preview` skip segmentation entirely. */
+/** Fast pre-check; the splitter skips examples inside code fences. */
 export function hasRubatoBlockSegments(markdown: string): boolean {
   if (/^[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*html(?:-preview\b|[ \t]+[^\n]*\bpreview\b)/im.test(markdown)) return true;
+  if (ALERT.test(markdown) || INSIGHT.test(markdown)) return true;
   if (/<details\b/i.test(markdown)) return true;
   if (!markdown.includes("|") || !markdown.includes("-")) return false;
   return /^[ \t]*\|?[ \t]*:?-{1,}:?[ \t]*\|/m.test(markdown);
@@ -375,7 +395,7 @@ export function splitRubatoMarkdownSegments(markdown: string): RubatoMarkdownSeg
     return markdown.length > 0 ? [{ kind: "markdown", key: "md:0", content: markdown }] : [];
   }
 
-  const lines = markdown.split("\n");
+  const lines = markdown.split(/\r?\n/);
   const segments: RubatoMarkdownSegment[] = [];
   let mdBuffer: string[] = [];
   let segIdx = 0;
@@ -441,6 +461,35 @@ export function splitRubatoMarkdownSegments(markdown: string): RubatoMarkdownSeg
       activeFenceLen = fenceMatch[1]!.length;
       mdBuffer.push(line);
       i += 1;
+      continue;
+    }
+
+    const alert = ALERT.exec(line);
+    const insight = INSIGHT.exec(line);
+    if (alert || insight) {
+      flushMarkdown();
+      const body: string[] = [];
+      i += 1;
+      let fence: RegExp | undefined;
+      while (i < lines.length) {
+        const next = lines[i]!;
+        if (alert && (!QUOTE.test(next) || (!fence && ALERT.test(next)))) break;
+        i += 1;
+        if (insight && !fence && INSIGHT_END.exec(next)?.[1] === insight[1]) break;
+        const content = alert ? next.replace(QUOTE, "") : next;
+        body.push(content);
+        if (fence) {
+          if (fence.test(content)) fence = undefined;
+        } else {
+          const ticks = FENCE_OPEN.exec(content)?.[1];
+          if (ticks) fence = new RegExp(`^ {0,3}${ticks[0]}{${ticks.length},}[ \\t]*$`);
+        }
+      }
+      segments.push({
+        kind: "alert", key: `alert:${segIdx++}`,
+        alert: insight ? "insight" : alert![1]!.toLowerCase() as AlertKind,
+        body: body.join("\n").replace(/^\n+|\n+$/g, ""),
+      });
       continue;
     }
 

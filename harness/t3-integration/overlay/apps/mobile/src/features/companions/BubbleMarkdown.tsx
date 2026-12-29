@@ -28,6 +28,7 @@ export function BubbleMarkdown(props: {
     return {
       color,
       strongColor: color,
+      alertSurface: mine ? "sent" as const : "room" as const,
       mutedColor: mine ? mutedOnAccent : theme["--color-foreground-muted"],
       linkColor: mine ? color : theme["--color-md-link"],
       inlineCodeColor: mine ? mutedOnAccent : theme["--color-foreground-secondary"],

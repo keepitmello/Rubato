@@ -46,3 +46,14 @@ test('Telegram opens <details> with its summary as a line, and leaves code block
   assert.equal(telegramMarkup(code), code);
   assert.equal(telegramText('**굵게** <span data-tone="warn">비슷</span>'), '굵게 🟡 비슷');
 });
+
+test('Telegram names GitHub alerts without exposing the Markdown marker or quote prefixes', () => {
+  for (const label of ['Note', 'Tip', 'Important', 'Warning', 'Caution']) {
+    assert.equal(telegramText(`> [!${label.toUpperCase()}]\r\n> **본문**\r\n>\r\n> 다음 줄`), `${label}:\n\n본문\n\n다음 줄`);
+  }
+  assert.equal(telegramMarkup('>[!tip]\n> | A | B |\n> |---|---|\n> | 1 | 2 |\n> [!NOTE]\n> next\nafter'),
+    'Tip:\n• 1 — B 2\nNote:\nnext\nafter');
+  assert.equal(telegramMarkup('> [!NOTE]\n> ```md\n> [!TIP]\n> ```\n> done'), 'Note:\n```md\n[!TIP]\n```\ndone');
+  const example = '```md\n> [!CAUTION]\n> literal\n```\n> quote\n> [!NOTE] inline\n> [!other]';
+  assert.equal(telegramMarkup(example), example);
+});

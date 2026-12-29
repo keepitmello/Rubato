@@ -20,12 +20,14 @@ export const replyVisualsOverlays = [
   'apps/web/src/components/chat/RubatoSvgFigure.browser.test.tsx',
   'apps/web/src/components/chat/RubatoHtmlPreview.tsx',
   'apps/web/src/components/chat/RubatoHtmlPreview.browser.test.tsx',
+  'apps/web/src/components/chat/RubatoAlerts.browser.test.tsx',
   'apps/mobile/src/lib/rubatoSvgFigure.ts',
   'apps/mobile/src/lib/rubatoSvgFigure.test.ts',
   'apps/mobile/src/lib/rubatoMarkdownSegments.ts',
   'apps/mobile/src/lib/rubatoMarkdownSegments.test.ts',
   'apps/mobile/src/native/RubatoSvgBlock.tsx',
   'apps/mobile/src/native/RubatoTableBlock.tsx',
+  'apps/mobile/src/native/RubatoAlertBlock.tsx',
   'apps/mobile/src/native/RubatoHtmlPreviewBlock.tsx',
 ];
 
@@ -63,6 +65,8 @@ const svgFigureBranch = `    if (language === "svg") {
 
 export const replyVisualsEdits = {
   'apps/web/src/components/ChatMarkdown.tsx': [
+    ['        data-markdown-alert={alertKind}\n',
+      '        data-alert-long={hastPlainTextDeep(_node).length > 120 ? "" : undefined}\n'],
     ['import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";\n',
       'import { RubatoSvgFigure, rubatoSvgFigureMarkup } from "./chat/RubatoSvgFigure";\n' +
       'import { isRubatoHtmlPreviewFence, RubatoHtmlPreview } from "./chat/RubatoHtmlPreview";\n'],
@@ -79,12 +83,21 @@ export const replyVisualsEdits = {
     ['  if (/^<\\/?(?:p|div|details)\\b/i.test(tag)) return blockBreak;\n  return "";\n',
       '  // Rubato: a toned cell shows its dot; the phone cannot colour words (reply-visuals-edits.mjs).\n  if (/^<span\\b/i.test(tag)) return RUBATO_TONE_DOTS[attribute(tag, "data-tone") ?? ""] ?? "";\n'],
   ],
+  'apps/mobile/src/features/threads/ThreadFeed.tsx': [
+    ['        color: markdownUserBodyColor,\n', '        alertSurface: "user",\n'],
+  ],
+  'apps/mobile/src/native/SelectableMarkdownText.types.ts': [
+    ['export interface NativeMarkdownTextStyle {\n',
+      'export interface NativeMarkdownTextStyle {\n  readonly alertSurface?: "user" | "room" | "sent";\n', 'replace'],
+    ['  readonly textAlign?: "left" | "right";\n', '  readonly textAlign?: "left" | "right" | "center";\n', 'replace'],
+  ],
   'apps/mobile/src/native/EnrichedMarkdownText.tsx': [
     ['import { MermaidCodeBlock } from "./MermaidCodeBlock";\n',
       'import { rubatoSvgBlock } from "./RubatoSvgBlock";\n' +
       'import { RubatoHtmlPreviewBlock } from "./RubatoHtmlPreviewBlock";\n' +
+      'import { RubatoAlertBlock } from "./RubatoAlertBlock";\n' +
       'import { RubatoDetailsBlock, RubatoTableBlock } from "./RubatoTableBlock";\n' +
-      'import { hasRubatoBlockSegments, splitRubatoMarkdownSegments } from "../lib/rubatoMarkdownSegments";\n' +
+      'import { centerAlertBody, hasRubatoBlockSegments, splitRubatoMarkdownSegments } from "../lib/rubatoMarkdownSegments";\n' +
       'import { normalizeSvgFences, svgFenceTitles } from "../lib/rubatoSvgFigure";\n'],
     ['export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {\n',
       'export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {\n' +
@@ -109,7 +122,10 @@ export const replyVisualsEdits = {
       '        marginBottom: props.marginBottom,\n' +
       '      }}\n' +
       '    >\n' +
-      '      {segments.map((segment) => {\n' +
+      '      {segments.map((segment, index) => {\n' +
+      '        if (segment.kind === "alert") return <RubatoAlertBlock key={segment.key} segment={segment} textStyle={props.textStyle} before={index > 0} after={!!segments[index + 1] && segments[index + 1]?.kind !== "alert"}>\n' +
+      '          {segment.body ? <MobileEnrichedMarkdownText {...props} markdown={segment.body} {...(centerAlertBody(segment.body) ? { textAlign: "center" as const } : {})} marginTop={0} marginBottom={0} /> : null}\n' +
+      '        </RubatoAlertBlock>;\n' +
       '        if (segment.kind === "table") {\n' +
       '          return (\n' +
       '            <RubatoTableBlock\n' +
