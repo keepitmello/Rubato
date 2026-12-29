@@ -367,10 +367,145 @@ function WorkerMirror({ environmentId, threadId, overlay, status }: RubatoBrowse
           top: `clamp(${EDGE_MARGIN}px, ${pos.y}px, 100vh - ${size.height + EDGE_MARGIN}px)`,
         } : { right: 20, bottom: 20 }),
       }}
-      className="group fixed z-50 overflow-hidden rounded-xl border border-black/15 bg-neutral-950 text-white shadow-[0_20px_50px_rgba(0,0,0,0.34)] dark:border-white/15"
+      className="group fixed z-50 flex flex-col overflow-hidden rounded-xl border border-black/15 bg-neutral-950 text-white shadow-[0_20px_50px_rgba(0,0,0,0.34)] dark:border-white/15"
     >
-      {/* Full-bleed clean PiP viewport */}
-      <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-neutral-950">
+      {/* Always-visible top toolbar so drag and close controls never disappear */}
+      <div data-mirror-header className="shrink-0">
+        <div
+          onPointerDown={(event) => beginDrag(event, false)}
+          className="flex h-8 cursor-grab touch-none select-none items-center justify-between gap-2 border-b border-white/10 bg-neutral-950/95 px-2.5 active:cursor-grabbing"
+        >
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
+            <span className="truncate font-medium text-white/90">
+              {hostLabel || uiText("Browser worker")}
+            </span>
+            <span className="shrink-0 text-white/45">· {backend === "aside" ? "Aside" : "Ego"}</span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setInteractive((v) => !v)}
+              data-mirror-action="interactive"
+              title={interactive ? uiText("Direct control on (click & scroll)") : uiText("View only")}
+              className={cn(
+                "rounded px-1.5 py-1 text-[10.5px] transition-colors",
+                interactive
+                  ? "bg-white/15 text-white"
+                  : "text-white/65 hover:bg-white/10 hover:text-white",
+              )}
+            >
+              <Hand className="size-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowControls((v) => !v)}
+              data-mirror-action="controls"
+              title={uiText("Go to URL or type")}
+              className={cn(
+                "rounded p-1 transition-colors",
+                showControls
+                  ? "bg-white/15 text-white"
+                  : "text-white/65 hover:bg-white/10 hover:text-white",
+              )}
+            >
+              <Keyboard className="size-3" />
+            </button>
+            <button
+              type="button"
+              disabled={busyAction === "record"}
+              onClick={() => void handleToggleRecord()}
+              data-mirror-action="record"
+              title={isRecording ? uiText("Stop recording and save MP4") : uiText("Start recording")}
+              className={cn(
+                "inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] font-medium transition-colors",
+                isRecording
+                  ? "bg-red-500/20 text-red-300"
+                  : "text-white/65 hover:bg-white/10 hover:text-white",
+              )}
+            >
+              {isRecording ? (
+                <>
+                  <Square className="size-2.5 fill-current" />
+                  <span className="tabular-nums">{formatDuration(recordElapsedMs)}</span>
+                </>
+              ) : (
+                <Circle className="size-2.5 fill-red-400 text-red-400" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => void sendInput("reload")}
+              data-mirror-action="reload"
+              title={uiText("Reload")}
+              className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              <RefreshCw className={cn("size-3", busyAction === "reload" && "animate-spin")} />
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleExpand}
+              data-mirror-action="expand"
+              title={isExpanded ? uiText("Shrink to PiP") : uiText("Expand")}
+              className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              {isExpanded ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
+            </button>
+            <button
+              type="button"
+              onClick={overlay.toggle}
+              data-mirror-action="minimize"
+              title={uiText("Minimize")}
+              className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              <Minus className="size-3" />
+            </button>
+            <button
+              type="button"
+              onClick={overlay.close}
+              data-mirror-action="close"
+              aria-label={uiText("Close")}
+              title={uiText("Close")}
+              className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        </div>
+
+        {showControls ? (
+          <form
+            onSubmit={(e) => void handleSubmitControl(e)}
+            className="flex items-center gap-1 border-b border-white/10 bg-neutral-950/95 px-2 py-1"
+          >
+            <input
+              type="text"
+              value={typeInput}
+              onChange={(e) => setTypeInput(e.target.value)}
+              placeholder={uiText("Enter URL (https://...) or text to type…")}
+              className="min-w-0 flex-1 rounded border border-white/15 bg-black/50 px-2 py-0.5 text-[11px] text-white outline-none placeholder:text-white/40 focus:border-white/40"
+            />
+            <button
+              type="button"
+              onClick={() => void sendInput("press", { key: "Enter" })}
+              className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-white/75 hover:bg-white/10 hover:text-white"
+              title="Enter"
+            >
+              ⏎
+            </button>
+            <button
+              type="submit"
+              disabled={!typeInput.trim() || busyAction !== null}
+              className="rounded bg-white/15 px-1.5 py-0.5 text-white hover:bg-white/25 disabled:opacity-40"
+            >
+              <Send className="size-2.5" />
+            </button>
+          </form>
+        ) : null}
+      </div>
+
+      {/* Clean PiP viewport */}
+      <div className="relative flex min-h-0 flex-1 w-full items-center justify-center overflow-hidden bg-neutral-950">
         {dataUrl ? (
           <div className="relative flex h-full w-full items-center justify-center">
             <img
@@ -398,147 +533,6 @@ function WorkerMirror({ environmentId, threadId, overlay, status }: RubatoBrowse
             <span>{frame?.error || uiText(`Waiting for ${backend === "ego" ? "Ego" : "Aside"} view`)}</span>
           </div>
         )}
-
-        {/* Edge-to-edge quiet macOS glass toolbar — visible on hover, focus, or when input bar is open */}
-        <div
-          className={cn(
-            "absolute inset-x-0 top-0 z-10 transition-opacity duration-150",
-            showControls || !dataUrl
-              ? "opacity-100"
-              : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
-          )}
-        >
-          <div
-            onPointerDown={(event) => beginDrag(event, false)}
-            className="flex h-8 cursor-grab touch-none select-none items-center justify-between gap-2 border-b border-white/10 bg-neutral-950/80 px-2.5 backdrop-blur-md active:cursor-grabbing"
-          >
-            <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
-              <span className="truncate font-medium text-white/90">
-                {hostLabel || uiText("Browser worker")}
-              </span>
-              <span className="shrink-0 text-white/45">· {backend === "aside" ? "Aside" : "Ego"}</span>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-0.5">
-              <button
-                type="button"
-                onClick={() => setInteractive((v) => !v)}
-                data-mirror-action="interactive"
-                title={interactive ? uiText("Direct control on (click & scroll)") : uiText("View only")}
-                className={cn(
-                  "rounded px-1.5 py-1 text-[10.5px] transition-colors",
-                  interactive
-                    ? "bg-white/15 text-white"
-                    : "text-white/65 hover:bg-white/10 hover:text-white",
-                )}
-              >
-                <Hand className="size-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowControls((v) => !v)}
-                data-mirror-action="controls"
-                title={uiText("Go to URL or type")}
-                className={cn(
-                  "rounded p-1 transition-colors",
-                  showControls
-                    ? "bg-white/15 text-white"
-                    : "text-white/65 hover:bg-white/10 hover:text-white",
-                )}
-              >
-                <Keyboard className="size-3" />
-              </button>
-              <button
-                type="button"
-                disabled={busyAction === "record"}
-                onClick={() => void handleToggleRecord()}
-                data-mirror-action="record"
-                title={isRecording ? uiText("Stop recording and save MP4") : uiText("Start recording")}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] font-medium transition-colors",
-                  isRecording
-                    ? "bg-red-500/20 text-red-300"
-                    : "text-white/65 hover:bg-white/10 hover:text-white",
-                )}
-              >
-                {isRecording ? (
-                  <>
-                    <Square className="size-2.5 fill-current" />
-                    <span className="tabular-nums">{formatDuration(recordElapsedMs)}</span>
-                  </>
-                ) : (
-                  <Circle className="size-2.5 fill-red-400 text-red-400" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => void sendInput("reload")}
-                data-mirror-action="reload"
-                title={uiText("Reload")}
-                className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
-              >
-                <RefreshCw className={cn("size-3", busyAction === "reload" && "animate-spin")} />
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleExpand}
-                data-mirror-action="expand"
-                title={isExpanded ? uiText("Shrink to PiP") : uiText("Expand")}
-                className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
-              >
-                {isExpanded ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
-              </button>
-              <button
-                type="button"
-                onClick={overlay.toggle}
-                data-mirror-action="minimize"
-                title={uiText("Minimize")}
-                className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
-              >
-                <Minus className="size-3" />
-              </button>
-              <button
-                type="button"
-                onClick={overlay.close}
-                data-mirror-action="close"
-                title={uiText("Close")}
-                className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-          </div>
-
-          {showControls ? (
-            <form
-              onSubmit={(e) => void handleSubmitControl(e)}
-              className="flex items-center gap-1 border-b border-white/10 bg-neutral-950/85 px-2 py-1 backdrop-blur-md"
-            >
-              <input
-                type="text"
-                value={typeInput}
-                onChange={(e) => setTypeInput(e.target.value)}
-                placeholder={uiText("Enter URL (https://...) or text to type…")}
-                className="min-w-0 flex-1 rounded border border-white/15 bg-black/50 px-2 py-0.5 text-[11px] text-white outline-none placeholder:text-white/40 focus:border-white/40"
-              />
-              <button
-                type="button"
-                onClick={() => void sendInput("press", { key: "Enter" })}
-                className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-white/75 hover:bg-white/10 hover:text-white"
-                title="Enter"
-              >
-                ⏎
-              </button>
-              <button
-                type="submit"
-                disabled={!typeInput.trim() || busyAction !== null}
-                className="rounded bg-white/15 px-1.5 py-0.5 text-white hover:bg-white/25 disabled:opacity-40"
-              >
-                <Send className="size-2.5" />
-              </button>
-            </form>
-          ) : null}
-        </div>
 
         {/* Hover-only bottom status strip showing the latest worker step */}
         {(latestStep || isRunning) && !toast ? (

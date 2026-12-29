@@ -18,7 +18,7 @@ function serve(owner: string, id = owner, frame: Partial<BrowserMirrorFrame> = {
     : { ok: true, base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", mimeType: "image/png", title: id, ...frame });
 }
 
-it("never opens or fetches another thread's frame and keeps dismissal specific to the run", async () => {
+it("never opens or fetches another thread's frame and stays closed until explicitly reopened", async () => {
   serve("A", "job-1");
   await using other = await render(mirror("B"));
   expect(other.container.querySelector(".fixed")).toBeNull();
@@ -28,6 +28,9 @@ it("never opens or fetches another thread's frame and keeps dismissal specific t
     await expect.poll(() => owner.container.querySelector("img")?.alt).toBe("job-1");
     expect(request.mock.calls.filter(args => args[2] === "frame").every(args =>
       args[3].threadId === "A" && args[3].sessionId === "job-1")).toBe(true);
+    const header = owner.container.querySelector("[data-mirror-header]")!;
+    expect(getComputedStyle(header).opacity).toBe("1");
+    expect(header.getBoundingClientRect().height).toBeGreaterThan(0);
     await page.elementLocator(owner.container.querySelector('[data-mirror-action="close"]')!).click();
   }
   {
@@ -38,9 +41,14 @@ it("never opens or fetches another thread's frame and keeps dismissal specific t
   }
   serve("A", "job-2");
   await using next = await render(mirror("A"));
+  expect(next.container.querySelector(".fixed")).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+  expect(localStorage.getItem("rubato.browserMirrorPreferences.v1")).toContain('"closed"');
+  await act(() => openBrowserMirrorOverlay(environmentId, "A"));
   await expect.poll(() => next.container.querySelector("img")?.alt).toBe("job-2");
   request.mockResolvedValue({ ok: true, activeSession: null });
   await expect.poll(() => next.container.querySelector(".fixed"), { timeout: 3500 }).toBeNull();
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
 });
 
 it("keeps the browser mirror in reach after expand, minimize, restore and viewport changes", async () => {

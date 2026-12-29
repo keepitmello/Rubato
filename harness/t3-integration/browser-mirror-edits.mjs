@@ -1,8 +1,8 @@
 // Rubato: Browser Agent floating PiP overlay (ego & aside) with takeover and MP4 recording.
 // - Mounts /rubato/browser-mirror/:action on the T3 server (RubatoBrowserMirrorRoute.ts).
 // - Adds "Browser Agent" to the right-panel launcher & "+" menu to open the floating PiP manually.
-// - Renders RubatoBrowserMirrorOverlay in ChatView.tsx (floating PiP, auto-opens once per new run,
-//   never re-opens a dismissed run or forces the right panel open).
+// - Renders RubatoBrowserMirrorOverlay in ChatView.tsx (floating PiP, stays dismissed per thread
+//   until explicitly reopened, never forces the right panel open).
 
 export const browserMirrorOverlays = [
   'apps/server/src/RubatoBrowserMirrorRoute.ts',

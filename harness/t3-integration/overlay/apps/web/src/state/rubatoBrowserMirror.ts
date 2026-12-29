@@ -96,38 +96,74 @@ export function postBrowserMirror<T>(
   return postRubato<T>(environmentId, ROUTE, action, { ...body, locale: uiLanguage() }, "browser mirror", signal);
 }
 
-// Remember user choices, not frames or an open flag. On every remount the server
-// must first confirm that this exact thread still has a live worker.
-const preferences = new Map<string, "closed" | "minimized">();
+type OverlayPreference = "closed" | "minimized";
+
+const STORAGE_KEY = "rubato.browserMirrorPreferences.v1";
+const MAX_PREFERENCES = 128;
+
+function threadKeyOf(environmentId: EnvironmentId, threadId: string): string {
+  return JSON.stringify([environmentId, threadId]);
+}
+
+function loadPreferences(): Map<string, OverlayPreference> {
+  const loaded = new Map<string, OverlayPreference>();
+  try {
+    const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
+    if (!raw) return loaded;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return loaded;
+    for (const entry of parsed) {
+      if (Array.isArray(entry) && typeof entry[0] === "string" && (entry[1] === "closed" || entry[1] === "minimized")) {
+        loaded.set(entry[0], entry[1]);
+      }
+    }
+  } catch {
+    // Ignore unavailable or corrupted storage.
+  }
+  return loaded;
+}
+
+function savePreferences(map: Map<string, OverlayPreference>) {
+  try {
+    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify([...map.entries()]));
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
+// Remember per-thread dismiss/minimize choices across remounts and new worker runs.
+// On every open, the server still confirms that this thread has a live worker.
+const preferences = loadPreferences();
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
-function setPreference(key: string, value?: "closed" | "minimized") {
+function setPreference(key: string, value?: OverlayPreference) {
   preferences.delete(key);
   if (value) preferences.set(key, value);
-  if (preferences.size > 128) preferences.delete(preferences.keys().next().value!);
+  while (preferences.size > MAX_PREFERENCES) preferences.delete(preferences.keys().next().value!);
+  savePreferences(preferences);
   for (const listener of listeners) listener();
 }
 
 export function openBrowserMirrorOverlay(environmentId: EnvironmentId, threadId: string) {
-  const prefix = JSON.stringify([environmentId, threadId]) + ":";
-  for (const key of preferences.keys()) if (key.startsWith(prefix)) setPreference(key);
+  setPreference(threadKeyOf(environmentId, threadId));
 }
 
 export function useBrowserMirrorOverlay(environmentId: EnvironmentId, threadId: string) {
   const documentVisible = useRubatoRoomVisible(true);
   const [status, setStatus] = useState<BrowserMirrorStatus | null>(null);
   const active = status?.activeSession;
-  const key = JSON.stringify([environmentId, threadId]) + ":" + active?.id;
+  const key = threadKeyOf(environmentId, threadId);
   const preference = useSyncExternalStore(subscribe, () => preferences.get(key));
-  const visible = !!active && preference !== "closed";
+  const closed = preference === "closed";
+  const visible = !!active && !closed;
   const minimized = preference === "minimized";
   const heldId = visible ? active?.id : undefined;
   const interval = visible && !minimized ? 900 : AUTO_OPEN_POLL_MS;
   useEffect(() => {
-    if (!documentVisible) return;
+    if (!documentVisible || closed) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
@@ -147,7 +183,7 @@ export function useBrowserMirrorOverlay(environmentId: EnvironmentId, threadId: 
       abort.abort();
       clearTimeout(timer);
     };
-  }, [environmentId, threadId, interval, heldId, documentVisible]);
+  }, [environmentId, threadId, interval, heldId, documentVisible, closed]);
   return {
     status: visible ? status : null,
     documentVisible,
