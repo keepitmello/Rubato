@@ -858,12 +858,14 @@ function RoomBody(props: {
   const focused = useIsFocused();
   const active = useAppActive();
   const visible = focused && active;
-  const { tasks, cards, boundary, reading, chosen } = useRoomDelivery(props.environmentId, props.companionId, visible);
+  const [selectedSpan, setSelectedSpan] = useState<{ readonly place: RoomSpanPlace; readonly summary: RoomSpanSummary | null } | null>(null);
+  const { tasks, cards, boundary, reading, chosen } = useRoomDelivery(
+    props.environmentId, props.companionId, visible, previewOpen || selectedSpan !== null,
+  );
   const [progressOpen, setProgressOpen] = useState(false);
   useEffect(() => { if (!tasks.length) setProgressOpen(false); }, [tasks.length]);
   const [presentKey, setPresentKey] = useState<string | null>(null);
   const selected = cards.find((card) => card.key === presentKey);
-  const [selectedSpan, setSelectedSpan] = useState<{ readonly place: RoomSpanPlace; readonly summary: RoomSpanSummary | null } | null>(null);
   const polling = visible && !previewOpen && !selected && !selectedSpan && !progressOpen;
   const present = useCallback((key: string) => { Keyboard.dismiss(); setPresentKey(key); }, []);
   const calls = useRoomCalls(props.environmentId, props.companionId, polling);
