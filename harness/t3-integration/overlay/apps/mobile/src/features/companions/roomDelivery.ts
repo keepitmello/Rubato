@@ -44,7 +44,7 @@ export function RoomReadReceipt(props: {
 
 // RoomBody is keyed by environment + thread. Keep the last good content while reconnecting,
 // but never acknowledge a snapshot from the previous visit.
-export function useRoomDelivery(environmentId: EnvironmentId, companionId: string, visible: boolean) {
+export function useRoomDelivery(environmentId: EnvironmentId, companionId: string, visible: boolean, covered = false) {
   const [tasks, setTasks] = useState<readonly RoomTask[]>([]);
   const [cards, setCards] = useState<readonly PresentationCard[]>([]);
   const [reading] = useState(createRoomReading);
@@ -60,6 +60,7 @@ export function useRoomDelivery(environmentId: EnvironmentId, companionId: strin
       reading.publish(null);
       return;
     }
+    if (covered) return; // Same visit: keep its unread boundary when the overlay closes.
     return startRoomPoll(5_000, async (signal) => {
       const snapshot = await postRubato<RoomDelivery>(environmentId, "/rubato/companion", "presentations",
         { companionId }, { signal, timeoutMs: 4_000 });
@@ -69,9 +70,9 @@ export function useRoomDelivery(environmentId: EnvironmentId, companionId: strin
       reading.publish(snapshot);
       return 3_000;
     });
-  }, [environmentId, companionId, visible, revision, reading]);
+  }, [environmentId, companionId, visible, covered, revision, reading]);
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || covered) return;
     return startRoomPoll(10_000, async (signal) => {
       const panel = await postRubato<RoomPanel>(environmentId, "/rubato/companion", "panel",
         { companionId }, { signal, timeoutMs: 4_000 });
@@ -80,7 +81,7 @@ export function useRoomDelivery(environmentId: EnvironmentId, companionId: strin
       setTasks((old) => JSON.stringify(old) === JSON.stringify(rows) ? old : rows);
       return rows.length ? 3_000 : 10_000;
     });
-  }, [environmentId, companionId, visible]);
+  }, [environmentId, companionId, visible, covered]);
   return { tasks, cards, reading, boundary, chosen };
 }
 
