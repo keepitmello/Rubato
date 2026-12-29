@@ -6,7 +6,7 @@
 //    team_create, and re-requires only model-guide if ~/.rubato/agent-allocation.json changed mid-window.
 // 3. Registers the deferred `agent_allocation_note` tool (behind tool_search) to save standing model
 //    preferences into ~/.rubato/agent-allocation.json without materializing untouched default seats.
-import { needsBrowserPeer, readBrowserAgentSettings } from "../media-tools/src/research/browser-agent-config.mjs";
+import { workers } from "../media-tools/src/research/worker-capabilities.mjs";
 import {
   LIVE_ALLOCATION_START,
   allocationConfigStamp,
@@ -279,10 +279,9 @@ export function installModelGuideRuntime(pi, { env = process.env, platform = pro
     const spawn = !injectionOnly && GATED_SPAWN_TOOLS.has(event?.toolName);
     const worker = !injectionOnly && WORKER_GUIDE_ONLY_TOOLS.has(event?.toolName);
     if (companion && event.toolName === "session_create") return undefined;
-    if (worker && event.toolName === "browser_agent") {
-      const browser = readBrowserAgentSettings({ env });
-      // A relay uses the desktop's allocation, not this machine's model guide.
-      if (browser.effectiveBackend !== "ego" || needsBrowserPeer(browser, { env, platform })) return undefined;
+    if (worker) {
+      const backend = workers.get(event.toolName)?.probe({ env, platform });
+      if (!backend || backend === "aside") return undefined;
     }
     let remote;
     // Bind local reads to the same generation, even when the first gate call

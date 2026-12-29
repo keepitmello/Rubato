@@ -426,7 +426,7 @@ test("staged stock SDK executes webfetch and look_at, and keeps the image tools 
 	session = undefined;
 });
 
-test("registerResearchTools exposes browser_agent and supported-OS computer_use directly, keeps other specialized workers deferred, and frames computer_use broadly", async () => {
+test("registerResearchTools exposes browser_agent and computer_use directly, keeps other specialized workers deferred, and frames computer_use broadly", async () => {
 	const { registerResearchTools } = await import("./src/research/index.mjs");
 	const registerFor = (platform) => {
 		const registered = new Map();
@@ -439,7 +439,7 @@ test("registerResearchTools exposes browser_agent and supported-OS computer_use 
 		return registered;
 	};
 
-	for (const desktopOs of ["darwin", "win32"]) {
+	for (const desktopOs of ["darwin", "win32", "linux"]) {
 		const registered = registerFor(desktopOs);
 		assert.equal(registered.get("browser_agent")?.exposure, "direct", `browser_agent should be direct on ${desktopOs}`);
 		assert.equal(registered.get("computer_use")?.exposure, "direct", `computer_use should be direct on ${desktopOs}`);
@@ -448,11 +448,6 @@ test("registerResearchTools exposes browser_agent and supported-OS computer_use 
 		}
 	}
 
-	const linuxRegistered = registerFor("linux");
-	assert.equal(linuxRegistered.get("browser_agent")?.exposure, "direct");
-	for (const deferred of ["computer_use", "deep_research", "gemini_task", "worker_stop"]) {
-		assert.equal(linuxRegistered.get(deferred)?.exposure, "search", `${deferred} should stay deferred on linux`);
-	}
 	const cuDesc = registerFor("darwin").get("computer_use")?.description ?? "";
 	assert.match(cuDesc, /desktop GUI/i);
 	assert.match(cuDesc, /accessibility|screen/i);

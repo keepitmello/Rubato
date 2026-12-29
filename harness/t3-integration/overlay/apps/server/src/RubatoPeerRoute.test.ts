@@ -22,6 +22,7 @@ describe("RubatoPeerRoute", () => {
       "bootstrap_local_project",
       "create_project",
       "work_location",
+      "schedule",
       "client_poll",
       "client_reply",
     ]);

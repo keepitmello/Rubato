@@ -94,27 +94,24 @@ test("Windows service detects Aside CLI under LOCALAPPDATA\\Aside\\CLI\\current\
   assert.equal(status.installed.aside, true);
 });
 
-test("Linux reports the selected peer separately from local installation and never substitutes another for a pin", async t => {
-  const peer = { environmentId: "mac", label: "Desktop", backend: "aside" };
+test("worker availability includes every usable capability without changing the local installation", async t => {
+  const capabilities = { browser_agent: "aside", deep_research: "aside", computer_use: "cua", gemini_task: "gemini" };
   const service = createBrowserAgentService({
     platform: "linux", configPath: makeTmp(t), detectInstalled: () => ({ aside: false, ego: false }),
-    relay: async () => ({ peers: [peer] }),
+    relay: async () => ({ peers: [{ capabilities }] }),
   });
   const status = await service.handle("status");
-  assert.deepEqual(status.remote, peer);
-  assert.equal(status.effectiveBackend, peer.backend);
+  assert.deepEqual(status.capabilities, capabilities);
+  assert.equal(status.effectiveBackend, "aside");
   assert.equal(status.installed.aside, false);
-  const pinned = await service.handle("update", { remotePeer: "unreachable" });
-  assert.equal(pinned.remote, undefined);
-  assert.match(pinned.relayError, /unreachable/);
 });
 
 test("the loopback client and peer job host run an Aside CLI subprocess and transfer only its answer", { skip: process.platform === "win32" }, async t => {
   const { createServer } = await import("node:http");
   const { dirname } = await import("node:path");
-  const { createBrowserWorker } = await import("../src/browser-agent/relay.mjs");
+  const { createPeerWorker } = await import("../src/peer-worker.mjs");
   const { researchJobs, BROWSER_AGENT } = await import("../../pi-runtime/features/media-tools/src/research/jobs.mjs");
-  const { callBrowserRelay } = await import("../../pi-runtime/features/media-tools/src/research/browser-relay.mjs");
+  const { callPeerWorker } = await import("../../pi-runtime/features/media-tools/src/research/peer-worker.mjs");
   const configPath = makeTmp(t);
   const root = dirname(configPath);
   const bridge = join(root, "bridge.json");
@@ -125,9 +122,9 @@ test("the loopback client and peer job host run an Aside CLI subprocess and tran
 [ "$1" = exec ] || exit 1
 printf '%s\\n' '{"answer":"peer-side evidence"}'
 `, { mode: 0o700 });
-  const host = createBrowserWorker({ settings: () => ({ effectiveBackend: "aside" }), createJobs: options => researchJobs({ ...options, notifyMirror: null, interval: 10 }) });
+  const host = createPeerWorker({ createJobs: options => researchJobs({ ...options, notifyMirror: null, interval: 10 }) });
   const server = createServer(async (request, response) => {
-    assert.equal(request.url, "/rubato/browser-relay/forward");
+    assert.equal(request.url, "/rubato/peer-worker/forward");
     assert.equal(request.headers.authorization, "Bearer fixture");
     let data = "";
     for await (const chunk of request) data += chunk;
@@ -140,8 +137,8 @@ printf '%s\\n' '{"answer":"peer-side evidence"}'
   t.after(() => server.close());
   writeFileSync(bridge, JSON.stringify({ url: `http://127.0.0.1:${server.address().port}`, token: "fixture" }));
   const env = { HOME: root, PATH: "", RUBATO_T3_BRIDGE_PATH: bridge };
-  const caller = researchJobs({ browserOptions: { env, platform: "linux" }, interval: 10,
-    inlineRoot: () => join(root, "inline"), relay: (input, signal) => callBrowserRelay(input, signal, env) });
+  const caller = researchJobs({ workerOptions: { env, platform: "linux" }, interval: 10,
+    inlineRoot: () => join(root, "inline"), relay: (input, signal) => callPeerWorker(input, signal, env) });
   t.after(() => caller.close());
   const { result } = await caller.run(BROWSER_AGENT, { prompt: "docs" }, root, AbortSignal.timeout(5_000));
   assert.equal(result.ok, true, result.error);
@@ -149,5 +146,5 @@ printf '%s\\n' '{"answer":"peer-side evidence"}'
   assert.ok(result.response.startsWith(join(root, "inline")));
   assert.equal(readFileSync(result.response, "utf8"), "peer-side evidence");
   writeFileSync(bridge, JSON.stringify({ url: "https://unpaired.invalid", token: "fixture" }));
-  await assert.rejects(callBrowserRelay({ action: "discover" }, undefined, env), /Invalid local bridge/);
+  await assert.rejects(callPeerWorker({ action: "discover" }, undefined, env), /Invalid local bridge/);
 });

@@ -78,7 +78,7 @@ test("doctor isolates a failed service and reports actionable, non-sensitive hea
   const replies = {
     "/rubato/onboarding/status": { steps: {
       models: { done: true, connectedProviders: ["fixture"] },
-      browser: { done: true, backend: "aside", installed: { aside: false }, remote: { environmentId: "desktop" } },
+      browser: { done: true, backend: "aside", installed: { aside: false }, capabilities: { deep_research: "aside" } },
       computerUse: { done: true, installed: true, running: true, permissionsGranted: true },
     } },
     "/rubato/memory/search-config": { route: "gateway", effectiveRoute: "gateway" },
@@ -91,7 +91,7 @@ test("doctor isolates a failed service and reports actionable, non-sensitive hea
   const healthy = await doctor();
   assert.deepEqual(healthy.nextActions, []);
   assert.equal(healthy.ok, true);
-  assert.equal(healthy.checks.browser.remote.environmentId, "desktop");
+  assert.equal(healthy.checks.browser.capabilities.deep_research, "aside");
   assert.deepEqual(Object.keys(healthy.checks).sort(), ["browser", "companions", "computerUse", "mcp",
     "memory", "models", "phone", "schedules", "skills"]);
   assert.ok(!JSON.stringify(healthy).includes(secret));
@@ -213,14 +213,10 @@ test("schedules keeps local calls local and scopes linked reads, previews and wr
   assert.equal(calls.at(-1).body.destination,"server");
 });
 
-test("browser control sets and resets an exact peer ID independently of backend", async t => {
+test("browser control only configures backend", async t => {
   const { ctx, change, show } = fixture(t);
-  await change("browser", "update", { remotePeer: "paired-mac" });
   await change("browser", "update", { backend: "aside" });
-  const current = (await show("browser")).values;
-  assert.equal(current.remotePeer, "paired-mac");
-  assert.match(current.relayError, /full access/);
-  await assert.rejects(change("browser", "update", { remotePeer: "https://host" }), /environment ID/);
-  await change("browser", "update", { remotePeer: null });
+  assert.ok((await show("browser")).values.capabilities);
+  await assert.rejects(change("browser", "update", { host: "https://host" }), /Expected backend/);
   assert.deepEqual(JSON.parse(readFileSync(join(ctx.home, "browser-agent.json"))), { backend: "aside" });
 });

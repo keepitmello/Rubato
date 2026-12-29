@@ -199,7 +199,7 @@ test("a saved job returns a progress path and stops only its own worker", async 
 	});
 	let started;
 	const jobs = researchJobs({
-		browserOptions: { platform: "darwin" },
+		workerOptions: { platform: "darwin", installed: { ego: true, aside: true } },
 		start(_command, args) { started = dirname(args[args.indexOf("--prompt-file") + 1]); return 100; },
 		isAlive: () => true, notifyMirror: async () => {},
 	});

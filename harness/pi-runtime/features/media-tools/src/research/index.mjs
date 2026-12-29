@@ -1,7 +1,6 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import { Type } from "typebox";
 import { defineTool } from "../host-sdk.mjs";
-import { computerUseSupportedOnPlatform } from "./computer-use-config.mjs";
 import { BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, RESEARCH_COMPLETION, WORKER_STOP, researchJobs } from "./jobs.mjs";
 import { UNCONFIRMED_SHUTDOWN } from "./worker-control.mjs";
 import { registerDeviceTools } from "./device.mjs";
@@ -53,6 +52,9 @@ const deepParameters = Type.Object({
 	question: Type.String({ minLength: 1, maxLength: 120_000,
 		description: "The research question and the relevant context, evidence, and constraints. Start with the subject if the brief is long. Leave out secrets and unnecessary private data." }),
 	attachments: Type.Optional(Type.Array(string("Path to an explicitly selected file to send to ChatGPT. Do not include secrets or unnecessary private data."), { maxItems: 32 })),
+	files: Type.Optional(Type.Array(string("Evidence file to include alongside attachments."), { maxItems: 32 })),
+	packet: optionalString("Path to a text brief to append to the question."),
+	follow_up: optionalString("ChatGPT conversation URL to continue."),
 	thread: optionalString("Outpost thread ID or ChatGPT conversation URL to continue."),
 	quality: Type.Optional(choice("pro", "xhigh")),
 	artifact: Type.Optional(Type.Boolean({ description: "Save a generated ZIP alongside the response." })),
@@ -66,6 +68,7 @@ const geminiTaskParameters = Type.Object({
 	model: Type.Optional(choice("carbon", "neon", "hydrogen")),
 	workspace: optionalString("Local folder path to connect in Gemini.app Folders; unbookmarked folders are auto-registered via Gemini.app's folder picker (avoid iCloud Drive folders and folders with >100k files)."),
 	pair: optionalString("Existing gemini-task-bridge pairId to reuse for follow-up work in the same Gemini Task conversation."),
+	timeout: Type.Optional(Type.Integer({ minimum: 30, maximum: 1800, description: "Timeout in seconds (default 1200)." })),
 	title: optionalString("Optional Gemini Task conversation title when creating or matching a session."),
 }, { additionalProperties: false });
 
@@ -105,7 +108,7 @@ function completion(job, result) {
 			: cuaMeta
 				? `\nComputer-use worker: ${cuaMeta}`
 				: "";
-	const canContinue = (result.backend === "ego" || (result.backend === "cua" && result.ok)) && Boolean(job?.id);
+	const canContinue = (name === COMPUTER_USE || name === BROWSER_AGENT) && (result.backend === "ego" || (result.backend === "cua" && result.ok)) && Boolean(job?.id);
 	const workerIdLine = result.shutdownConfirmed === false ? `\n${UNCONFIRMED_SHUTDOWN}` : canContinue
 		? `\nWorker ID: ${job.id} (pass as continue_id for follow-up steps in the same session)`
 		: "";
@@ -133,11 +136,13 @@ function completion(job, result) {
 		return `${name} completed${meta ? ` (${meta})` : ""}.\n\n${excerpt(result.response)}`;
 	}
 	return `${name} completed. Read and verify the response before synthesizing it.`
-		+ `\nResponse: ${result.response}\nReceipt: ${result.receipt}`
+		+ `\nResponse: ${result.response}`
+		+ (result.receipt ? `\nReceipt: ${result.receipt}` : "")
+		+ (result.conversationUrl ? `\nConversation: ${result.conversationUrl}` : "")
 		+ (result.artifact ? `\nArtifact: ${result.artifact}` : "");
 }
 
-export function registerResearchTools(pi, jobs = researchJobs(), { platform = process.platform } = {}) {
+export function registerResearchTools(pi, jobs = researchJobs()) {
 	pi.on("session_start", (_event, ctx) => {
 		const previouslyAnnounced = new Set(
 			ctx.sessionManager.getEntries()
@@ -180,7 +185,6 @@ export function registerResearchTools(pi, jobs = researchJobs(), { platform = pr
 					content: [{ type: "text", text: job.existing
 						? `${label} (${job.id}) was already queued in this conversation. Rubato did not send it again.`
 						: `${label} started (${job.id}). Rubato will bring the result back to this conversation when it finishes. Do not poll it or resend this request; a different question can run alongside it.`
-							+ (job.relayed ? `\nRouting to a linked browser. To stop, call ${WORKER_STOP} with this id.` : "")
 							+ (job.progress ? `\nProgress: ${job.progress}\nRead this file only if you need to inspect actions.`
 								+ (job.backend === "aside" ? " Wait for Aside to finish before taking over the browser."
 									: ` To stop before taking over the UI directly via CLI, call ${WORKER_STOP} with this id. After it finishes, pass this id as continue_id for follow-up steps in the same worker session.`) : "") }],
@@ -214,7 +218,7 @@ export function registerResearchTools(pi, jobs = researchJobs(), { platform = pr
 	pi.registerTool(tool(COMPUTER_USE, "Computer Use",
 		"Operate the macOS or Windows desktop GUI asynchronously in an isolated Cua Driver worker via screen observation, accessibility controls, keyboard, and mouse. Specify the goal, target window or screen context, allowed mutations, and what final state to verify and return. Uses the Browser & Computer Use model pool unless an explicit model is passed; pass continue_id from a completed run to resume the worker and recheck the desktop.",
 		computerUseParameters,
-		{ exposure: computerUseSupportedOnPlatform(platform) ? "direct" : "search" }));
+		{ exposure: "direct" }));
 	pi.registerTool(tool(DEEP_RESEARCH, "Deep Research",
 		"Ask ChatGPT Pro for deep research, independent judgment, synthesis, or diagnosis. Provide the question and optionally the exact files to send. Rubato packages and submits them and returns the result asynchronously. After a possible submission it recovers the same run, rather than resending. Different questions each open their own conversation and can run at the same time; two or three at once is reliable.",
 		deepParameters));

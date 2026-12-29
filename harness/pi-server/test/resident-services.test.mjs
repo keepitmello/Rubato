@@ -304,3 +304,23 @@ test('Windows resident set omits the simulator and lazily follows hub specs, reg
   await until(() => active.has('companion'), 'settings changed', 3000);
   assert.deepEqual(failures, []);
 });
+
+test('no call worker for a disabled companion; missing LiveKit SDK stays idle instead of crashing', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'rb-call-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const env = { HOME: home, USERPROFILE: home };
+  const calls = platform => residentServices(env, undefined, platform).filter(spec => spec.name === 'call');
+  assert.deepEqual(calls('linux'), []);
+  writeSettings({ enabled: true }, env);
+  for (const platform of ['linux', 'darwin', 'win32']) assert.equal(calls(platform).length, 1);
+  // Load the actual service outside the dependency tree, like a minimal server install.
+  await writeFile(path.join(home, 'service.mjs'), await readFile(calls('linux')[0].module));
+  await writeFile(path.join(home, 'livekit.mjs'), `import 'livekit-server-sdk';`);
+  const { pathToFileURL } = await import('node:url');
+  const { start } = await import(pathToFileURL(path.join(home, 'service.mjs')));
+  const logs = [];
+  assert.deepEqual(await start({ log: (message, { reason }) => logs.push([message, reason]) }), {});
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0][0], 'call service idle');
+  assert.match(logs[0][1], /livekit-server-sdk/);
+});

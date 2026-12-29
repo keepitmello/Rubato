@@ -3,8 +3,8 @@
 // Zero third-party dependencies so Pi, T3 Code, and agy can invoke it with plain Node.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { access, appendFile, mkdir, readFile } from "node:fs/promises";
-import { constants } from "node:fs";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { findBridge } from "./gemini-task-config.mjs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -47,22 +47,6 @@ function parseArgs(argv) {
 		}
 	}
 	return opts;
-}
-
-async function findBridge(env = process.env) {
-	const home = env.HOME || homedir();
-	const candidates = [
-		env.GEMINI_TASK_BRIDGE_BIN,
-		...(env.PATH || "").split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, "gemini-task-bridge")),
-		path.join(home, ".local", "bin", "gemini-task-bridge"),
-	].filter(Boolean);
-	for (const candidate of candidates) {
-		try {
-			await access(candidate, constants.X_OK);
-			return candidate;
-		} catch { /* try next */ }
-	}
-	return null;
 }
 
 function parseJsonLoose(text) {
@@ -183,7 +167,7 @@ async function main() {
 		emit({ ok: false, error: `gemini_task: unsupported model '${opts.model}' (use carbon, neon, or hydrogen)` }, 2);
 	}
 
-	const bridge = await findBridge();
+	const bridge = findBridge();
 	if (!bridge) {
 		emit({ ok: false, error: "gemini_task: `gemini-task-bridge` CLI was not found on PATH or ~/.local/bin." }, 1);
 	}

@@ -86,3 +86,34 @@ export class ComputerUseSettingsError extends Error {
 		this.status = status;
 	}
 }
+
+export function buildWorkerEnv(baseEnv = process.env, platform = process.platform) {
+	const env = { ...baseEnv, RUBATO_CONTEXT_MODE: "summary" };
+	const home = env.HOME ?? env.USERPROFILE ?? homedir();
+	if (!env.PI_CODING_AGENT_DIR) {
+		env.PI_CODING_AGENT_DIR = join(home, ".rubato-pi", "agent");
+	}
+	if (platform !== "win32") {
+		const localBin = join(home, ".local", "bin");
+		const currentPath = env.PATH ?? "";
+		if (!currentPath.split(":").includes(localBin)) {
+			env.PATH = currentPath ? `${localBin}:${currentPath}` : localBin;
+		}
+	} else {
+		const localAppData = env.LOCALAPPDATA ?? join(home, "AppData", "Local");
+		const pathKey = Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH";
+		const current = env[pathKey] ?? "";
+		const parts = current ? current.split(";").filter(Boolean) : [];
+		const lower = new Set(parts.map((p) => p.toLowerCase()));
+		const additions = [
+			join(localAppData, "Programs", "Cua", "cua-driver", "bin"),
+			join(home, ".cua-driver", "packages", "current"),
+			join(localAppData, "cua-driver"),
+			join(home, ".local", "bin"),
+		].filter((p) => !lower.has(p.toLowerCase()));
+		if (additions.length > 0) {
+			env[pathKey] = [...additions, ...parts].join(";");
+		}
+	}
+	return env;
+}

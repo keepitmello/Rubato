@@ -1,11 +1,12 @@
 // Settings > General > Browser agent: server half for choosing between Aside and ego (lite).
 // Persists to ~/.rubato/browser-agent.json via media-tools/src/research/browser-agent-config.mjs
 // so both Pi sessions and the desktop UI share the exact same config and platform rules.
-import { callBrowserRelay, discoverBrowserPeer } from '../../../pi-runtime/features/media-tools/src/research/browser-relay.mjs';
+import { workerCapabilities } from '../../../pi-runtime/features/media-tools/src/research/worker-capabilities.mjs';
+import { callPeerWorker } from '../../../pi-runtime/features/media-tools/src/research/peer-worker.mjs';
 import {
   BrowserAgentSettingsError,
   VALID_BACKENDS,
-  detectBrowsers, needsBrowserPeer,
+  detectBrowsers,
   readBrowserAgentSettings,
   writeBrowserAgentSettings,
 } from '../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs';
@@ -15,19 +16,21 @@ export function createBrowserAgentService({
   platform = process.platform,
   env = process.env,
   detectInstalled,
-  relay = input => callBrowserRelay(input, undefined, env),
+  relay = input => callPeerWorker(input, undefined, env),
 } = {}) {
   async function buildStatus(settings) {
     const installed = detectInstalled ? detectInstalled() : detectBrowsers({ platform, env });
     const status = { ...settings, platform, validBackends: [...VALID_BACKENDS], installed };
-    if (settings.configError === 'invalid-peer') return { ...status, relayError: 'Invalid browser remotePeer. Set a linked environment ID or null.' };
-    if (!needsBrowserPeer(settings, { platform, installed })) return status;
-    try {
-      const { peer, peers } = await discoverBrowserPeer(settings.remotePeer, relay);
-      return { ...status, effectiveBackend: peer.backend, remote: peer, peers };
-    } catch (error) {
-      return { ...status, relayError: error.message };
+    const capabilities = workerCapabilities({ platform, env, configPath, installed });
+    if (Object.values(capabilities).some(value => !value)) {
+      try {
+        const { peers } = await relay({ action: 'discover' });
+        for (const name of Object.keys(capabilities)) {
+          capabilities[name] ??= peers.find(peer => peer.capabilities?.[name])?.capabilities[name] ?? null;
+        }
+      } catch { /* Local workers remain available without the server. */ }
     }
+    return { ...status, capabilities, effectiveBackend: capabilities.browser_agent ?? settings.effectiveBackend };
   }
 
   return {

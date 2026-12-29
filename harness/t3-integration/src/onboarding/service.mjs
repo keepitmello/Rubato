@@ -153,14 +153,13 @@ export function createOnboardingService(options = {}) {
   async function browserStatus() {
     const state = await readBrowser();
     const backend = state.effectiveBackend ?? defaultBrowserBackend;
-    if (state.remote || state.relayError) {
-      return { backend, installed: state.installed, done: Boolean(state.remote),
-        ...(state.remote ? { remote: state.remote } : { error: state.relayError }) };
+    if (state.capabilities?.browser_agent && !state.installed?.[backend]) {
+      return { backend, installed: state.installed, done: true, capabilities: state.capabilities };
     }
     const aside = backend === 'aside' ? await (options.probeAside ?? probeAside)(context) : null;
     const installed = { aside: aside?.done ?? Boolean(state.installed?.aside), ego: Boolean(state.installed?.ego) };
     const soul = probeBrowserSoul(context);
-    return { backend, installed, soul, asideSupported: state.asideSupported ?? true, egoModel: state.egoModel,
+    return { backend, installed, soul, capabilities: state.capabilities, asideSupported: state.asideSupported ?? true, egoModel: state.egoModel,
       done: Boolean(installed[backend] && (backend === 'ego' || soul.ready)),
       ...(state.configError && { error: 'Check the existing browser settings before installing.' }) };
   }
@@ -208,7 +207,7 @@ export function createOnboardingService(options = {}) {
       probe(() => (options.probeGit ?? probeGit)(context)),
     ]);
     const steps = { models, browser: { backend: defaultBrowserBackend, installed: { aside: false, ego: false }, ...browser },
-      computerUse, segno, auxiliary, phone: { phone, ...mobile } };
+      computerUse: browser.capabilities?.computer_use && !computerUse.installed ? { done: true } : computerUse, segno, auxiliary, phone: { phone, ...mobile } };
     const totalCount = Object.keys(steps).length;
     const completedCount = Object.values(steps).filter(s => s.done).length;
     return { platform, completedCount, totalCount, allDone: completedCount === totalCount, steps, git, job, handoff: history().handoff };

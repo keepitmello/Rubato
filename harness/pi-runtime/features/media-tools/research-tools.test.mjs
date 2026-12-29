@@ -9,7 +9,6 @@ import test from "node:test";
 import { collectPendingWork } from "../extension-rpc/runtime.mjs";
 import { ToolSearchService } from "../tool-search/service.mjs";
 import { buildToolSearchResultText } from "../tool-search/tool.mjs";
-import { computerUseSupportedOnPlatform } from "./src/research/computer-use-config.mjs";
 import { registerResearchTools } from "./src/research/index.mjs";
 import { saveWorkerResult, workerFiles } from "./src/research/worker-control.mjs";
 import { importHarnessModule, resolveHarnessRoot } from "./src/harness-root.mjs";
@@ -39,7 +38,7 @@ function fixture(t) {
 	const pids = new Set();
 	const jobHarness = (notifyMirror = null, options = {}) => {
 		const harness = researchJobs({
-			browserOptions: { platform: "darwin" },
+			workerOptions: { platform: "darwin", installed: { ego: true, aside: true } },
 			notifyMirror,
 			queryAside: () => ({ sessions: [] }),
 			...options,
@@ -70,7 +69,7 @@ async function until(predicate) {
 	assert.fail("timed out waiting for research result");
 }
 
-test("native research tools expose browser_agent and supported-OS computer_use directly, keep other workers search-exposed, and hold one-shot sessions", async (t) => {
+test("native research tools expose browser_agent and computer_use directly, keep other workers search-exposed, and hold one-shot sessions", async (t) => {
 	const { cwd, transcript, calls, jobHarness } = fixture(t);
 	const hooks = new Map();
 	const tools = new Map();
@@ -89,7 +88,7 @@ test("native research tools expose browser_agent and supported-OS computer_use d
 		},
 	}, jobHarness((action, payload) => mirror.push({ action, ...payload })));
 	assert.deepEqual([...tools.keys()], [WORKER_STOP, BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, "device_list", "device_open", "device_screenshot", "device_close", "peer_links", "peer_capabilities", "peer_delegate", "peer_task_status", "peer_task_cancel", "peer_thread_read", "peer_thread_send", "peer_projects", "peer_work_location"]);
-	const directNames = new Set([BROWSER_AGENT, ...(computerUseSupportedOnPlatform() ? [COMPUTER_USE] : [])]);
+	const directNames = new Set([BROWSER_AGENT, COMPUTER_USE]);
 	for (const tool of tools.values()) {
 		assert.equal(tool.exposure, directNames.has(tool.name) ? "direct" : "search", `unexpected exposure for ${tool.name}`);
 	}

@@ -239,7 +239,8 @@ test('disabled profiles have no workers and rapid toggles never overlap home cla
   toggle(false); const stopped = pass();
   toggle(true); assert.equal(pass(), stopped);
   toggle(false); closing.resolve(); await stopped; await pass();
-  assert.deepEqual(starts, ['companion', 'companion-dream']);
+  assert.deepEqual(starts, ['companion', 'companion-dream', CALL_SERVICE.name]);
+  assert.equal(active.has(CALL_SERVICE.name), false);
   assert.equal(active.has('companion'), false);
   assert.ok(active.has('companion:other') && active.has('companion-dream:other'));
 });
@@ -248,6 +249,7 @@ test('first call opt-in starts one shared service; changes and sibling opt-outs 
   const { env, profile } = box(t);
   writeFileSync(env.RUBATO_COMPANIONS_FILE, JSON.stringify({ default: { call: { enabled: false } }, companions: [profile] }));
   writeSettings({ enabled: true }, companionEnv(profile.id, env));
+  writeSettings({ enabled: true }, companionEnv('segno', env));
   const active = new Map(residentServices(env).map(spec => [spec.name, spec]));
   const initial = new Map(active);
   const changes = [];

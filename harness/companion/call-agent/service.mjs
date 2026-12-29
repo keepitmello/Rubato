@@ -4,11 +4,13 @@
 //
 // A machine without LiveKit or this package's dependencies keeps the service idle with the reason in the
 // engine log, instead of failing and starting again forever.
-import { livekitServerPath } from './livekit.mjs';
 
 export async function start(ctx) {
-  let startCallStack;
-  try { ({ startCallStack } = await import('./stack.mjs')); }
+  let livekitServerPath, startCallStack;
+  try {
+    ({ livekitServerPath } = await import('./livekit.mjs'));
+    ({ startCallStack } = await import('./stack.mjs'));
+  }
   catch (error) { ctx.log?.('call service idle', { reason: `dependencies missing (npm install in call-agent): ${error.message}` }); return {}; }
   if (!livekitServerPath()) { ctx.log?.('call service idle', { reason: 'livekit-server not found; set RUBATO_LIVEKIT_SERVER to the executable' }); return {}; }
   const stack = await startCallStack({

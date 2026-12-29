@@ -13,13 +13,15 @@ import {
 	DEFAULT_BROWSER_TIER,
 	DEFAULT_EGO_THINKING,
 	asideCliSearchDirs,
-	needsBrowserPeer,
 	normalizeBrowserTier,
 	readBrowserAgentSettings,
 	resolveEgoCandidates,
 	resolveWorkerNode,
 } from "./browser-agent-config.mjs";
-import { callBrowserRelay, discoverBrowserPeer } from "./browser-relay.mjs";
+import { callPeerWorker, discoverWorker } from "./peer-worker.mjs";
+import { bundleInputs, withWorkerInputs } from "./worker-inputs.mjs";
+import { workers, BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK } from "./worker-capabilities.mjs";
+export { BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK };
 import { activeAside, stopOwnedAside } from "./aside-session.mjs";
 import { importHarnessModule } from "../harness-root.mjs";
 let cachedNotifyBrowserMirror;
@@ -82,12 +84,8 @@ import { formatWorkerCandidateSpec, isAgyModel } from "./worker-models.mjs";
 import { processIdentity } from "./desktop-process.mjs";
 import { cancelInlineDesktop, parseAsideStderrToProgress, piHistory, stopWorker, workerError, workerFiles } from "./worker-control.mjs";
 
-export const BROWSER_AGENT = "browser_agent";
-export const COMPUTER_USE = "computer_use";
 export const WORKER_STOP = "worker_stop";
-export const DEEP_RESEARCH = "deep_research";
 export const DEEP_RESEARCH_RUNNER = fileURLToPath(new URL("./deep-research-run.mjs", import.meta.url));
-export const GEMINI_TASK = "gemini_task";
 export const GEMINI_TASK_RUNNER = fileURLToPath(new URL("./gemini-task-run.mjs", import.meta.url));
 export const EGO_BROWSER_RUNNER = fileURLToPath(new URL("./ego-browser-run.mjs", import.meta.url));
 export const CUA_WORKER_RUNNER = fileURLToPath(new URL("./cua-worker-run.mjs", import.meta.url));
@@ -189,9 +187,9 @@ async function packEvidence(run, attachments) {
 	}
 }
 
-async function asideSession(command, job, id, browserHost) {
+async function asideSession(command, job, id, workerHost) {
 	const { stdout } = await exec("aside", ["session", command, "--json", ...job.target, ...(id ? [id] : [])], {
-		cwd: job.cwd, env: workerEnv("aside", browserHost), timeout: 5_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
+		cwd: job.cwd, env: workerEnv("aside", workerHost), timeout: 5_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
 	});
 	return JSON.parse(stdout);
 }
@@ -262,7 +260,7 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 		};
 	}
 	if (name === COMPUTER_USE) {
-		if (!computerUseSupportedOnPlatform()) {
+		if (!computerUseSupportedOnPlatform(options.platform)) {
 			throw new Error("computer_use is only available on macOS and Windows.");
 		}
 		const prompt = (params.prompt ?? "").trim();
@@ -323,20 +321,21 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 				...opt("workspace", workspace),
 				...opt("pair", params.pair),
 				...opt("title", params.title),
+				...opt("timeout", params.timeout),
 			],
 			recovery: { pair: params.pair, model: params.model },
 		};
 	}
 	const question = params.question.trim();
 	if (!question) throw new Error("A research question is required.");
-	const attachments = (params.attachments ?? []).map((path) => file(cwd, path));
+	const attachments = [...(params.attachments ?? []), ...(params.files ?? [])].map(path => file(cwd, path));
+	const brief = params.packet ? `\n${readFileSync(file(cwd, params.packet), "utf8")}\n` : "";
 	const packet = join(run, "packet.md");
 	const subject = Array.from(question.split(/\r?\n/, 1)[0].replace(/^#+\s*/, "").trim()).slice(0, 100).join("") || "Research question";
-	writeFileSync(packet, `# ${subject}\n\n${question}\n`, { mode: 0o600 });
+	writeFileSync(packet, `# ${subject}\n\n${question}\n${brief}`, { mode: 0o600 });
 	const evidence = await packEvidence(run, attachments);
 	const quality = params.quality ?? "pro";
-	const browserSettings = readBrowserAgentSettings();
-	const backend = browserSettings.effectiveBackend;
+	const backend = options.browserBackend ?? readBrowserAgentSettings().effectiveBackend;
 	writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 	const egoArgs = [];
 	if (backend === "ego") {
@@ -359,7 +358,7 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 			`--packet=${packet}`,
 			`--quality=${quality}`,
 			`--backend=${backend}`,
-			...opt("thread", params.thread),
+			...opt("thread", params.follow_up ?? params.thread),
 			...evidence.map((path) => `--attach=${path}`),
 			...egoArgs,
 		],
@@ -367,10 +366,10 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 	};
 }
 
-function workerEnv(command, browserHost) {
+function workerEnv(command, workerHost) {
 	const env = { ...process.env };
 	delete env.OUTPOST_FORCE;
-	if (browserHost && process.platform !== "win32") {
+	if (workerHost && process.platform !== "win32") {
 		// The server can be launched without a login shell. Include the same
 		// local CLI location as the peer capability probe.
 		env.PATH = [env.PATH, join(homedir(), ".local", "bin")].filter(Boolean).join(delimiter);
@@ -395,7 +394,7 @@ function launch(command, args, cwd, stdout, stderr, done, options = {}) {
 	try {
 		const err = openSync(stderr, "w", 0o600);
 		try {
-			const env = workerEnv(command, options?.browserHost);
+			const env = workerEnv(command, options?.workerHost);
 			if (options?.stripElectronNode) {
 				delete env.ELECTRON_RUN_AS_NODE;
 			} else if (command === process.execPath && process.versions?.electron) {
@@ -544,9 +543,16 @@ function outpostResult(job) {
 	return { receipt, outpostId: result.id, status: result.status ?? "unverified_model_or_response" };
 }
 
+// Only portable receipt fields cross machines; response and receipt paths are local.
+export function workerMetadata(result) {
+	const keys = ["ok", "error", "status", "stopped", "shutdownConfirmed", "model", "effortSetting", "tier", "sessionId",
+		"session", "pairId", "taskId", "outpostId", "conversationUrl", "delivery_uncertain", "code", "partialSteps", "cleanupError", "turns", "usage", "failedOverFrom", "attemptedModels"];
+	return Object.fromEntries(keys.filter(key => result[key] !== undefined).map(key => [key, result[key]]));
+}
+
 export function researchJobs({ start = launch, isAlive = alive, now = Date.now, interval = 1_000, inlineRoot = inlineResearchRoot, notifyMirror = notifyBrowserMirror,
-	browserHost = false, browserOptions = {}, relay = callBrowserRelay,
-	queryAside = (command, job, id) => asideSession(command, job, id, browserHost) } = {}) {
+	workerHost = false, workerOptions = {}, relay = callPeerWorker,
+	queryAside = (command, job, id) => asideSession(command, job, id, workerHost) } = {}) {
 	const jobs = new Map();
 	const waiters = new Map();
 	const asideOwners = new WeakMap();
@@ -563,41 +569,42 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 
 	// A peer executes a local worker only. The caller keeps a normal saved job and
 	// polls its immutable link + worker reference, including after a session reopen.
-	async function prepare(name, params, cwd, dir, browserBackend) {
-		if (name !== BROWSER_AGENT || browserHost) return prepareResearch(name, params, cwd, dir, { browserBackend });
-		const settings = readBrowserAgentSettings(browserOptions);
+	async function prepare(name, params, cwd, dir, hostBackend) {
+		const worker = workers.get(name);
+		if (!worker) throw new Error("Unknown worker.");
+		const local = (input, backend) => prepareResearch(name, input, cwd, dir, {
+			browserBackend: backend, platform: workerOptions.platform,
+		});
+		if (workerHost) return withWorkerInputs(worker, params, dir, input => local(input, hostBackend));
 		const previous = params.continue_id?.trim();
 		const record = previous && isId(previous) ? join(dirname(dir), previous, "job.json") : null;
 		const prior = record && inResearchRoot(dirname(dir), record) ? json(record) : null;
-		if (!prior?.remote && settings.configError === "invalid-peer") throw new Error("Invalid browser remotePeer. Set a linked environment ID or null.");
-		if (!prior?.remote && (previous || !needsBrowserPeer(settings, browserOptions))) {
-			return prepareResearch(name, params, cwd, dir, { browserBackend: settings.effectiveBackend });
+		if (previous && (!worker.resume || prior?.name !== name || prior.backend !== worker.resume || !json(join(dirname(record), "final.json"))?.ok)) {
+			throw new Error(`Cannot continue ${name}: completed ${worker.resume} worker session not found in this conversation.`);
 		}
-		if (!params.prompt?.trim()) throw new Error("A browser task is required.");
-		if (params.host) throw new Error("A remote browser cannot accept a host override.");
-		if (previous && (prior.backend !== "ego" || !json(join(dirname(record), "final.json"))?.ok)) {
-			throw new Error("Only a completed ego browser job in this conversation can be continued.");
-		}
+		// Follow-ups stay with their original transcript even if local tools changed.
+		const backend = previous ? prior.backend : worker.probe(workerOptions);
+		if (!prior?.remote && backend) return local(params, backend);
+		const input = bundleInputs(worker, { ...params, ...(previous && { continue_id: prior.remote.id }) }, cwd);
 		const scope = prior?.remote.scope ?? randomUUID();
 		let submitted = false;
 		return {
-			recovery: { backend: "relay", remote: { scope } },
+			recovery: { backend: "relay", remote: { scope }, ...worker.recovery?.(dir, params) },
 			get submitted() { return submitted; },
 			async connect(signal) {
 				const { environmentId, backend } = prior?.remote ? { ...prior.remote, backend: prior.backend }
-					: (await discoverBrowserPeer(settings.remotePeer, relay, signal)).peer;
+					: await discoverWorker(name, worker, relay, signal);
 				signal?.throwIfAborted();
 				// Once submitted, wait for the receipt even on abort so we know which job to cancel.
 				submitted = true;
-				const started = await relay({ action: "start", environmentId, scope, backend,
-					params: { ...params, ...(previous && { continue_id: prior.remote.id }) } });
-				if (!isId(started.id)) throw new Error("Browser peer did not acknowledge the job. Verify the peer before retrying.");
+				const started = await relay({ action: "start", environmentId, scope, name, backend, params: input });
+				if (!isId(started.id)) throw new Error("Worker launch not acknowledged. Check before retrying.");
 				return { backend, remote: { environmentId, scope, id: started.id } };
 			},
 		};
 	}
 
-	// Never replay a browser action after an uncertain launch. Keep the pending
+	// Never replay a worker action after an uncertain launch. Keep the pending
 	// handshake separate from the watcher so switching conversations cannot lose it.
 	const connecting = new Map();
 	function launchRequest(job, request) {
@@ -613,7 +620,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 		}).catch(error => {
 			const stopped = controller.signal.aborted && !request.submitted;
 			try {
-				save(at(job, "final.json"), { ok: false, error: stopped ? "Browser worker stopped before launch." : error.message,
+				save(at(job, "final.json"), { ok: false, error: stopped ? "Worker stopped before launch." : error.message,
 					shutdownConfirmed: !request.submitted, ...(stopped && { stopped: true }) });
 			} catch { /* A deleted transcript can no longer receive a notification. */ }
 		}).finally(() => connecting.delete(job.dir));
@@ -629,10 +636,10 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 		const remote = job.remote.id ? job.remote : json(at(job, "job.json"))?.remote;
 		if (!remote?.id) {
 			if (json(at(job, "final.json"))?.shutdownConfirmed) return { status: "stopped" };
-			throw new Error("Browser launch was not acknowledged. Check the peer before taking over.");
+			throw new Error("Worker launch was not acknowledged. Check the peer before taking over.");
 		}
 		const receipt = await relay({ ...remote, action: "cancel" }, signal);
-		if (receipt.shutdownConfirmed !== true) throw new Error("Remote browser shutdown is not confirmed. Do not take over yet.");
+		if (receipt.shutdownConfirmed !== true) throw new Error("Worker shutdown is not confirmed. Do not take over yet.");
 		return receipt;
 	}
 
@@ -645,9 +652,14 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			const reply = await relay({ ...job.remote, action: "status" });
 			if (jobs.get(job.id) !== job) return;
 			if (reply.status === "running") { failures.delete(job); return; }
-			if (reply.status !== "finished" || typeof reply.result?.ok !== "boolean") throw new Error("Invalid browser peer response.");
-			const { ok, answer, model, tier, effortSetting, error, stopped, shutdownConfirmed, sessionId } = reply.result;
-			const result = { ok, backend: job.backend, model, tier, effortSetting, error, stopped, shutdownConfirmed, sessionId };
+			if (reply.status !== "finished" || typeof reply.result?.ok !== "boolean") throw new Error("Invalid worker response.");
+			const { ok, answer } = reply.result;
+			const result = workerMetadata(reply.result);
+			if (workers.get(job.name).resume) result.backend = job.backend;
+			if (reply.result.receipt && typeof reply.result.receipt === "object") {
+				result.receipt = at(job, "result.json");
+				save(result.receipt, reply.result.receipt);
+			}
 			if (ok) {
 				result.response = at(job, "response.md");
 				writeFileSync(result.response, answer, { mode: 0o600 });
@@ -658,14 +670,14 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			const count = (failures.get(job) ?? 0) + 1;
 			failures.set(job, count);
 			if (count >= 5) {
-				const result = { ok: false, shutdownConfirmed: false, error: `Lost browser peer ${job.remote.environmentId}: ${error.message}. Check the desktop before retrying.` };
+				const result = { ok: false, shutdownConfirmed: false, error: `Lost worker connection: ${error.message}. Check the desktop before retrying.` };
 				try { save(at(job, "final.json"), result); } catch { /* Retry delivery on the next tick. */ }
 			}
 		} finally { polling.delete(job); }
 	}
 
 	function spawnPhase(job, phase, command, args, options) {
-		if (browserHost) options = { ...options, browserHost };
+		if (workerHost) options = { ...options, workerHost };
 		job.phase = phase;
 		job.pid = null;
 		job.started = now();
@@ -879,7 +891,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					if (job.remote) {
 						if (connecting.has(job.dir)) continue;
 						if (!job.remote.id) Object.assign(job, json(at(job, "job.json")));
-						if (!job.remote.id) throw new Error("Browser launch was interrupted. Check the peer before retrying.");
+						if (!job.remote.id) throw new Error("Worker launch was interrupted. Check the peer before retrying.");
 						void poll(job);
 						continue;
 					}
@@ -974,7 +986,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				return { id, status: receipt.status, shutdownConfirmed: true };
 			}
 			if (job.backend === "aside") {
-				if (browserHost && asideOwners.has(job) && !existsSync(final)) {
+				if (workerHost && asideOwners.has(job) && !existsSync(final)) {
 					await cancelAside(job);
 					if (!existsSync(final)) save(final, { ok: false, stopped: true, shutdownConfirmed: true, error: "Browser worker stopped." });
 					tick();
@@ -1014,8 +1026,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					if (!isId(id) || announced.has(id)) continue;
 					const job = json(join(root, id, "job.json"));
 					if (job && RENAMED[job.name]) job.name = RENAMED[job.name];
-					if (job?.id === id && job.dir === join(root, id)
-						&& (job.name === BROWSER_AGENT || job.name === COMPUTER_USE || job.name === DEEP_RESEARCH || job.name === GEMINI_TASK)) jobs.set(id, job);
+					if (job?.id === id && job.dir === join(root, id) && workers.has(job.name)) jobs.set(id, job);
 				}
 			}
 			watch();
@@ -1048,7 +1059,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			const job = { id, name, dir, cwd, ...request.recovery };
 			launchRequest(job, request);
 			track(job, params, ownerSessionId);
-			if (job.remote) return { id, relayed: true };
+			if (job.remote) return { id, ...(job.run && { run: job.run }) };
 			return { id, ...(job.run ? { run: job.run } : {}), ...(job.backend === "aside" ? { backend: job.backend } : {}),
 				...(["ego", "cua", "aside"].includes(job.backend) ? { progress: workerFiles(dir).progress } : {}) };
 		},
@@ -1083,8 +1094,8 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					const result = { ok: false, stopped: name === COMPUTER_USE || name === BROWSER_AGENT, error: signal?.aborted
 						? "The research was cancelled." : "The Rubato session closed before the research finished." };
 					try {
-						if (name === COMPUTER_USE) await cancelInlineDesktop(dir, identity);
-						if (job.remote) await stopRelay(job);
+						if (job.remote && workers.get(name).resume) await stopRelay(job);
+						else if (name === COMPUTER_USE) await cancelInlineDesktop(dir, identity);
 						else if (name === BROWSER_AGENT && job.backend === "ego") {
 							// Terminating the outer runner skips shared Ego app lease release on Windows.
 							const exited = () => Boolean(job.pid) && !isAlive(job.pid);

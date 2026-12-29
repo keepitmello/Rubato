@@ -97,22 +97,25 @@ export function companionReconciler(residents, env = process.env, onProfiles = (
 /** Each companion capability has its own supervised failure boundary and private environment. */
 export function residentServices(env = process.env, companions = listCompanions(env), platform = process.platform) {
   const paths = defaultPaths(env === process.env ? undefined : env.USERPROFILE || env.HOME);
-  const shared = [...RESIDENT_SERVICES.filter(({ name }) => {
+  const shared = RESIDENT_SERVICES.filter(({ name }) => {
     if (name === 'simulator-watch') return platform === 'darwin';
     if (name === 'hub') return hubConfigured(paths, platform);
     return !['companion', 'companion-dream', 'messenger'].includes(name);
-  }),
-    ...(companions.some((profile) => profile.call?.enabled) ? [CALL_SERVICE] : [])];
-  return [...companions.flatMap((profile) => {
+  });
+  let callsEnabled = false;
+  const scopedServices = companions.flatMap((profile) => {
     const scoped = companionEnv(profile.id, env, companions);
     const enabled = readSettings(scoped).enabled === true;
+    if (enabled && profile.call?.enabled) callsEnabled = true;
     const kinds = [...(enabled ? ['companion', 'companion-dream'] : []), ...(profile.telegram || TELEGRAM_ENABLED ? ['messenger'] : [])];
     return kinds.map((kind) => {
       const base = kind === 'messenger' ? MESSENGER_SERVICE : RESIDENT_SERVICES.find((item) => item.name === kind);
       // One engine keeps a companion home (companion-claim.mjs).
       return { ...base, name: companionServiceName(kind, profile.id), options: { env: scoped, companionId: profile.id, claim: { home: profile.home, kind } } };
     });
-  }), ...shared];
+  });
+  if (callsEnabled) shared.push(CALL_SERVICE);
+  return [...scopedServices, ...shared];
 }
 
 export const TIMINGS = Object.freeze({

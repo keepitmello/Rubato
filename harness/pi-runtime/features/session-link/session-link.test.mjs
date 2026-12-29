@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { readdirSync, writeFileSync } from "node:fs";
 import test from "node:test";
 
 import { InteractiveMode, getMarkdownTheme, initTheme } from "@earendil-works/pi-coding-agent";
@@ -11,6 +12,11 @@ import { LEAD_ACK } from "./message.mjs";
 import { createSessionMcpTools } from "../provider-execution/session-mcp.mjs";
 
 initTheme("dark");
+
+function desktopEnv(home) {
+  for (const name of ["ego-browser", "aside", "cua-driver"]) writeFileSync(join(home, name), "", { mode: 0o700 });
+  return { HOME: home, PATH: home };
+}
 
 test("an additional companion's work is framed under its actual identity, never Segno's", () => {
   const input = parseDelivery({ v: 1, messageId: "private-work", kind: "create",
@@ -476,7 +482,7 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
   const dir = mkdtempSync(join(tmpdir(), "rubato-mg-runtime-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const configPath = join(dir, "agent-allocation.json");
-  const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: configPath };
+  const env = { ...desktopEnv(dir), RUBATO_AGENT_ALLOCATION_CONFIG: configPath };
   const rawSkill = readFileSync(join(import.meta.dirname, "../../../skills/model-guide/SKILL.md"), "utf8");
 
   const handlers = {};
@@ -555,7 +561,7 @@ test("model-guide pre-read gate applies to browser_agent only when ego backend i
   const handlers = {};
   const pi = { on: (name, fn) => (handlers[name] ??= []).push(fn), registerTool() {} };
   const backendPath = join(dir, "browser-agent.json");
-  installModelGuideRuntime(pi, { platform: "darwin", env: { HOME: dir, RUBATO_BROWSER_AGENT_CONFIG: backendPath }, configPath, connected: new Set(["anthropic"]) });
+  installModelGuideRuntime(pi, { platform: "darwin", env: { ...desktopEnv(dir), RUBATO_BROWSER_AGENT_CONFIG: backendPath }, configPath, connected: new Set(["anthropic"]) });
   const callHook = event => handlers.tool_call[0](event, {});
   const resultHook = (event) => handlers.tool_result.map((fn) => fn(event, {})).find(Boolean);
 
@@ -565,9 +571,6 @@ test("model-guide pre-read gate applies to browser_agent only when ego backend i
   assert.equal((await callHook({ toolName: "computer_use", toolCallId: "c1", input: {} }))?.block, true);
   writeFileSync(backendPath, JSON.stringify({ backend: "ego" }));
   assert.equal((await callHook({ toolName: "browser_agent", toolCallId: "b-ego", input: {} }))?.block, true);
-  writeFileSync(backendPath, JSON.stringify({ remotePeer: "desktop" }));
-  assert.equal(await callHook({ toolName: "browser_agent", toolCallId: "remote", input: {} }), undefined);
-  writeFileSync(backendPath, JSON.stringify({ backend: "ego" }));
   // Reading ONLY model-guide (not dispatching) unblocks browser_agent (ego) and computer_use.
   await callHook({ toolName: "read", toolCallId: "r1", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
   resultHook({ toolName: "read", toolCallId: "r1", isError: false, content: [{ type: "text", text: rawSkill }] });
@@ -576,9 +579,12 @@ test("model-guide pre-read gate applies to browser_agent only when ego backend i
 });
 
 test("model-guide pre-read gate skips session_create in companion sessions so dispatch-reminder keeps ownership", async (t) => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const dir = mkdtempSync(join((await import("node:os")).tmpdir(), "guide-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const handlers = {};
   const pi = { on: (name, fn) => (handlers[name] ??= []).push(fn), registerTool() {} };
-  installModelGuideRuntime(pi, { env: { HOME: "/nonexistent-rubato-test" }, companion: true });
+  installModelGuideRuntime(pi, { platform: "darwin", env: desktopEnv(dir), companion: true });
   const callHook = event => handlers.tool_call[0](event, {});
 
   assert.equal(await callHook({ toolName: "session_create", toolCallId: "s1", input: {} }), undefined);
@@ -1075,7 +1081,7 @@ test('Pi awaits per-window ACP evidence and never reuses a stale, unstamped or f
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const configPath = join(dir, 'allocation.json');
   const pi = fakePi();
-  installModelGuideRuntime(pi, { env: { HOME: dir }, configPath });
+  installModelGuideRuntime(pi, { platform: "darwin", env: desktopEnv(dir), configPath });
   let snapshot = { dispatching: true, modelGuideStamp: null, windowGeneration: 0 };
   const manager = { [Symbol.for('rubato.agy.syncSkillReads')]: async () => {
     await Promise.resolve();
@@ -1203,6 +1209,6 @@ test("headless relay never demands the caller's model allocation from a native o
     const sessionManager = acp ? { [Symbol.for("rubato.agy.syncSkillReads")]: async () => null } : {};
     const call = handlers.tool_call[0];
     assert.equal(await call({ toolName: "browser_agent", input: {} }, { sessionManager }), undefined);
-    assert.equal((await call({ toolName: "computer_use", input: {} }, { sessionManager }))?.block, true);
+    assert.equal(await call({ toolName: "computer_use", input: {} }, { sessionManager }), undefined);
   }
 });
