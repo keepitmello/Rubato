@@ -9,6 +9,11 @@ export interface RoomRequest {
   readonly id: number;
 }
 
+/** Prefill a room action without losing the words the person was composing. */
+export function roomPromptText(draft: string, prompt: string): string {
+  return draft ? `${draft}\n\n${prompt}` : prompt;
+}
+
 const requests = new Map<string, RoomRequest>();
 const listeners = new Set<() => void>();
 let next = 1;
@@ -22,7 +27,7 @@ export function requestRoomComposer(environmentId: string, companionId: string, 
 
 export function takeRoomRequest(environmentId: string, companionId: string, id: number) {
   const key = keyOf(environmentId, companionId);
-  if (requests.get(key)?.id === id) requests.delete(key);
+  return requests.get(key)?.id === id && requests.delete(key);
 }
 
 export function useRoomRequest(environmentId: string, companionId: string): RoomRequest | null {
