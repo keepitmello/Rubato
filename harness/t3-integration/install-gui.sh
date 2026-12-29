@@ -22,16 +22,18 @@ HOST_OS="${RUBATO_HOST_OS:-$(uname -s)}"
 is_darwin() { [ "$HOST_OS" = Darwin ]; }
 APPLY=0
 PREPARE=0
-SERVER_ONLY=0
+SERVER_ONLY=auto
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
     --server-only) SERVER_ONLY=1 ;;
+    --desktop) SERVER_ONLY=0 ;;
     --prepare) APPLY=1; PREPARE=1 ;;
     --help|-h)
-      printf '%s\n' '사용법: harness/t3-integration/install-gui.sh [--apply | --prepare] [--server-only]' \
+      printf '%s\n' '사용법: harness/t3-integration/install-gui.sh [--apply | --prepare] [--server-only | --desktop]' \
         '  T3 Code를 받아 Rubato overlay를 얹고, 제공자 이름을 Rubato로 연결한다.' \
         '  --server-only 는 SSH 원격 서버와 웹만 빌드한다. Tailscale Serve 설정은 바꾸지 않는다.' \
+        '  --desktop 은 기존 SSH 서버 설치에서도 데스크톱을 명시적으로 빌드한다.' \
         '  --prepare 는 앱을 켜 둔 채 새 번들을 옆 폴더에 미리 빌드한다.'
       exit 0 ;;
     *) printf '모르는 옵션: %s\n' "$1" >&2; exit 2 ;;
@@ -64,13 +66,16 @@ STAGED_STAMP="$T3_DIR/.rubato-gui-staged"
 REMOTE_ENTRY="$HOME/.rubato/t3-remote-server.mjs"
 SERVER_BUNDLE="$T3_DIR/apps/server/dist/bin.mjs"
 # Windows 데스크톱 설치가 중간에 멈춰도 SSH 진입점은 먼저 생긴다.
-case "$HOST_OS" in
-  Darwin|MINGW*|MSYS*|CYGWIN*) ;;
-  *)
-    if [ ! -f "$BUNDLE" ] && { [ -f "$SERVER_BUNDLE" ] || [ -f "$REMOTE_ENTRY" ]; }; then
-      SERVER_ONLY=1
-    fi ;;
-esac
+if [ "$SERVER_ONLY" = auto ]; then
+  SERVER_ONLY=0
+  case "$HOST_OS" in
+    Darwin|MINGW*|MSYS*|CYGWIN*) ;;
+    *)
+      if [ ! -f "$BUNDLE" ] && { [ -f "$SERVER_BUNDLE" ] || [ -f "$REMOTE_ENTRY" ]; }; then
+        SERVER_ONLY=1
+      fi ;;
+  esac
+fi
 OUTPUT_DIRS="apps/web/dist apps/server/dist"
 TARGET=데스크톱
 BUNDLE_NAME=데스크톱
