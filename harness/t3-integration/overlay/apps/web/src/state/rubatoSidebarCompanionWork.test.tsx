@@ -83,3 +83,40 @@ it("keeps VM team requests and revisions separate from the companion machine", a
     vi.unstubAllGlobals();
   }
 });
+
+it("pauses both machines' display-only status reads in a hidden tab and refreshes them on return", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const mac = "visibility-mac" as EnvironmentId;
+  const vm = "visibility-vm" as EnvironmentId;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  let version = "initial";
+  fake.post.mockClear().mockImplementation(async () => ({ version, now: Date.now(), groups: [] }));
+  function Working() {
+    const boards = useStatusBoards(new Map([[mac, ["/repo"]], [vm, ["/repo"]]]), true);
+    return <span>{boards.get(mac)?.version}:{boards.get(vm)?.version}</span>;
+  }
+  try {
+    await act(async () => root.render(<Working />));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(host.textContent).toBe("initial:initial");
+    fake.post.mockClear();
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    version = "updated";
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(fake.post).not.toHaveBeenCalled();
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(fake.post.mock.calls.map(([env]) => env)).toEqual([mac, vm]);
+    expect(host.textContent).toBe("updated:updated");
+  } finally {
+    act(() => root.unmount());
+    visibility.mockRestore();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
