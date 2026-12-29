@@ -1310,6 +1310,183 @@ test("two companions that each sent the other a message hear each answer once an
   assert.deepEqual((await notices(roo.id)).map((item) => item.data.text), ['Finished its turn.\n\nIts answer:\nreply: hello Segno']);
 });
 
+test("a companion's session_send to a non-owned user session notifies once then stops following until sent again, while owned leads keep following", async (t) => {
+  const env = await setup(t);
+  const segno = await env.make('Segno', { companion: true });
+  const userChat = await env.make('User chat');
+  const notices = async () => env.host.getSessionWorker(segno.id)
+    ? (await env.deliveries(segno.id)).filter((item) => item.data.kind === 'notice') : [];
+
+  // 1. Non-owned user session: 1 notice for session_send, then silent on later user turns.
+  await env.api.send({ from: segno.id, to: userChat.id, text: 'check deploy status' });
+  await until(async () => (await notices()).length === 1, 'companion hears answer to first session_send');
+  assert.match((await notices())[0].data.text, /reply: check deploy status/);
+
+  const client = await env.client();
+  await client.attach(userChat.id);
+  await client.command({ type: 'prompt', message: 'reply:user follow-up 1' });
+  await until(async () => env.row(userChat.id)?.status === 'idle'
+    && (await env.api.read({ sessionId: userChat.id })).messages.some((m) => m.text === 'answer to user follow-up 1'));
+  await delay(250);
+  assert.equal((await notices()).length, 1, 'later user turn on non-owned session must not wake companion');
+
+  await client.command({ type: 'prompt', message: 'reply:user follow-up 2' });
+  await until(async () => env.row(userChat.id)?.status === 'idle'
+    && (await env.api.read({ sessionId: userChat.id })).messages.some((m) => m.text === 'answer to user follow-up 2'));
+  await delay(250);
+  assert.equal((await notices()).length, 1, 'second later user turn still must not wake companion');
+  await client.detach();
+
+  // 2. Resending from companion attaches a fresh 1-shot follow, then drops again.
+  await env.api.send({ from: segno.id, to: userChat.id, text: 'second ops ping' });
+  await until(async () => (await notices()).length === 2, 'companion hears answer to second session_send');
+  assert.match((await notices())[1].data.text, /reply: second ops ping/);
+
+  await client.attach(userChat.id);
+  await client.command({ type: 'prompt', message: 'reply:user follow-up 3' });
+  await until(async () => env.row(userChat.id)?.status === 'idle'
+    && (await env.api.read({ sessionId: userChat.id })).messages.some((m) => m.text === 'answer to user follow-up 3'));
+  await delay(250);
+  assert.equal((await notices()).length, 2, 'user turn after second session_send still must not wake companion');
+  await client.detach();
+
+  // 3. Owned lead (created via session_create, including fast/instant first turn): stays followed across later turns.
+  const owned = await env.api.create({ from: segno.id, cwd: env.root, title: 'Owned lead', text: 'instant initial task' });
+  await until(async () => (await notices()).length === 3, 'companion hears owned lead first turn');
+  assert.match((await notices())[2].data.text, /reply: instant initial task/);
+
+  await client.attach(owned.sessionId);
+  await client.command({ type: 'prompt', message: 'reply:owned lead next turn' });
+  await until(async () => (await notices()).length === 4, 'owned lead still notifies companion on subsequent turns while loaded');
+  assert.match((await notices())[3].data.text, /answer to owned lead next turn/);
+  await client.detach();
+
+  // 4. After owned lead unloads idle and companion sends to it again, ownership from transcript metadata keeps follow-on active.
+  await until(() => env.row(owned.sessionId)?.companionLead === true, 'directory marks owned lead');
+  await client.unload(owned.sessionId);
+  await until(() => env.row(owned.sessionId)?.status === 'stored', 'owned lead unloaded');
+  await env.api.send({ from: segno.id, to: owned.sessionId, text: 'reopen owned lead' });
+  await until(async () => (await notices()).length === 5, 'companion hears answer after reopening owned lead');
+  assert.match((await notices())[4].data.text, /reply: reopen owned lead/);
+
+  await client.attach(owned.sessionId);
+  await client.command({ type: 'prompt', message: 'reply:owned lead post-unload turn' });
+  await until(async () => (await notices()).length === 6, 'reopened owned lead keeps following subsequent turns');
+  assert.match((await notices())[5].data.text, /answer to owned lead post-unload turn/);
+  await client.detach();
+});
+
+test("restored follow records drop stale non-owned sessions, keep owned leads, and scope ownership per companion", async (t) => {
+  const env = await setup(t);
+  const registry = path.join(env.root, 'companions.json');
+  await writeFile(registry, JSON.stringify({ companions: [
+    { id: 'roo', title: 'Roo', home: path.join(env.root, 'roo'), memoryAgent: 'roo' },
+  ] }));
+  const previous = process.env.RUBATO_COMPANIONS_FILE;
+  process.env.RUBATO_COMPANIONS_FILE = registry;
+  t.after(() => { if (previous === undefined) delete process.env.RUBATO_COMPANIONS_FILE; else process.env.RUBATO_COMPANIONS_FILE = previous; });
+
+  const segno = await env.make('Segno', { companion: true });
+  const roo = await env.make('Roo', { companion: true, companionId: 'roo' });
+  const userChat = await env.make('Legacy user chat');
+  const segnoLead = await env.api.create({ from: segno.id, cwd: env.root, title: 'Segno lead', text: 'initial work' });
+  await until(() => env.row(segnoLead.sessionId)?.companionLead === true && env.row(segnoLead.sessionId)?.status === 'idle');
+
+  const client = await env.client();
+  // Give userChat an initial assistant reply so we have a base final entryId.
+  await client.attach(userChat.id);
+  await client.command({ type: 'prompt', message: 'reply:baseline' });
+  await until(async () => env.row(userChat.id)?.status === 'idle'
+    && (await env.api.read({ sessionId: userChat.id })).messages.some((m) => m.text === 'answer to baseline'));
+  await client.detach();
+
+  const userBaseline = (await env.api.read({ sessionId: userChat.id })).messages.findLast((m) => m.role === 'assistant').entryId;
+  const leadBaseline = (await env.api.read({ sessionId: segnoLead.sessionId })).messages.findLast((m) => m.role === 'assistant').entryId;
+
+  // Simulate engine restart with legacy persisted records (no `owned` field) for Segno and a separate store for Roo.
+  let segnoSaved = {
+    [userChat.id]: { companionId: segno.id, base: { final: userBaseline, waiting: false, ui: [] }, started: false, since: 1, ended: true, skip: 0 },
+    [segnoLead.sessionId]: { companionId: segno.id, base: { final: leadBaseline, waiting: false, ui: [] }, started: false, since: 1, ended: true, skip: 0 },
+  };
+  let rooSaved = {};
+  const appThreadId = 'app-user-thread';
+  let appFinal = { entryId: 'a0', text: 'old' };
+  let appHandoff = 'after';
+  const appThreads = {
+    describe: async (id) => id === appThreadId ? { sessionId: id, title: 'App User Thread', cwd: env.root, status: 'idle', live: true } : null,
+    progress: async (id) => id === appThreadId ? { status: 'idle', final: appFinal } : null,
+    handoffOrder: async () => appHandoff,
+  };
+  const restarted = createSessionLink({ followPollMs: 20 });
+  restarted.bind({
+    host: env.host, sessionsDir: env.sessionsDir, socketPath: env.socketPath, serverId: env.service.serverId,
+    appThreads,
+    followStores: {
+      segno: { load: () => segnoSaved, save: (records) => { segnoSaved = structuredClone(records); } },
+      roo: { load: () => rooSaved, save: (records) => { rooSaved = structuredClone(records); } },
+    },
+  });
+  t.after(() => restarted.close());
+
+  // Legacy ended non-owned user session is pruned on restart; legacy ended owned lead is kept.
+  await until(() => !(userChat.id in segnoSaved), 'stale non-owned ended record should be dropped on restart');
+  assert.ok(segnoLead.sessionId in segnoSaved, 'owned lead record must remain across restart');
+
+  const noticesOf = async (id) => env.host.getSessionWorker(id)
+    ? (await env.deliveries(id)).filter((item) => item.data.kind === 'notice') : [];
+  const segnoCountBefore = (await noticesOf(segno.id)).length;
+
+  // Subsequent turn on userChat must not notify Segno.
+  await client.attach(userChat.id);
+  await client.command({ type: 'prompt', message: 'reply:post-restart user turn' });
+  await until(async () => env.row(userChat.id)?.status === 'idle'
+    && (await env.api.read({ sessionId: userChat.id })).messages.some((m) => m.text === 'answer to post-restart user turn'));
+  await delay(250);
+  assert.equal((await noticesOf(segno.id)).length, segnoCountBefore);
+  await client.detach();
+
+  // Subsequent turn on Segno's owned lead still notifies Segno after restart.
+  await client.attach(segnoLead.sessionId);
+  await client.command({ type: 'prompt', message: 'reply:post-restart owned turn' });
+  await until(async () => (await noticesOf(segno.id)).length >= segnoCountBefore + 1, 'owned lead notifies Segno after restart');
+  assert.match((await noticesOf(segno.id)).at(-1).data.text, /answer to post-restart owned turn/);
+  await client.detach();
+
+  // Another companion (Roo) sending to Segno's lead gets 1 notice only, then drops.
+  await restarted.api.send({ from: roo.id, to: segnoLead.sessionId, text: 'roo one-off check' });
+  await until(async () => (await noticesOf(roo.id)).length === 1, 'Roo hears answer to its own send');
+  assert.match((await noticesOf(roo.id))[0].data.text, /reply: roo one-off check/);
+  await until(() => !(segnoLead.sessionId in rooSaved), 'Roo drops follow on Segno-owned lead after 1 notice');
+  await client.attach(segnoLead.sessionId);
+  await client.command({ type: 'prompt', message: 'reply:segno lead later turn' });
+  await until(async () => env.row(segnoLead.sessionId)?.status === 'idle'
+    && (await env.api.read({ sessionId: segnoLead.sessionId })).messages.some((m) => m.text === 'answer to segno lead later turn'));
+  await delay(250);
+  assert.equal((await noticesOf(roo.id)).length, 1, 'Roo must not be woken by later turns on Segno-owned lead');
+  await client.detach();
+
+  // Non-owned app thread (ACP): 1 notice on handoff completion, then dropped and ignores later turns.
+  const rooCountBeforeApp = (await noticesOf(roo.id)).length;
+  const appFollow = createSessionLink({ followPollMs: 20 });
+  let appSaved = {
+    [appThreadId]: { companionId: roo.id, base: { final: 'a0', waiting: false, ui: [] }, messageId: 'app-m1', started: true, since: 1 },
+  };
+  appFollow.bind({
+    host: env.host, sessionsDir: env.sessionsDir, socketPath: env.socketPath, serverId: env.service.serverId,
+    appThreads,
+    followStores: { roo: { load: () => appSaved, save: (records) => { appSaved = structuredClone(records); } } },
+  });
+  t.after(() => appFollow.close());
+  appFinal = { entryId: 'a1', text: 'app reply 1' };
+  appHandoff = 'before';
+  await until(async () => (await noticesOf(roo.id)).length === rooCountBeforeApp + 1, 'companion hears app thread answer once');
+  assert.match((await noticesOf(roo.id)).at(-1).data.text, /app reply 1/);
+  await until(() => !(appThreadId in appSaved), 'non-owned app thread follow drops after 1 notice');
+  appFinal = { entryId: 'a2', text: 'later app user turn' };
+  await delay(250);
+  assert.equal((await noticesOf(roo.id)).length, rooCountBeforeApp + 1, 'later app thread turns do not wake companion');
+});
+
 const goalCalls = (env, id) => env.host.getSessionWorker(id).request({ type: 'extension_request', name: 'fixture.goal.calls' });
 const writeGoal = async (env, id, goal) => {
   const { file } = await new SessionFiles(env.sessionsDir).resolve(id);

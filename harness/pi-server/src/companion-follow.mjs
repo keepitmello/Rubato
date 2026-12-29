@@ -14,9 +14,10 @@
 // after a wait it could not see still arrives. It stops once the runtime unloads with no turn
 // running, or the turn's runtime goes away mid-turn (told as lost).
 //
-// A conversation that is not followed on (`followsOn` false: another companion) is told once and
-// then let go. A companion's runtime never unloads and its later turns are its own life, and two
-// companions that each sent the other a message would otherwise wake each other with every end.
+// A conversation that is not followed on (`followsOn` false: another companion, or a session the
+// companion messaged without creating) is told once and then let go. Its later turns are its own
+// life — two companions would otherwise wake each other with every end, and a user's own session
+// would wake the companion after every later user turn.
 //
 // What is followed is saved (when a store is given), so an engine restart in the middle of a lead's
 // turn still ends in a notice.
@@ -129,7 +130,7 @@ export function judge(record, current, at) {
  *   monitors, subagents); null when no runtime holds the conversation. Asked only when a turn ended.
  * @param {{ load: () => object, save: (records: object) => void, finished?: (entry: object) => void, paused?: () => boolean }} [options.store]
  *   `paused` true holds every notice (the companion is turned off) until it reads false again.
- * @param {(id: string) => boolean} [options.followsOn]
+ * @param {(id: string, record: object) => boolean} [options.followsOn]
  *   whether a conversation's later ends are told after its handed work ended; false lets it go once told.
  * @param {number} [options.noticeTries] Infinity when a durable app queue must eventually take the report.
  * @param {boolean} [options.strictStore] Refuse a new automatic handoff if its follow record cannot be saved.
@@ -156,7 +157,7 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
   async function check(id, record) {
     const targetId = record.targetId ?? id;
     // Saved as ended before it was let go (an older engine): nothing of this handoff is left to tell.
-    if (record.ended && !followsOn(targetId)) { drop(id); return true; }
+    if (record.ended && !followsOn(targetId, record)) { drop(id); return true; }
     let current;
     try { current = await inspect(targetId, record); }
     catch (error) {
@@ -252,7 +253,7 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
     } else {
       const summary = panelSummary(current.goal?.status === 'blocked' ? current.goal.reason : undefined)
         ?? record.summary ?? null;
-      if (outcome === 'lost' || outcome === 'lost-waiting' || current.status === 'error' || !followsOn(targetId)) drop(id);
+      if (outcome === 'lost' || outcome === 'lost-waiting' || current.status === 'error' || !followsOn(targetId, record)) drop(id);
       else {
         // Told once: only a final written after this one is a new end. Its later turns are no
         // handoff of their own, so neither the handed message nor a busy turn's skip applies.
@@ -307,12 +308,14 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
      * External leads use `key` for independent parent/run handoffs to the same target;
      * `originRunId` goes back with each notice, outside the other conversation's text.
      */
-    follow(targetId, companionId, { final = null, busy = false, messageId, originRunId, key = targetId } = {}) {
+    follow(targetId, companionId, { final = null, busy = false, messageId, originRunId, key = targetId, owned } = {}) {
       if (closed) return;
       const previous = records.get(key);
       // A lead followed on after its last end gets new work: that work starts now.
       const since = previous && !previous.ended ? previous.since : now();
+      const keepOwned = owned === true || (owned === undefined && previous?.companionId === companionId && previous?.owned === true);
       records.set(key, { companionId, ...(key !== targetId ? { targetId } : {}), ...(originRunId ? { originRunId } : {}),
+        ...(keepOwned ? { owned: true } : {}),
         base: { final: previous?.base.final ?? final, waiting: false, ui: previous?.base.ui ?? [] },
         ...(messageId ? { messageId } : { skip: busy ? 1 : 0 }), started: busy, since });
       save();

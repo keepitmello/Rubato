@@ -1181,7 +1181,13 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
   }
   /** The companion's handoffs are followed while they can still go on (companion-follow.mjs). */
   const fromCompanion = (id) => row(id)?.companion === true;
-  function createCompanionFollower({ store, onError, external = false }) {
+  const companionProfileId = (sessionId) => row(sessionId)?.companionId ?? DEFAULT_COMPANION_ID;
+  const isOwnedLead = (targetId, ownerCompanionId) => {
+    const item = row(targetId);
+    if (!item || item.companion === true || item.companionLead !== true || item.sideChatOf) return false;
+    return (item.companionId ?? DEFAULT_COMPANION_ID) === ownerCompanionId;
+  };
+  function createCompanionFollower({ store, onError, external = false, companionId }) {
     const seen = new Map();
     const listeners = new Map();
     const asked = new Map();
@@ -1193,8 +1199,10 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         for (const map of [listeners, seen, asked, orders]) map.delete(id);
       },
       ...(external ? { noticeTries: Infinity, strictStore: true } : {}),
-      // Another companion answers once; its later turns are not work handed to it (companion-follow.mjs).
-      followsOn: (id) => !external && !fromCompanion(id),
+      // Only leads created by this companion stay followed after their handed turn ends.
+      // Another companion or a session the companion only messaged is told once and let go.
+      followsOn: (id, record) => !external && !fromCompanion(id)
+        && (record?.owned === true || isOwnedLead(id, companionId ?? companionProfileId(record?.companionId))),
       inspect: async (id, record) => {
         const described = await describe(id);
         // Only companions get a separate full-answer file; keep ordinary app leads' report window.
@@ -1717,7 +1725,10 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
           catch (error) { release(); throw error; }
         }
       }
-      if (fromCompanion(from)) need().followerFor(from).follow(targetId, from, { final: before.final?.entryId ?? null, busy, messageId: id });
+      if (fromCompanion(from)) need().followerFor(from).follow(targetId, from, {
+        final: before.final?.entryId ?? null, busy, messageId: id,
+        ...(isOwnedLead(targetId, companionProfileId(from)) ? { owned: true } : {}),
+      });
       const background = followExternal(targetId, { final: before.final?.entryId ?? null, busy, messageId: id });
       const target = await describe(targetId);
       // What the target's handler said, never more: an older runtime answers without these.
@@ -1860,7 +1871,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         releaseReceived();
         throw fail(error.code ?? 'delivery_failed', `Created conversation ${created.sessionId}, but its first message was not delivered: ${error.message}`);
       }
-      if (fromCompanion(from)) need().followerFor(from).follow(created.sessionId, from);
+      if (fromCompanion(from)) need().followerFor(from).follow(created.sessionId, from, { owned: true });
       const background = followExternal(created.sessionId, { messageId: first.messageId });
       const described = await describe(created.sessionId);
       const quota = fromCompanion(from) ? await readQuota().catch(() => '') : '';
@@ -2124,12 +2135,12 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       bound.follower = createCompanionFollower({ store: followStore, onError });
       bound.externalFollower = createCompanionFollower({ store: externalFollowStore, onError, external: true });
       bound.followers = new Map(Object.entries(followStores ?? {}).map(([id, store]) =>
-        [id, createCompanionFollower({ store, onError })]));
+        [id, createCompanionFollower({ store, onError, companionId: id })]));
       bound.followerFor = (sessionId) => {
-        const id = row(sessionId)?.companionId ?? 'segno';
+        const id = row(sessionId)?.companionId ?? DEFAULT_COMPANION_ID;
         if (!bound.followers.has(id) && typeof followStoreFor === 'function') {
           const store = followStoreFor(id);
-          if (store) bound.followers.set(id, createCompanionFollower({ store, onError }));
+          if (store) bound.followers.set(id, createCompanionFollower({ store, onError, companionId: id }));
         }
         return bound.followers.get(id) ?? bound.follower;
       };

@@ -542,3 +542,59 @@ test('FOLLOW_PREVIEW_CHARS caps companion-follow inline previews at 1200 chars a
     `FOLLOW_PREVIEW_CHARS (${FOLLOW_PREVIEW_CHARS}) must be >= HANDOFF_RETURN_MAX_CHARS (${HANDOFF_RETURN_MAX_CHARS})`,
   );
 });
+
+test('followsOn receives the record so owned leads stay followed while non-owned sessions drop after one notice and can be re-followed on resend', async (t) => {
+  const w = world();
+  let saved = {
+    staleUser: { companionId: 'segno', base: { final: 'u0', waiting: false, ui: [] }, started: false, since: 0, ended: true, skip: 0 },
+  };
+  const store = { load: () => saved, save: (records) => { saved = structuredClone(records); } };
+  const f = w.follower({ store, followsOn: (_id, record) => record?.owned === true });
+  t.after(() => f.close());
+
+  // Stale ended non-owned record from an older engine drops untold on first poll.
+  w.state.set('staleUser', { status: 'idle', final: { entryId: 'u1', text: 'user kept chatting' } });
+  await f.poll();
+  assert.deepEqual(w.notices, []);
+  assert.equal(saved.staleUser, undefined);
+
+  // Non-owned session: notified once, dropped, later user turns ignored, re-notified on next send.
+  f.follow('user-chat', 'segno', { final: 'c0', messageId: 'm1' });
+  assert.equal(saved['user-chat'].owned, undefined);
+  w.state.set('user-chat', { status: 'idle', final: { entryId: 'c1', text: 'first reply' }, handoff: 'before' });
+  await f.poll();
+  assert.deepEqual(w.notices.map((n) => [n.targetId, n.text]), [['user-chat', 'Finished its turn.\n\nIts answer:\nfirst reply']]);
+  assert.deepEqual(f.following(), []);
+  assert.equal(saved['user-chat'], undefined);
+  w.state.set('user-chat', { status: 'idle', final: { entryId: 'c2', text: 'later user turn' } });
+  await f.poll();
+  assert.equal(w.notices.length, 1);
+
+  f.follow('user-chat', 'segno', { final: 'c2', messageId: 'm2' });
+  w.state.set('user-chat', { status: 'idle', final: { entryId: 'c3', text: 'second reply' }, handoff: 'before' });
+  await f.poll();
+  assert.equal(w.notices.length, 2);
+  assert.match(w.notices[1].text, /second reply/);
+  assert.deepEqual(f.following(), []);
+  w.state.set('user-chat', { status: 'idle', final: { entryId: 'c4', text: 'another user turn' } });
+  await f.poll();
+  assert.equal(w.notices.length, 2);
+
+  // Owned lead: keeps owned across turns and same-companion follow-ups, but never leaks to another companion.
+  f.follow('lead', 'segno', { owned: true });
+  assert.equal(saved.lead.owned, true);
+  w.state.set('lead', { status: 'idle', final: { entryId: 'l1', text: 'lead done' } });
+  await f.poll();
+  assert.equal(w.notices.length, 3);
+  assert.deepEqual(f.following({ ended: true }), ['lead']);
+  assert.equal(saved.lead.owned, true);
+  w.state.set('lead', { status: 'idle', final: { entryId: 'l2', text: 'lead follow-up' } });
+  await f.poll();
+  assert.equal(w.notices.length, 4);
+  assert.match(w.notices[3].text, /lead follow-up/);
+
+  f.follow('lead', 'segno', { final: 'l2', messageId: 'm3' });
+  assert.equal(saved.lead.owned, true, 'same companion keeps ownership on follow-up send');
+  f.follow('lead', 'roo', { final: 'l2', messageId: 'm4' });
+  assert.equal(saved.lead.owned, undefined, 'another companion does not inherit ownership');
+});
