@@ -13,7 +13,7 @@ import { SessionActivityScreen } from "./SessionActivityScreen";
 import type { SessionActivityParams } from "./sessionActivityNavigation";
 
 const state = vi.hoisted(() => ({
-  post: vi.fn(), alert: vi.fn(), dispatch: vi.fn(), feed: vi.fn(), composer: vi.fn(),
+  draft: " hello ", post: vi.fn(), alert: vi.fn(), dispatch: vi.fn(), feed: vi.fn(), composer: vi.fn(),
   appBar: vi.fn(), thread: vi.fn(), cache: vi.fn(), fetch: vi.fn(), platform: "ios",
   nativeIcon: vi.fn(), focused: true, active: true, launches: vi.fn(), workList: vi.fn(), startPoll: vi.fn(), stopPoll: vi.fn(),
   theme: { "--color-foreground": "black", "--color-border": "white", "--color-primary": "rgb(23, 75, 119)" },
@@ -126,7 +126,9 @@ vi.mock("../../native/native-glass", () => ({ NATIVE_LIQUID_GLASS_SUPPORTED: tru
 vi.mock("../../state/entities", () => ({ useThreadShell: () => lead }));
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../state/use-composer-drafts", () => ({
-  getComposerDraftSnapshot: () => ({ text: " hello " }), setComposerDraftText: vi.fn(), insertComposerDraftText: vi.fn(),
+  getComposerDraftSnapshot: () => ({ text: state.draft }),
+  setComposerDraftText: (_key: string, value: string) => { state.draft = value; },
+  insertComposerDraftText: vi.fn(),
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   useRemoteEnvironmentRuntime: () => ({ serverConfig: config }),
@@ -220,6 +222,7 @@ beforeEach(() => {
   state.routes = [{ name: "RubatoAgentConversation", params: state.params }];
   state.platform = "ios";
   state.sheet = null;
+  state.draft = " hello ";
   state.active = true;
   state.focused = true;
   state.cache.mockResolvedValue(null);
@@ -504,6 +507,30 @@ it("opens a nested launch with its own draft and routes live send and stop to it
   await act(async () => { await composer().onSendMessage(); });
   expect(state.post).toHaveBeenLastCalledWith("mac", "/rubato/agents", "send", { ...child, message: "hello" });
   expect(composer().canStopThread).toBe(true);
+});
+
+it("does not erase text typed while the Mac acknowledges the previous message", async () => {
+  act(render);
+  await poll();
+  let accept!: () => void;
+  state.post.mockImplementationOnce(() => new Promise(resolve => { accept = () => resolve({}); }));
+  const first = composer().onSendMessage();
+  expect(state.post).toHaveBeenLastCalledWith("mac", "/rubato/agents", "send", { ...target, message: "hello" });
+  composer().onChangeDraftMessage("my next message");
+  await act(async () => { accept(); await first; });
+  expect(state.draft).toBe("my next message");
+  state.post.mockResolvedValueOnce({});
+  await act(async () => { await composer().onSendMessage(); });
+  expect(state.post).toHaveBeenLastCalledWith("mac", "/rubato/agents", "send", { ...target, message: "my next message" });
+  expect(state.draft).toBe("");
+});
+
+it("keeps a failed agent message in the composer to retry", async () => {
+  act(render);
+  await poll();
+  state.post.mockRejectedValueOnce(new Error("offline"));
+  await act(async () => { expect(await composer().onSendMessage()).toBeNull(); });
+  expect(state.draft).toBe(" hello ");
 });
 
 it("keeps Pi and AGY account routes separate, applies Pi effort and model without changing the lead", async () => {

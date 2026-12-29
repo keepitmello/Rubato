@@ -278,7 +278,8 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
     }
   };
   const sendToAgent = async (): Promise<MessageId | null> => {
-    const message = getComposerDraftSnapshot(draftKey).text.trim();
+    const draftAtSend = getComposerDraftSnapshot(draftKey).text;
+    const message = draftAtSend.trim();
     if (!message) return null;
     try {
       const result = await postRubato<{ control?: AgentControlState }>(environmentId, AGENTS_ROUTE, "send", { ...target, message });
@@ -287,7 +288,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
       failAlert(l("에이전트에게 보낼 수 없습니다", "Could not send to the agent"), error);
       return null;
     }
-    setComposerDraftText(draftKey, "");
+    if (getComposerDraftSnapshot(draftKey).text === draftAtSend) setComposerDraftText(draftKey, "");
     setSent((count) => count + 1);
     return MessageId.make(`rubato-agent-send:${params.taskId}:${Date.now()}`);
   };
