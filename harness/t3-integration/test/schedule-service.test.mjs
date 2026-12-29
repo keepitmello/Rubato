@@ -215,3 +215,40 @@ test('systemPrompt round-trips through the schedule service and surfaces field e
   assert.equal(badMsg.status, 400);
   assert.equal(badMsg.body.error.field, 'systemPrompt');
 });
+
+test('scheduler clock, named companion and historical thread labels do not guess from an id', async (t) => {
+  const { call } = await fixture(t);
+  const { targetTitle } = await import('../src/schedule/service.mjs');
+  const targets = [{ sendTo: 'companion:roo', sessionId: 'conversation-id', title: 'Roo' }];
+  assert.equal(targetTitle('conversation-id', targets), 'Roo');
+  assert.equal(targetTitle('companion:roo', targets), 'Roo');
+  assert.equal(targetTitle('unresolved', targets), null);
+  for (const {body} of [await call('list'), await call('preview', { schedule: daily })]) {
+    assert.equal(body.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone);
+    assert.ok(Number.isFinite(Date.parse(body.now)));
+  }
+});
+
+test('a move stages invisibly, refuses queued work and leaves exactly one runnable task across retries', async (t) => {
+  const source = await fixture(t), target = await fixture(t);
+  const task = { name: 'Digest', cwd: source.root, prompt: 'Summarize', schedule: daily };
+  const {body:original} = await source.call('create', {task});
+  const draft = { ...task, cwd: target.root };
+  assert.equal((await target.call('move-preview',{task:draft})).status,200);
+  const { body: {ticket} } = await target.call('move-stage', {task:draft});
+  assert.equal((await target.call('list')).body.tasks.length,0);
+  const release = { taskId:original.id, updatedAt:original.updatedAt, enabled:true, destination:'remote', ticket };
+  const store = createScheduleStore({env:source.env});
+  await store.mutate(state => state.requests.push({taskId:original.id}));
+  assert.equal((await source.call('move-release',release)).status,400);
+  await store.mutate(state => state.requests.pop());
+  assert.equal((await source.call('move-release',{...release,updatedAt:'stale'})).status,400);
+  assert.equal((await source.call('move-release',release)).status,200);
+  assert.equal((await source.call('move-release',release)).status,200);
+  assert.equal((await source.call('set-enabled',{taskId:original.id,enabled:true})).status,400);
+  assert.equal((await source.call('run-now',{taskId:original.id})).status,400);
+  const results = await Promise.all([1,2].map(() => target.call('move-accept',{ticket})));
+  assert.equal(results[0].body.id,results[1].body.id);
+  assert.equal((await target.call('list')).body.tasks.length,1);
+  assert.equal((await source.call('list')).body.tasks[0].enabled,false);
+});

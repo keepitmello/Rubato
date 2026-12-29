@@ -7,6 +7,8 @@
 //
 // The route's `thread` action is not here: finding the T3 thread of a session
 // needs the T3 server's own bindings (RubatoSchedule.ts answers it).
+import { listCompanions, companionEnv } from '../../../companion/registry.mjs';
+import { readState } from '../../../companion/companion.mjs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -16,6 +18,25 @@ const coreFile = path.resolve(here, '..', '..', '..', '..', 'packages', 'schedul
 // Makes sure the scheduler runs: it registers the Rubato engine with launchd and starts it, and the
 // engine runs the scheduler (harness/scheduler service.mjs). `rubato schedule install` calls the same function.
 const launchdFile = path.resolve(here, '..', '..', '..', 'scheduler', 'src', 'launchd.mjs');
+
+export function scheduleTargets(env) {
+  const targets = [];
+  try {
+    for (const { id, title } of listCompanions(env)) {
+      const scoped = companionEnv(id, env);
+      const sessionId = readState(scoped)?.sessionId;
+      targets.push({ sendTo: id === 'segno' ? 'companion' : `companion:${id}`, title, sessionId });
+    }
+  } catch { /* A broken registry must not hide unrelated tasks. */ }
+  return targets;
+}
+
+export function targetTitle(sendTo, targets) {
+  if (!sendTo) return null;
+  return targets.find((entry) => entry.sendTo === sendTo || entry.sessionId === sendTo)?.title ?? null;
+}
+
+const clock = () => ({ timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, now: new Date().toISOString() });
 
 export class ScheduleRequestError extends Error {
   constructor(status, code, message, field) {
@@ -70,8 +91,37 @@ export function createScheduleService(options = {}) {
   async function handle(action, input) {
     const store = await open();
     switch (action) {
-      case 'list':
-        return { ...(await store.list()), home };
+      case 'list': {
+        const list = await store.list();
+        const targets = scheduleTargets(env);
+        return { ...list, home, ...clock(), moveVersion: 1,
+          targets: targets.map(({ sendTo, title }) => ({ sendTo, title })),
+          tasks: list.tasks.map((task) => ({ ...task, targetTitle: targetTitle(task.sendTo, targets) })) };
+      }
+      case 'list-prompts': {
+        const { listSessionPrompts, sessionPromptPlaces } = await import('../session-prompts.mjs');
+        return { prompts: await listSessionPrompts(sessionPromptPlaces({ home })) };
+      }
+      case 'move-preview':
+      case 'move-stage': {
+        const { validateTaskFields } = await core();
+        const fields = validateTaskFields(input.task);
+        if (fields.sendTo && !scheduleTargets(env).some((target) =>
+          target.sessionId && (target.sendTo === fields.sendTo || target.sessionId === fields.sendTo))) {
+          throw bad('Select a conversation on the destination.', 'sendTo');
+        }
+        if (fields.systemPrompt?.id) {
+          const { prompts } = await handle('list-prompts', {});
+          if (!prompts.some((p) => p.id === fields.systemPrompt.id && !p.missing)) throw bad('Select a prompt on the destination.', 'systemPrompt');
+        }
+        if (action === 'move-stage') return store.stageMove(fields);
+        return { ...store.preview(fields.schedule), ...clock() };
+      }
+      case 'move-release':
+        return store.relinquish(need(input.taskId, 'taskId'), need(input.updatedAt, 'updatedAt'), input.enabled,
+          need(input.destination, 'destination'), need(input.ticket, 'ticket'));
+      case 'move-accept':
+        return store.acceptMove(need(input.ticket, 'ticket'));
       case 'revision':
         return { revision: await store.revision() };
       case 'runs':
@@ -98,7 +148,7 @@ export function createScheduleService(options = {}) {
       }
       case 'preview':
         if (!input.schedule || typeof input.schedule !== 'object') throw bad('schedule is missing.', 'schedule');
-        return store.preview(input.schedule);
+        return { ...store.preview(input.schedule), ...clock() };
       case 'test-condition': {
         const { evaluateCondition, validateCondition } = await core();
         let existingTask = null;

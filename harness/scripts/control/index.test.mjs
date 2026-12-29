@@ -195,3 +195,19 @@ test('native and ACP control use the same role and verified turn origin, never m
     }
   }
 });
+
+test("schedules keeps local calls local and scopes linked reads, previews and writes", async t => {
+  const {ctx, show, change} = fixture(t);
+  const calls = [];
+  ctx.request = async (path, {body}) => { calls.push({path,body}); return {tasks:[]}; };
+  await show("schedules", {});
+  await show("schedules", {environments:true});
+  await show("schedules", {environment:["Mac","server"]});
+  const input = {environment:"Mac", destination:"server",taskId:"daily",patch:{cwd:"/project"}};
+  await show("schedules", input);
+  await change("schedules", "move", {...input,updatedAt:"version"});
+  assert.equal(calls[0].path,"/rubato/schedule/list");
+  assert.ok(calls.slice(1).every(({path})=>path==="/rubato/peer/schedule"));
+  assert.deepEqual(calls.slice(1).map(c=>c.body.operation),["environments","list","move-preview","move"]);
+  assert.equal(calls.at(-1).body.destination,"server");
+});

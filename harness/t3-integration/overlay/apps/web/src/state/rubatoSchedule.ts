@@ -1,5 +1,8 @@
+import type { AgendaClock, AgendaTask } from "@t3tools/shared/rubatoAgenda";
 import type { EnvironmentId } from "@t3tools/contracts";
 
+import { readPrimaryEnvironmentId } from "./environments";
+import { readPreparedConnection } from "./session";
 import { postRubato } from "./rubatoHttp";
 
 /** The route Rubato adds to the T3 server on this Mac for Settings > Scheduled Tasks. */
@@ -10,7 +13,7 @@ const SCHEDULE_ROUTE = "/rubato/schedule";
 export type ScheduleKind = "daily" | "weekdays" | "weekly" | "interval" | "once";
 export type Weekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 
-/** When a task runs. Chosen, never typed as a cron expression. Times are the Mac's local time. */
+/** When a task runs. Chosen, never typed as a cron expression. Times use the selected scheduler’s local clock. */
 export type Schedule =
   | { readonly kind: "daily"; readonly time: string }
   | { readonly kind: "weekdays"; readonly time: string }
@@ -32,9 +35,7 @@ export type Schedule =
 export type RunStatus = "running" | "success" | "failed" | "skipped";
 export type ConditionMode = "on_change" | "every_match";
 
-export type TaskSystemPrompt =
-  | { readonly id: string }
-  | { readonly text: string; readonly label?: string };
+export type TaskSystemPrompt = { readonly id: string } | { readonly text: string; readonly label?: string };
 
 export type TaskSystemPromptInput =
   | { readonly id: string }
@@ -115,7 +116,7 @@ export interface ScheduleRun {
 /** "companion" (Segno, whichever conversation is its own at the time) or a conversation id. */
 export type SendTo = string;
 
-export interface ScheduledTask {
+export interface ScheduledTask extends AgendaTask {
   readonly id: string;
   readonly name: string;
   /** Null: each run starts a new session in `cwd`. Set: each run sends `prompt` there and starts no session. */
@@ -160,13 +161,13 @@ export interface TaskInput {
   readonly enabled?: boolean;
 }
 
-export interface SchedulePreview {
+export interface SchedulePreview extends AgendaClock {
   readonly summary: string;
   readonly nextRunAt: string | null;
   readonly nextRunLabel: string | null;
 }
 
-export interface TaskList {
+export interface TaskList extends AgendaClock {
   readonly revision: number;
   readonly scheduler: SchedulerState;
   readonly tasks: ScheduledTask[];
@@ -174,33 +175,67 @@ export interface TaskList {
   readonly home: string | null;
 }
 
-const call = <T>(env: EnvironmentId | null, action: string, body: Record<string, unknown> = {}) =>
-  postRubato<T>(env, SCHEDULE_ROUTE, action, body, "scheduled tasks");
+export function callSchedule<T>(
+  env: EnvironmentId | null,
+  action: string,
+  body: Record<string, unknown> = {},
+): Promise<T> {
+  // Never offer the desktop primary bearer to a different machine.
+  if (!env || (env !== readPrimaryEnvironmentId() && !readPreparedConnection(env)?.httpAuthorization)) {
+    return Promise.reject(new Error("Schedule environment unavailable."));
+  }
+  return postRubato<T>(
+    env,
+    SCHEDULE_ROUTE,
+    action,
+    body,
+    "scheduled tasks",
+    AbortSignal.timeout(action === "test-condition" ? 75_000 : 20_000),
+  );
+}
 
 export const rubatoSchedule = {
-  list: (env: EnvironmentId | null) => call<TaskList>(env, "list"),
+  async list(env: EnvironmentId | null): Promise<TaskList> {
+    const result = await callSchedule<TaskList>(env, "list");
+    const titles = new Map<string, Promise<string | null>>();
+    const tasks = await Promise.all(
+      result.tasks.map(async (task) => {
+        if (!task.sendTo || task.targetTitle || task.sendTo.startsWith("companion")) return task;
+        const title =
+          titles.get(task.sendTo) ??
+          callSchedule<{ title?: string }>(env, "thread", { sessionId: task.sendTo }).then(
+            (r) => r.title ?? null,
+            () => null,
+          );
+        titles.set(task.sendTo, title);
+        return { ...task, targetTitle: await title };
+      }),
+    );
+    return { ...result, tasks };
+  },
   /** A cheap number that changes with every write; poll it and refetch on change. */
-  revision: (env: EnvironmentId | null) => call<{ revision: number }>(env, "revision"),
+  revision: (env: EnvironmentId | null) => callSchedule<{ revision: number }>(env, "revision"),
   runs: (env: EnvironmentId | null, taskId: string) =>
-    call<{ revision: number; runs: ScheduleRun[] }>(env, "runs", { taskId }),
-  create: (env: EnvironmentId | null, task: TaskInput) => call<ScheduledTask>(env, "create", { task }),
+    callSchedule<{ revision: number; runs: ScheduleRun[] }>(env, "runs", { taskId }),
+  create: (env: EnvironmentId | null, task: TaskInput) => callSchedule<ScheduledTask>(env, "create", { task }),
   update: (env: EnvironmentId | null, taskId: string, patch: Partial<TaskInput>) =>
-    call<ScheduledTask>(env, "update", { taskId, patch }),
+    callSchedule<ScheduledTask>(env, "update", { taskId, patch }),
   setEnabled: (env: EnvironmentId | null, taskId: string, enabled: boolean) =>
-    call<ScheduledTask>(env, "set-enabled", { taskId, enabled }),
-  remove: (env: EnvironmentId | null, taskId: string) => call<{ deleted: true }>(env, "delete", { taskId }),
+    callSchedule<ScheduledTask>(env, "set-enabled", { taskId, enabled }),
+  remove: (env: EnvironmentId | null, taskId: string) =>
+    callSchedule<{ deleted: true }>(env, "delete", { taskId }),
   runNow: (env: EnvironmentId | null, taskId: string, fromRunId?: string) =>
-    call<{ requestId: string }>(env, "run-now", fromRunId ? { taskId, fromRunId } : { taskId }),
+    callSchedule<{ requestId: string }>(env, "run-now", fromRunId ? { taskId, fromRunId } : { taskId }),
   preview: (env: EnvironmentId | null, schedule: Schedule) =>
-    call<SchedulePreview>(env, "preview", { schedule }),
+    callSchedule<SchedulePreview>(env, "preview", { schedule }),
   testCondition: (
     env: EnvironmentId | null,
     params: { readonly taskId?: string; readonly condition?: TaskConditionInput; readonly cwd?: string | null },
-  ) => call<ConditionTestResult>(env, "test-condition", params),
+  ) => callSchedule<ConditionTestResult>(env, "test-condition", params),
   /** Registers the Rubato engine with launchd if needed and starts it; resolves once its scheduler runs. */
   startScheduler: (env: EnvironmentId | null) =>
-    call<{ scheduler: SchedulerState }>(env, "start-scheduler"),
+    callSchedule<{ scheduler: SchedulerState }>(env, "start-scheduler"),
   /** The T3 thread a run's session shows as; null while the app has not picked it up yet. */
   thread: (env: EnvironmentId | null, sessionId: string, serverId: string | null) =>
-    call<{ threadId: string | null }>(env, "thread", { sessionId, serverId }),
+    callSchedule<{ threadId: string | null }>(env, "thread", { sessionId, serverId }),
 };

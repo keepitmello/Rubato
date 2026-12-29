@@ -1,3 +1,4 @@
+import type { AgendaTask, AgendaClock } from "@t3tools/shared/rubatoAgenda";
 export type ScheduleLang = "en" | "ko";
 export type ScheduleScope = "all" | "personal" | "companion";
 export type ScheduleStatusFilter = "active" | "inactive" | "all";
@@ -89,7 +90,8 @@ export interface ScheduleRun {
   readonly rerunOf: string | null;
 }
 
-export interface ScheduledTask {
+export interface ScheduledTask extends AgendaTask {
+  readonly systemPrompt?: { readonly id:string } | { readonly text:string; readonly label?:string } | null;
   readonly id: string;
   readonly name: string;
   readonly sendTo: string | null;
@@ -126,13 +128,13 @@ export interface TaskInput {
   readonly enabled?: boolean;
 }
 
-export interface SchedulePreview {
+export interface SchedulePreview extends AgendaClock {
   readonly summary: string;
   readonly nextRunAt: string | null;
   readonly nextRunLabel: string | null;
 }
 
-export interface TaskList {
+export interface TaskList extends AgendaClock {
   readonly revision: number;
   readonly scheduler: SchedulerState;
   readonly tasks: readonly ScheduledTask[];

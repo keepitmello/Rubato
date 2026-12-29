@@ -632,3 +632,20 @@ describe("createScheduleComponent", () => {
     expect((await store.list()).tasks[0]!.sendTo).toBe("companion:roo")
   })
 })
+
+it("routes explicit machine operations through the trusted bridge and never creates a local fallback", async () => {
+  const seen: unknown[] = []
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    seen.push([new URL(req.url).pathname, req.headers.get("authorization"), await req.json()])
+    return Response.json({error: "Unknown or ambiguous environment"}, {status: 400})
+  } })
+  try {
+    const file = join(root, "bridge.json")
+    await writeFile(file, JSON.stringify({url:`http://127.0.0.1:${server.port}`, token:"test"}))
+    const result = await runScheduleTool(store, { action:"create", environment:"remote", name:"Digest", prompt:"Check", cwd:session,
+      schedule:{kind:"daily",time:"12:00"} }, session, undefined, undefined, { RUBATO_T3_BRIDGE_PATH:file })
+    expect(result.isError).toBe(true)
+    expect(seen).toMatchObject([["/rubato/peer/schedule", "Bearer test", {operation:"create",environment:"remote",task:{name:"Digest",cwd:session}}]])
+    expect((await store.list()).tasks).toHaveLength(0)
+  } finally { server.stop(true) }
+})

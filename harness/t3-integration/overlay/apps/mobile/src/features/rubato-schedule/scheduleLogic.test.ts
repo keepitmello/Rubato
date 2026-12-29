@@ -112,15 +112,15 @@ describe("rubato-schedule formatting & helpers", () => {
     expect(tildePath("/Users/wy/repos/app", "/Users/wy")).toBe("~/repos/app");
     expect(targetLabel("companion", "en")).toBe("Segno");
     expect(targetLabel("companion:nova", "ko")).toBe("컴패니언 nova");
-    expect(targetLabel("01a1b2c3d4e5", "en")).toBe("Conversation 01a1b2c3");
+    expect(targetLabel("01a1b2c3d4e5", "en")).toBe("Existing conversation");
     expect(classifyTask(makeTask())).toBe("personal");
     expect(classifyTask(makeTask({ sendTo: "companion" }))).toBe("companion");
     expect(isQuietConditionSkip({ status: "skipped", reason: "condition-unmet" })).toBe(true);
     expect(runStatusTone({ status: "skipped", reason: "condition-unmet" })).toBe("neutral");
-    expect(runStatusTone({ status: "skipped", reason: "sleep" })).toBe("warning");
+    expect(runStatusTone({ status: "skipped", reason: "sleep" })).toBe("neutral");
     expect(runStatusTone({ status: "failed", reason: "turn-error" })).toBe("danger");
     expect(runStatusTone({ status: "success", reason: null })).toBe("success");
-    expect(reasonLabel("sleep", "ko")).toBe("Mac이 잠자기 상태였습니다");
+    expect(reasonLabel("sleep", "ko")).toBe("기기가 잠자기 상태였습니다");
   });
 
   it("converts interval presets accurately", () => {
@@ -437,4 +437,21 @@ describe("rubato-schedule model option mapping", () => {
       },
     ]);
   });
+});
+
+import { agenda, chooseMachines, dualTime } from "@t3tools/shared/rubatoAgenda";
+
+it("keeps machine clocks, named targets and read-only move receipts on the phone",()=>{
+  const original=makeTask({sendTo:"a-conversation",targetTitle:"Roo",updatedAt:"version",movedTo:{destination:"VM",ticket:"receipt"}});
+  const state=parseTaskList({tasks:[original],timeZone:"UTC",moveVersion:1,targets:[{title:"Roo",sendTo:"companion:roo"}]});
+  expect(state).toMatchObject({timeZone:"UTC",moveVersion:1,tasks:[{targetTitle:"Roo",updatedAt:"version",movedTo:original.movedTo}]});
+  expect(dualTime("2026-12-31T00:00:00Z","ko",state.timeZone,"Asia/Seoul")).toMatch(/09:00.*00:00/);
+});
+
+it("merges all checked machines without dropping a colliding task id",()=>{
+  const machines=chooseMachines(["primary","vm","offline"],["vm","primary"],"primary");
+  const rows=agenda(machines.ids.map(environmentId=>({environmentId,tasks:[makeTask({nextRunAt:environmentId==="vm"?"2026-12-29T03:00:00Z":"2026-12-29T13:00:00+09:00"})]})));
+  expect(rows.map(row=>row.environmentId)).toEqual(["vm","primary"]);
+  expect(machines.createOn).toBe("primary");
+  expect(machines.showOwner).toBe(true);
 });

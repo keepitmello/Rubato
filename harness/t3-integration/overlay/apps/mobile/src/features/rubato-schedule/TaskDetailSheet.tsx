@@ -1,6 +1,7 @@
+import { dualTime } from "@t3tools/shared/rubatoAgenda";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useCallback, useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -8,35 +9,31 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { confirm } from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
-import { ListRowLayout } from "../../components/ui/ListRowLayout";
-import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
-import { SettingsSection } from "../settings/components/SettingsSection";
 import { scheduleApi } from "./scheduleApi";
 import {
   copyFor,
   folderBasename,
   formatDuration,
-  formatRelativeTime,
+  formatScheduleSummary,
   formatRunTimestamp,
   reasonLabel,
   runStatusTone,
   targetLabel,
-  tildePath,
 } from "./scheduleLogic";
 import { ScheduleStatusTag } from "./ScheduleStatusTag";
 import type { ScheduledTask, ScheduleLang, ScheduleRun } from "./scheduleTypes";
 
-const HAIRLINE_TOP = { borderTopWidth: StyleSheet.hairlineWidth };
-
 export function TaskDetailSheet(props: {
   readonly environmentId: EnvironmentId;
   readonly task: ScheduledTask;
-  readonly home: string | null;
+  readonly machine: string | undefined;
+  readonly timeZone: string | undefined;
+  readonly onRecover: () => Promise<void>;
   readonly lang: ScheduleLang;
-  readonly modelName: string;
+
   readonly revisionSignal: number;
   readonly onClose: () => void;
   readonly onToggleEnabled: (task: ScheduledTask, enabled: boolean) => Promise<void>;
@@ -53,16 +50,15 @@ export function TaskDetailSheet(props: {
   const [toggling, setToggling] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [expanded, expand] = useState<string | null>(null);
 
   const loadRuns = useCallback(async () => {
     try {
       const response = await scheduleApi.runs(props.environmentId, task.id);
       setRuns(response.runs);
       setRunsError(null);
-      setNowMs(Date.now());
     } catch (error) {
-      setRunsError(error instanceof Error ? error.message : copy.historyFailed);
+      setRunsError(copy.historyFailed);
     }
   }, [props.environmentId, task.id, copy.historyFailed]);
 
@@ -76,7 +72,7 @@ export function TaskDetailSheet(props: {
     try {
       await props.onToggleEnabled(task, next);
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : copy.toggleFailed);
+      setActionError(copy.toggleFailed);
     }
     setToggling(false);
   };
@@ -88,7 +84,7 @@ export function TaskDetailSheet(props: {
       await props.onRunNow(task, fromRunId);
       await loadRuns();
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : copy.runFailed);
+      setActionError(copy.runFailed);
     }
     setRunningNow(false);
   };
@@ -108,7 +104,7 @@ export function TaskDetailSheet(props: {
             const ok = await props.onDelete(task);
             if (ok) props.onClose();
           } catch (error) {
-            setActionError(error instanceof Error ? error.message : copy.deleteFailed);
+            setActionError(copy.deleteFailed);
           }
           setDeleting(false);
         })();
@@ -117,13 +113,11 @@ export function TaskDetailSheet(props: {
   };
 
   const destinationText = task.sendTo
-    ? targetLabel(task.sendTo, props.lang)
-    : tildePath(task.cwd, props.home) || folderBasename(task.cwd);
+    ? task.targetTitle || targetLabel(task.sendTo, props.lang)
+    : folderBasename(task.cwd);
 
   const nextRunText =
-    task.enabled && task.nextRunAt
-      ? `${task.nextRunLabel ?? formatRunTimestamp(task.nextRunAt, props.lang)} · ${formatRelativeTime(task.nextRunAt, nowMs, props.lang)}`
-      : copy.fields.noNextRun;
+    task.enabled && task.nextRunAt ? dualTime(task.nextRunAt, props.lang, props.timeZone) : copy.fields.noNextRun;
 
   const busy = deleting || runningNow;
 
@@ -137,92 +131,79 @@ export function TaskDetailSheet(props: {
       >
         {actionError ? <Notice tone="danger" message={actionError} /> : null}
 
-        <SettingsSection title={copy.sections.details}>
-          <ListRowLayout label={copy.fields.scheduleSummary} detail={task.summary} />
-          <View className="border-border-subtle" style={HAIRLINE_TOP}>
-            <View className="min-h-14 flex-row items-center justify-between gap-3 px-4 py-3">
-              <Text textRole="body" className="text-foreground">
-                {copy.fields.nextRun}
-              </Text>
-              <Text textRole="footnote" className="shrink text-right text-foreground-muted tabular-nums">
-                {nextRunText}
-              </Text>
-            </View>
-          </View>
-          <View className="border-border-subtle" style={HAIRLINE_TOP}>
-            <ListRowLayout
-              label={task.sendTo ? copy.fields.destination : copy.fields.project}
-              description={destinationText}
-            />
-          </View>
-          {task.sendTo === null ? (
-            <View className="border-border-subtle" style={HAIRLINE_TOP}>
-              <ListRowLayout label={copy.fields.model} detail={props.modelName} />
-            </View>
-          ) : null}
-          {task.condition ? (
-            <View className="border-border-subtle" style={HAIRLINE_TOP}>
-              <ListRowLayout
-                label={copy.sections.condition}
-                description={task.condition.summary ?? task.condition.command}
-              />
-            </View>
-          ) : null}
-          {task.prompt ? (
-            <View className="border-border-subtle px-4 py-3 gap-1" style={HAIRLINE_TOP}>
-              <Text textRole="footnote" className="text-foreground-muted">
-                {task.sendTo ? copy.fields.message : copy.fields.prompt}
-              </Text>
-              <Text textRole="body" selectable className="text-foreground">
-                {task.prompt}
-              </Text>
-            </View>
-          ) : null}
-        </SettingsSection>
-
-        <SettingsSection title={copy.sections.actions}>
-          <ListToggleRow
-            label={copy.fields.enabled}
-            value={task.enabled}
-            disabled={toggling || deleting}
-            onValueChange={(next) => void handleToggle(next)}
+        <View className="gap-2">
+          <Text textRole="body" className="font-t3-medium text-foreground">
+            {[destinationText, props.machine].filter(Boolean).join(" · ")}
+          </Text>
+          <Text textRole="footnote" className="text-foreground-muted tabular-nums">
+            {formatScheduleSummary(task.schedule, props.lang)} {props.timeZone}
+          </Text>
+          <Text textRole="body" className="text-foreground tabular-nums">
+            {copy.fields.nextRun}　{nextRunText}
+          </Text>
+        </View>
+        {task.movedTo ? (
+          <Button
+            tone="secondary"
+            label={props.lang === "ko" ? "옮긴 작업 확인하기" : "Check moved task"}
+            onPress={() => void props.onRecover().catch(() => setActionError(copy.loadFailed))}
           />
-          <View className="border-border-subtle" style={HAIRLINE_TOP}>
-            <ListActionRow
-              icon="play"
-              label={copy.runNow}
-              loading={runningNow}
-              disabled={busy}
-              onPress={() => void handleRunNow()}
-            />
-          </View>
-          <View className="border-border-subtle" style={HAIRLINE_TOP}>
-            <ListActionRow
-              icon="pencil"
-              label={copy.edit}
+        ) : (
+          <View className="flex-row flex-wrap gap-2">
+            <Button
+              label={
+                !task.enabled && task.schedule.kind === "once" && task.lastRun
+                  ? props.lang === "ko"
+                    ? "다시 예약하기"
+                    : "Schedule again"
+                  : copy.edit
+              }
               disabled={busy}
               onPress={() => props.onEdit(task)}
             />
-          </View>
-          <View className="border-border-subtle" style={HAIRLINE_TOP}>
-            <ListActionRow
-              icon="trash"
-              label={deleting ? copy.deleting : copy.delete}
-              tone="danger"
-              loading={deleting}
-              disabled={busy}
-              onPress={handleDelete}
+            <Button
+              tone="secondary"
+              label={copy.runNow}
+              loading={runningNow}
+              disabled={busy || task.running}
+              onPress={() => void handleRunNow()}
             />
+            {!(!task.enabled && task.schedule.kind === "once" && task.lastRun) && (
+              <Button
+                tone="secondary"
+                label={
+                  task.enabled
+                    ? props.lang === "ko"
+                      ? "일시 정지하기"
+                      : "Pause"
+                    : props.lang === "ko"
+                      ? "재개하기"
+                      : "Resume"
+                }
+                disabled={toggling || busy}
+                onPress={() => void handleToggle(!task.enabled)}
+              />
+            )}
           </View>
-        </SettingsSection>
-
-        <SettingsSection title={copy.sections.history}>
+        )}
+        <Text textRole="body" selectable className="text-foreground">
+          {task.prompt}
+        </Text>
+        {task.condition && (
+          <Text textRole="footnote" className="text-foreground-muted">
+            {copy.sections.condition} · {task.condition.summary ?? copy.tags.conditional}
+          </Text>
+        )}
+        <View className="gap-2">
+          <Text textRole="body" className="font-t3-medium text-foreground">
+            {copy.sections.history}
+          </Text>
           {runsError ? (
             <View className="gap-2 px-4 py-3">
               <Text textRole="footnote" className="text-danger-foreground">
                 {runsError}
               </Text>
-              <Button size="compact" label={copy.retry} onPress={() => void loadRuns()} />
+              <Button label={copy.retry} onPress={() => void loadRuns()} />
             </View>
           ) : runs === null ? (
             <View className="flex-row items-center gap-2 px-4 py-4">
@@ -238,17 +219,18 @@ export function TaskDetailSheet(props: {
               </Text>
             </View>
           ) : (
-            runs.slice(0, 20).map((run, index) => {
+            runs.map((run) => {
               const timestamp = formatRunTimestamp(run.startedAt ?? run.scheduledFor, props.lang);
               const duration = formatDuration(run.startedAt, run.finishedAt, props.lang);
               const reason = reasonLabel(run.reason, props.lang);
               return (
-                <View
-                  key={run.id}
-                  className="border-border-subtle gap-2 px-4 py-3"
-                  style={index > 0 ? HAIRLINE_TOP : undefined}
-                >
-                  <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <View key={run.id} className="gap-2 py-1">
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: expanded === run.id }}
+                    onPress={() => expand(expanded === run.id ? null : run.id)}
+                    className="min-h-11 flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1"
+                  >
                     <View className="min-w-0 shrink flex-row flex-wrap items-center gap-2">
                       <ScheduleStatusTag label={copy.status[run.status]} tone={runStatusTone(run)} />
                       {run.trigger === "manual" ? (
@@ -260,10 +242,10 @@ export function TaskDetailSheet(props: {
                     <Text textRole="caption" className="shrink text-foreground-muted tabular-nums">
                       {duration ? `${timestamp} · ${duration}` : timestamp}
                     </Text>
-                  </View>
-                  {reason || run.detail ? (
+                  </Pressable>
+                  {expanded === run.id && reason ? (
                     <Text textRole="footnote" selectable className="text-foreground-muted">
-                      {[reason, run.detail].filter(Boolean).join(" — ")}
+                      {reason}
                     </Text>
                   ) : null}
                   {run.skipCount > 1 ? (
@@ -271,10 +253,9 @@ export function TaskDetailSheet(props: {
                       {props.lang === "ko" ? `${run.skipCount}회 건너뜀` : `${run.skipCount} skipped`}
                     </Text>
                   ) : null}
-                  {run.status === "failed" ? (
+                  {!task.movedTo && run.status === "failed" ? (
                     <View className="pt-0.5">
                       <Button
-                        size="compact"
                         tone="secondary"
                         label={copy.retry}
                         disabled={busy}
@@ -286,7 +267,15 @@ export function TaskDetailSheet(props: {
               );
             })
           )}
-        </SettingsSection>
+        </View>
+        <ListActionRow
+          icon="trash"
+          label={deleting ? copy.deleting : copy.delete}
+          tone="danger"
+          loading={deleting}
+          disabled={busy}
+          onPress={handleDelete}
+        />
       </ScrollView>
     </Sheet>
   );

@@ -292,6 +292,11 @@ export function createScheduleStore(options = {}) {
     if (!task) throw new ScheduleError('not-found', 'That task no longer exists.');
     return task;
   };
+  const editable = (state, id) => {
+    const task = findTask(state, id);
+    if (task.movedTo) throw invalid('This task was moved. Its history is read-only.');
+    return task;
+  };
   const isRunning = (state, id) => state.runs.some((run) => run.taskId === id && run.status === 'running')
     || state.requests.some((request) => request.taskId === id);
 
@@ -303,6 +308,15 @@ export function createScheduleStore(options = {}) {
       condition: task.condition ?? null, conditionState: task.conditionState ?? null,
       summary: describeSchedule(task.schedule, { now }), nextRunAt: next?.toISOString() ?? null,
       nextRunLabel: formatNextRun(next, now), lastRun, running: isRunning(state, task.id) };
+  }
+
+  function insert(state, fields) {
+    const now = clock();
+    const at = now.toISOString();
+    const task = { ...fields, id: randomUUID(), conditionState: null, enabled: fields.enabled ?? true,
+      createdAt: at, updatedAt: at, evaluatedThrough: at };
+    state.tasks.push(task);
+    return view(state, task, now);
   }
 
   return {
@@ -330,23 +344,50 @@ export function createScheduleStore(options = {}) {
       return { revision: state.revision, runs };
     },
     async create(input) {
-      const now = clock();
-      const fields = validateTaskFields(input, { now });
+      return mutate((state) => insert(state, validateTaskFields(input, { now: clock() })));
+    },
+    // Incoming drafts never enter tasks until the sending scheduler has relinquished ownership.
+    // The opaque receipt outlives task deletion: a replay cannot resurrect a deleted task.
+    async stageMove(input) {
       return mutate((state) => {
-        const at = now.toISOString();
-        const task = { id: randomUUID(), name: fields.name, sendTo: fields.sendTo, cwd: fields.cwd, prompt: fields.prompt,
-          model: fields.model, thinking: fields.thinking, systemPrompt: fields.systemPrompt ?? null,
-          schedule: fields.schedule, condition: fields.condition ?? null,
-          conditionState: null, enabled: fields.enabled ?? true,
-          createdAt: at, updatedAt: at, evaluatedThrough: at };
-        state.tasks.push(task);
-        return view(state, task, now);
+        const now = clock();
+        const fields = validateTaskFields(input, { now });
+        const ticket = randomUUID();
+        state.incoming ??= [];
+        state.incoming = state.incoming.filter((entry) => entry.taskId || entry.expires > now.getTime());
+        state.incoming.push({ ticket, fields, expires: now.getTime() + 7 * 86400000 });
+        return { ticket };
+      });
+    },
+    async relinquish(taskId, updatedAt, enabled, destination, ticket) {
+      return mutate((state) => {
+        const task = findTask(state, taskId);
+        if (task.movedTo?.ticket === ticket && task.movedTo.destination === destination) return task.movedTo;
+        if (task.movedTo || task.updatedAt !== updatedAt || task.enabled !== enabled || isRunning(state, taskId)) {
+          throw invalid('The task changed or is running. Refresh before moving.');
+        }
+        task.enabled = false;
+        task.updatedAt = clock().toISOString();
+        task.movedTo = { destination, ticket };
+        return task.movedTo;
+      });
+    },
+    async acceptMove(ticket) {
+      return mutate((state) => {
+        const entry = state.incoming?.find((item) => item.ticket === ticket);
+        if (!entry) throw invalid('Move not found.');
+        if (entry.taskId) return view(state, findTask(state, entry.taskId));
+        const task = insert(state, validateTaskFields(entry.fields, { now: clock() }));
+        entry.taskId = task.id;
+        delete entry.fields;
+        delete entry.expires;
+        return task;
       });
     },
     async update(taskId, patch) {
       const now = clock();
       return mutate((state) => {
-        const task = findTask(state, taskId);
+        const task = editable(state, taskId);
         // A form saves every field. A schedule equal to the current one is not an edit: it must
         // not restart judging (a slot due seconds ago would vanish unrecorded), and a finished
         // once-task must stay renamable although its time has passed.
@@ -383,7 +424,7 @@ export function createScheduleStore(options = {}) {
     },
     async runNow(taskId, { fromRunId = null } = {}) {
       return mutate((state) => {
-        findTask(state, taskId);
+        editable(state, taskId);
         if (fromRunId !== null && !state.runs.some((run) => run.id === fromRunId && run.taskId === taskId)) {
           throw new ScheduleError('not-found', 'That run is no longer in the history.');
         }

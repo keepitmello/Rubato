@@ -193,7 +193,7 @@ export const COPY = {
   sentBody: (target: string) => `${target} gets it in a few seconds.`,
   segno: "Segno",
   companionNamed: (id: string) => `Companion ${id}`,
-  conversation: (id: string) => `Conversation ${id.slice(0, 8)}`,
+  conversation: (_id: string) => "Existing conversation",
   noSession: "No new session",
   history: "Run history",
   historyEmpty: "No runs yet.",
@@ -212,8 +212,8 @@ export const COPY = {
   runNow: "Run now",
   threadPending: "This session is not in the sidebar yet. Try again in a few seconds.",
   reasons: {
-    sleep: "Mac was asleep",
-    "not-running": "Didn’t run (Mac off or scheduler not running)",
+    sleep: "Device was asleep",
+    "not-running": "Didn’t run (Device off or scheduler not running)",
     overlap: "Previous run was still going",
     "condition-unmet": "Condition not met",
     "condition-unchanged": "Condition unchanged since last run",
@@ -304,7 +304,7 @@ export const COPY_KO: ScheduleCopy = {
     inactive: "일시중지·완료",
     all: "모두",
   },
-  searchPlaceholder: "이름, 프로젝트, 모델 검색…",
+  searchPlaceholder: "작업 검색",
   clearSearch: "검색어 지우기",
   groupMode: {
     grouped: "그룹",
@@ -435,7 +435,7 @@ export const COPY_KO: ScheduleCopy = {
   sentBody: (target: string) => `잠시 뒤 ${target} 대화로 전달됩니다.`,
   segno: "세뇨",
   companionNamed: (id: string) => `컴패니언 ${id}`,
-  conversation: (id: string) => `대화 ${id.slice(0, 8)}`,
+  conversation: (_id: string) => "기존 대화",
   noSession: "기존 대화로 전달",
   history: "최근 실행 기록",
   historyEmpty: "아직 실행 기록이 없습니다.",
@@ -454,8 +454,8 @@ export const COPY_KO: ScheduleCopy = {
   runNow: "지금 실행하기",
   threadPending: "이 세션이 아직 사이드바에 표시되지 않았습니다. 잠시 뒤 다시 시도하세요.",
   reasons: {
-    sleep: "Mac이 잠자기 상태였습니다",
-    "not-running": "실행되지 않음 (Mac 꺼짐 또는 스케줄러 중지)",
+    sleep: "기기가 잠자기 상태였습니다",
+    "not-running": "실행되지 않음 (기기 꺼짐 또는 스케줄러 중지)",
     overlap: "이전 실행이 아직 진행 중이었습니다",
     "condition-unmet": "조건 미충족",
     "condition-unchanged": "이전 실행과 조건 결과 동일",
@@ -1194,7 +1194,7 @@ export function formFieldOf(field: string | undefined): FormField | null {
 export function reasonLabel(run: ScheduleRun, lang: ScheduleLang = "en"): string | null {
   if (!run.reason) return null;
   const copy = copyFor(lang);
-  return copy.reasons[run.reason] ?? run.reason;
+  return copy.reasons[run.reason] ?? null;
 }
 
 export function isQuietConditionSkip(run: ScheduleRun): boolean {

@@ -1,5 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import { agenda, agendaTime, chooseMachines, watchSchedules, moveSchedule } from "@t3tools/shared/rubatoAgenda";
+import { useEnvironments } from "../../state/environments";
 import { useLocale } from "gt-react-native";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppState, StyleSheet, type TextInputInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -12,48 +15,95 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SearchField } from "../../components/ui/SearchField";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+
 import { buildModelOptions } from "../../lib/modelOptions";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { useSettingsEnvironmentMenu } from "../settings/components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
-import { SettingsSection } from "../settings/components/SettingsSection";
+
 import { useSettingsEnvironmentFilter } from "../settings/settings-environment-filter";
-import { scheduleApi } from "./scheduleApi";
+import { callScheduleAction, scheduleApi } from "./scheduleApi";
 import {
-  classifyTask,
+  formatScheduleSummary,
   copyFor,
-  filterTasks,
   folderBasename,
-  formatRelativeTime,
   scheduleModelChoices,
   targetLabel,
 } from "./scheduleLogic";
 import { ScheduleStatusTag } from "./ScheduleStatusTag";
-import type {
-  ScheduledTask,
-  ScheduleLang,
-  ScheduleModelChoice,
-  ScheduleStatusFilter,
-  TaskList,
-} from "./scheduleTypes";
+import type { ScheduledTask, ScheduleLang, ScheduleModelChoice, TaskList } from "./scheduleTypes";
 import { TaskDetailSheet } from "./TaskDetailSheet";
 import { TaskEditorSheet, type ProjectChoice } from "./TaskEditorSheet";
 
 const HAIRLINE_TOP = { borderTopWidth: StyleSheet.hairlineWidth };
-const POLL_INTERVAL_MS = 5_000;
 
 export function SettingsRubatoScheduleRouteScreen(props: { readonly initialCreate?: boolean } = {}) {
   const locale = useLocale();
   const lang: ScheduleLang = locale.startsWith("ko") ? "ko" : "en";
   const copy = copyFor(lang);
   const insets = useSafeAreaInsets();
-  const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
-  const envMenu = useSettingsEnvironmentMenu();
-  const target = selectedTargets[0] ?? availableTargets[0] ?? null;
-  const environmentId = target?.environmentId ?? null;
-
+  const ko = lang === "ko";
+  const { environments } = useEnvironments();
+  const { availableTargets, selectedTargets, selectedIds, selectOnly } = useSettingsEnvironmentFilter();
+  const envMenu = useSettingsEnvironmentMenu({ projects: false });
+  const ids = selectedTargets.map((target) => target.environmentId);
+  const offline = environments.filter(
+    (m) => (!selectedIds || selectedIds.has(m.environmentId)) && m.connection.phase !== "connected",
+  );
+  const { createOn } = chooseMachines(
+    availableTargets.map((m) => m.environmentId),
+    ids,
+    availableTargets[0]?.environmentId,
+  );
+  const [lists, setLists] = useState<Record<string, TaskList | null>>({});
+  const [generation, refresh] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [search, setSearch] = useState("");
+  const searchRef = useRef<TextInputInstance | null>(null);
+  const [archive, setArchive] = useState(false);
+  const [detail, inspect] = useState<{ owner: EnvironmentId; id: string } | null>(null);
+  const [editor, edit] = useState<{
+    owner: EnvironmentId;
+    target: EnvironmentId;
+    task: ScheduledTask | null;
+  } | null>(null);
+  const [failure, setFailure] = useState(false);
+  const open = (owner: EnvironmentId, task: ScheduledTask | null) => {
+    inspect(null);
+    edit({ owner, target: owner, task });
+  };
+  const initial = useRef(props.initialCreate);
+  useEffect(() => {
+    if (initial.current && createOn) {
+      initial.current = false;
+      edit({ owner: createOn, target: createOn, task: null });
+    }
+  }, [createOn]);
+  const watched = editor ? availableTargets.map((m) => m.environmentId) : ids;
+  const watchedKey = JSON.stringify(watched);
+  useEffect(
+    () =>
+      watchSchedules(
+        watched,
+        scheduleApi,
+        (id, list) => {
+          setLists((old) => ({ ...old, [id]: list }));
+          setRefreshing(false);
+        },
+        () => AppState.currentState !== "background",
+      ),
+    [watchedKey, generation],
+  );
+  const reload = () => {
+    setFailure(false);
+    refresh((n) => n + 1);
+  };
+  const onRefresh = () => {
+    setRefreshing(true);
+    reload();
+  };
+  const environmentId = editor?.target ?? detail?.owner ?? createOn ?? null;
+  const label = (id: EnvironmentId) => environments.find((m) => m.environmentId === id)?.label;
   const allProjects = useProjects();
   const serverConfig = useEnvironmentServerConfig(environmentId);
 
@@ -78,377 +128,226 @@ export function SettingsRubatoScheduleRouteScreen(props: { readonly initialCreat
     );
   }, [serverConfig]);
 
-  const modelNameOf = useCallback(
-    (slug: string | null) =>
-      slug === null ? copy.fields.defaultModel : (models.find((m) => m.slug === slug)?.name ?? slug),
-    [copy.fields.defaultModel, models],
+  const rows = agenda(ids.map((id) => ({ environmentId: id, tasks: lists[id]?.tasks ?? [] }))).filter(({ task }) =>
+    [task.name, task.targetTitle, task.cwd, task.prompt, task.condition?.summary, task.model]
+      .join(" ")
+      .toLowerCase()
+      .includes(search.trim().toLowerCase()),
   );
-
-  const [list, setList] = useState<TaskList | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("active");
-  const [search, setSearch] = useState("");
-  const [startingScheduler, setStartingScheduler] = useState(false);
-  const [bannerError, setBannerError] = useState<string | null>(null);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [editorState, setEditorState] = useState<{ open: true; task: ScheduledTask | null } | null>(
-    props.initialCreate ? { open: true, task: null } : null,
-  );
-  const [revisionSignal, setRevisionSignal] = useState(0);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const revisionRef = useRef<number | null>(null);
-  const searchRef = useRef<TextInputInstance | null>(null);
-
-  const load = useCallback(async () => {
-    if (!environmentId) return;
-    try {
-      const next = await scheduleApi.list(environmentId);
-      revisionRef.current = next.revision;
-      setList(next);
-      setLoadError(null);
-      setNowMs(Date.now());
-      setRevisionSignal((n) => n + 1);
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : copy.loadFailed);
-    }
-  }, [environmentId, copy.loadFailed]);
-
-  useEffect(() => {
-    setList(null);
-    setLoadError(null);
-    setBannerError(null);
-    setSelectedTaskId(null);
-    revisionRef.current = null;
-    if (environmentId) void load();
-  }, [environmentId, load]);
-
-  useEffect(() => {
-    if (!environmentId) return;
-    let active = AppState.currentState === "active";
-    const sub = AppState.addEventListener("change", (state) => {
-      active = state === "active";
-      if (active) void load();
-    });
-    const timer = setInterval(() => {
-      if (!active) return;
-      void scheduleApi.revision(environmentId, { waitForConnectionMs: 0 }).then(
-        (next) => {
-          if (next.revision !== revisionRef.current) void load();
-        },
-        () => undefined,
-      );
-    }, POLL_INTERVAL_MS);
-    return () => {
-      sub.remove();
-      clearInterval(timer);
-    };
-  }, [environmentId, load]);
-
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    await load();
-    setRefreshing(false);
-  }, [load]);
-
-  const replaceTask = useCallback((updated: ScheduledTask) => {
-    setList((current) =>
-      current
-        ? { ...current, tasks: current.tasks.map((entry) => (entry.id === updated.id ? updated : entry)) }
-        : current,
-    );
-  }, []);
-
-  const handleToggleEnabled = useCallback(
-    async (task: ScheduledTask, enabled: boolean) => {
-      if (!environmentId) return;
-      replaceTask({ ...task, enabled });
-      setBannerError(null);
-      try {
-        replaceTask(await scheduleApi.setEnabled(environmentId, task.id, enabled));
-      } catch (error) {
-        replaceTask(task);
-        setBannerError(error instanceof Error ? error.message : copy.toggleFailed);
-        throw error;
-      }
-    },
-    [environmentId, replaceTask, copy.toggleFailed],
-  );
-
-  const handleRunNow = useCallback(
-    async (task: ScheduledTask, fromRunId?: string) => {
-      if (!environmentId) return;
-      setBannerError(null);
-      await scheduleApi.runNow(environmentId, task.id, fromRunId);
-      void load();
-    },
-    [environmentId, load],
-  );
-
-  const handleDelete = useCallback(
-    async (task: ScheduledTask): Promise<boolean> => {
-      if (!environmentId) return false;
-      setBannerError(null);
-      await scheduleApi.remove(environmentId, task.id);
-      setList((current) =>
-        current ? { ...current, tasks: current.tasks.filter((entry) => entry.id !== task.id) } : current,
-      );
-      void load();
-      return true;
-    },
-    [environmentId, load],
-  );
-
-  const handleStartScheduler = useCallback(async () => {
-    if (!environmentId) return;
-    setStartingScheduler(true);
-    setBannerError(null);
-    try {
-      await scheduleApi.startScheduler(environmentId);
-      await load();
-    } catch (error) {
-      setBannerError(error instanceof Error ? error.message : copy.schedulerStartFailed);
-    }
-    setStartingScheduler(false);
-  }, [environmentId, load, copy.schedulerStartFailed]);
-
-  const filtered = useMemo(
-    () =>
-      filterTasks(list?.tasks ?? [], {
-        status: statusFilter,
-        search,
-        home: list?.home ?? null,
-        lang,
-      }),
-    [list?.tasks, list?.home, statusFilter, search, lang],
-  );
-
-  const personalTasks = useMemo(() => filtered.filter((t) => classifyTask(t) === "personal"), [filtered]);
-  const companionTasks = useMemo(() => filtered.filter((t) => classifyTask(t) === "companion"), [filtered]);
-  const selectedTask = useMemo(
-    () => list?.tasks.find((task) => task.id === selectedTaskId) ?? null,
-    [list?.tasks, selectedTaskId],
-  );
-
-  const filterOptions = useMemo(
-    () =>
-      (["active", "inactive", "all"] as const).map((value) => ({
-        value,
-        label: copy.filters[value],
-      })),
-    [copy.filters],
-  );
-
-  const renderTaskRow = (task: ScheduledTask, index: number) => {
-    const origin = task.sendTo ? targetLabel(task.sendTo, lang) : folderBasename(task.cwd);
-    const nextText =
-      task.enabled && task.nextRunAt ? formatRelativeTime(task.nextRunAt, nowMs, lang) : copy.fields.noNextRun;
-    const lastFailed = task.lastRun?.status === "failed";
-    const isRunning = task.running || task.lastRun?.status === "running";
-    const subtitleParts = [task.summary, origin, nextText].filter(Boolean);
-
-    return (
-      <View key={task.id} className="border-border-subtle" style={index > 0 ? HAIRLINE_TOP : undefined}>
-        <RowPressable
-          accessibilityRole="button"
-          accessibilityLabel={task.name}
-          onPress={() => setSelectedTaskId(task.id)}
-          className="bg-grouped-card"
-        >
-          <View className="flex-row items-center gap-3 px-4 py-3">
-            <View className="min-w-0 flex-1 gap-1">
-              <View className="flex-row items-center gap-2">
-                <Text textRole="body" numberOfLines={1} className="min-w-0 shrink font-t3-medium text-foreground">
-                  {task.name}
-                </Text>
-                {isRunning ? (
-                  <ScheduleStatusTag label={copy.status.running} tone="info" />
-                ) : lastFailed ? (
-                  <ScheduleStatusTag label={copy.status.failed} tone="danger" />
-                ) : task.condition ? (
-                  <ScheduleStatusTag label={copy.tags.conditional} tone="neutral" />
-                ) : null}
-              </View>
-              <Text textRole="footnote" numberOfLines={2} className="text-foreground-muted tabular-nums">
-                {subtitleParts.join(" · ")}
-              </Text>
-            </View>
-            <ThemedSwitch
-              accessibilityLabel={task.name}
-              value={task.enabled}
-              onValueChange={(next) => {
-                void handleToggleEnabled(task, next).catch(() => undefined);
-              }}
-            />
-          </View>
-        </RowPressable>
-      </View>
-    );
-  };
-
-  const hasAnyTasks = Boolean(list && list.tasks.length > 0);
-
+  const sections = ko
+    ? ["오늘", "내일", "이후", "일시 정지 및 완료"]
+    : ["Today", "Tomorrow", "Later", "Paused and completed"];
+  const current = detail && lists[detail.owner]?.tasks.find((task) => task.id === detail.id);
+  const multi = environments.length > 1;
+  const hasRows = rows.length > 0;
   return (
     <SettingsScreen
       title={copy.title}
       menus={availableTargets.length > 1 ? [envMenu] : undefined}
       actions={
-        environmentId
-          ? [
-              {
-                accessibilityLabel: copy.newTask,
-                icon: "plus",
-                onPress: () => setEditorState({ open: true, task: null }),
-              },
-            ]
-          : undefined
-      }
-      refresh={
-        environmentId
-          ? {
-              accessibilityLabel: copy.refresh,
-              disabled: refreshing,
-              onPress: () => void onRefresh(),
-            }
+        createOn
+          ? [{ accessibilityLabel: copy.newTask, icon: "plus", onPress: () => open(createOn, null) }]
           : undefined
       }
     >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        showsVerticalScrollIndicator={false}
         className="flex-1"
+        showsVerticalScrollIndicator={false}
         contentContainerClassName="gap-5 px-5 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 24 }}
-        refreshControl={
-          environmentId ? <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} /> : undefined
-        }
+        refreshControl={ids.length ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} /> : undefined}
       >
-        {environmentId === null ? (
-          <EmptyState title={copy.noComputerTitle} detail={copy.noComputerDetail} />
-        ) : (
-          <>
-            {list && !list.scheduler.running ? (
-              <View className="gap-2">
-                <Notice message={`${copy.schedulerOffTitle}. ${copy.schedulerOffDetail}`} icon="exclamationmark.triangle" />
-                <Button
-                  tone="secondary"
-                  size="compact"
-                  label={startingScheduler ? copy.startingScheduler : copy.startScheduler}
-                  loading={startingScheduler}
-                  onPress={() => void handleStartScheduler()}
-                />
-              </View>
-            ) : null}
-
-            {bannerError ? (
-              <Notice tone="danger" message={bannerError} onDismiss={() => setBannerError(null)} />
-            ) : null}
-
-            {hasAnyTasks ? (
-              <View className="gap-3">
-                <SegmentedControl
-                  options={filterOptions}
-                  selected={statusFilter}
-                  onSelect={setStatusFilter}
-                  size="compact"
-                />
-                <View className="flex-row">
-                  <SearchField
-                    inputRef={searchRef}
-                    autoFocus={false}
-                    accessibilityLabel={copy.searchPlaceholder}
-                    clearAccessibilityLabel={copy.clearSearch}
-                    placeholder={copy.searchPlaceholder}
-                    value={search}
-                    onChangeText={setSearch}
-                  />
-                </View>
-              </View>
-            ) : null}
-
-            {loadError ? (
-              <View className="gap-3">
-                <Notice tone="danger" message={`${copy.loadFailed}: ${loadError}`} />
-                <Button tone="secondary" label={copy.retry} onPress={() => void onRefresh()} />
-              </View>
-            ) : list === null ? (
-              <View className="flex-row items-center justify-center gap-2 py-12">
-                <AppActivityIndicator />
-                <Text textRole="footnote" className="text-foreground-muted">
-                  {copy.loading}
-                </Text>
-              </View>
-            ) : list.tasks.length === 0 ? (
-              <EmptyState
-                title={copy.emptyTitle}
-                detail={copy.emptyDetail}
-                actionLabel={copy.newTask}
-                onAction={() => setEditorState({ open: true, task: null })}
-              />
-            ) : filtered.length === 0 ? (
-              <EmptyState
-                variant="plain"
-                title={copy.filteredEmptyTitle}
-                detail={copy.filteredEmptyDetail}
-                actionLabel={copy.resetFilters}
-                onAction={() => {
-                  setStatusFilter("all");
-                  setSearch("");
-                }}
-              />
-            ) : (
-              <View className="gap-5">
-                {personalTasks.length > 0 ? (
-                  <SettingsSection title={copy.sections.personal}>
-                    {personalTasks.map((task, index) => renderTaskRow(task, index))}
-                  </SettingsSection>
-                ) : null}
-                {companionTasks.length > 0 ? (
-                  <SettingsSection title={copy.sections.companion}>
-                    {companionTasks.map((task, index) => renderTaskRow(task, index))}
-                  </SettingsSection>
-                ) : null}
-              </View>
-            )}
-          </>
+        {multi && (
+          <Text textRole="footnote" className="text-foreground-muted">
+            {selectedTargets.map((t) => t.label).join(" · ")}
+          </Text>
         )}
+        {hasRows || search ? (
+          <View className="min-h-11 flex-row">
+            <SearchField
+              inputRef={searchRef}
+              autoFocus={false}
+              accessibilityLabel={copy.searchPlaceholder}
+              clearAccessibilityLabel={copy.clearSearch}
+              placeholder={copy.searchPlaceholder}
+              value={search}
+              onChangeText={setSearch}
+            />
+          </View>
+        ) : null}
+        {!ids.length && <EmptyState title={copy.noComputerTitle} detail={copy.noComputerDetail} />}
+        {failure && (
+          <Notice tone="danger" message={copy.schedulerStartFailed} onDismiss={() => setFailure(false)} />
+        )}
+        {offline.map((machine) => (
+          <Notice key={machine.environmentId} message={`${machine.label} · ${copy.loadFailed}`} />
+        ))}
+        {ids.map((id) => {
+          const list = lists[id];
+          if (list === undefined) return <AppActivityIndicator key={id} />;
+          if (list?.scheduler.running) return null;
+          return (
+            <View key={id} className="gap-2">
+              <Notice
+                tone="danger"
+                message={[multi ? label(id) : null, list ? copy.schedulerOffTitle : copy.loadFailed]
+                  .filter(Boolean)
+                  .join(" · ")}
+              />
+              <Button
+                tone="secondary"
+                label={list ? copy.startScheduler : copy.retry}
+                onPress={() =>
+                  list ? void scheduleApi.startScheduler(id).then(reload, () => setFailure(true)) : reload()
+                }
+              />
+            </View>
+          );
+        })}
+        {!hasRows && ids.length > 0 && !offline.length && ids.every((id) => lists[id]) && (
+          <EmptyState
+            title={search ? copy.filteredEmptyTitle : copy.emptyTitle}
+            detail={search ? copy.filteredEmptyDetail : copy.emptyDetail}
+          />
+        )}
+        {sections.map((name, index) => {
+          const group = rows.filter((r) => r.section === index);
+          if (!group.length) return null;
+          return (
+            <View key={name}>
+              {index === 3 ? (
+                <RowPressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: archive || !!search }}
+                  onPress={() => setArchive(!archive)}
+                  className="min-h-11 justify-center"
+                >
+                  <Text textRole="body" className="text-foreground-muted">
+                    {archive || search ? "⌄" : "›"}　{name}　{group.length}
+                  </Text>
+                </RowPressable>
+              ) : (
+                <Text textRole="footnote" className="font-t3-medium text-primary-text">
+                  {name}
+                </Text>
+              )}
+              {(index !== 3 || archive || search) &&
+                group.map(({ task, key, environmentId: owner }, i) => {
+                  const origin = task.sendTo
+                    ? task.targetTitle || targetLabel(task.sendTo, lang)
+                    : (allProjects.find((p) => p.environmentId === owner && p.workspaceRoot === task.cwd)?.title ??
+                      folderBasename(task.cwd));
+                  const when = task.enabled
+                    ? agendaTime(task.nextRunAt, lang, index === 2)
+                    : task.movedTo
+                      ? ko
+                        ? "옮김"
+                        : "Moved"
+                      : task.schedule.kind === "once" && task.lastRun
+                        ? ko
+                          ? "완료"
+                          : "Done"
+                        : copy.filters.inactive;
+                  const cycle =
+                    task.schedule.kind === "interval"
+                      ? formatScheduleSummary(task.schedule, lang)
+                      : task.schedule.kind === "weekly"
+                        ? task.schedule.days.map((d) => copy.weekdaysShort[d]).join("·")
+                        : copy.kinds[task.schedule.kind];
+                  const summary = [origin, cycle, ids.length + offline.length > 1 ? label(owner) : null]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <View key={key} className="border-border-subtle" style={i > 0 ? HAIRLINE_TOP : undefined}>
+                      <RowPressable
+                        accessibilityRole="button"
+                        onPress={() => inspect({ owner, id: task.id })}
+                        className="min-h-11 gap-1 py-3"
+                      >
+                        <View className="flex-row flex-wrap items-start justify-between gap-2">
+                          <Text textRole="body" className="shrink font-t3-medium text-foreground">
+                            {task.name}
+                          </Text>
+                          <Text textRole="footnote" className="font-t3-medium text-foreground tabular-nums">
+                            {when}
+                          </Text>
+                        </View>
+                        <View className="flex-row flex-wrap items-center gap-2">
+                          <Text textRole="footnote" className="shrink text-foreground-muted">
+                            {summary}
+                          </Text>
+                          {task.running ? (
+                            <ScheduleStatusTag label={copy.status.running} tone="info" />
+                          ) : task.lastRun?.status === "failed" || task.conditionState?.lastError ? (
+                            <ScheduleStatusTag label={copy.status.failed} tone="danger" />
+                          ) : task.condition ? (
+                            <ScheduleStatusTag label={copy.tags.conditional} tone="neutral" />
+                          ) : null}
+                        </View>
+                      </RowPressable>
+                    </View>
+                  );
+                })}
+            </View>
+          );
+        })}
       </ScrollView>
-
-      {environmentId && selectedTask ? (
+      {detail && current && (
         <TaskDetailSheet
-          environmentId={environmentId}
-          task={selectedTask}
-          home={list?.home ?? null}
+          key={JSON.stringify(detail)}
+          environmentId={detail.owner}
+          task={current}
           lang={lang}
-          modelName={modelNameOf(selectedTask.model)}
-          revisionSignal={revisionSignal}
-          onClose={() => setSelectedTaskId(null)}
-          onToggleEnabled={handleToggleEnabled}
-          onRunNow={handleRunNow}
-          onEdit={(task) => {
-            setSelectedTaskId(null);
-            setEditorState({ open: true, task });
+          machine={multi ? label(detail.owner) : undefined}
+          timeZone={lists[detail.owner]?.timeZone}
+          revisionSignal={lists[detail.owner]?.revision ?? 0}
+          onClose={() => inspect(null)}
+          onToggleEnabled={async (task, enabled) => {
+            await scheduleApi.setEnabled(detail.owner, task.id, enabled);
+            reload();
           }}
-          onDelete={handleDelete}
+          onRunNow={async (task, run) => {
+            await scheduleApi.runNow(detail.owner, task.id, run);
+            reload();
+          }}
+          onEdit={(task) => open(detail.owner, task)}
+          onDelete={async (task) => {
+            await scheduleApi.remove(detail.owner, task.id);
+            reload();
+            return true;
+          }}
+          onRecover={async () => {
+            const dest = availableTargets.find((m) => m.environmentId === current.movedTo?.destination);
+            if (!dest) throw new Error();
+            await moveSchedule(callScheduleAction, detail.owner, dest.environmentId, current, {});
+            inspect(null);
+            selectOnly(dest.environmentId);
+            reload();
+          }}
         />
-      ) : null}
-
-      {environmentId && editorState?.open ? (
+      )}
+      {editor && (
         <TaskEditorSheet
-          environmentId={environmentId}
-          task={editorState.task}
+          environmentId={editor.target}
+          owner={editor.owner}
+          machines={availableTargets}
+          lists={lists}
+          onMachine={(target) => edit({ ...editor, target })}
+          task={editor.task}
           projects={projects}
           models={models}
-          home={list?.home ?? null}
+          home={lists[editor.target]?.home ?? null}
           lang={lang}
-          onClose={() => setEditorState(null)}
-          onSaved={(saved) => {
-            setEditorState(null);
-            setSelectedTaskId(saved.id);
-            void load();
+          onClose={() => edit(null)}
+          onSaved={() => {
+            edit(null);
+            setSearch("");
+            if (!ids.includes(editor.target)) selectOnly(editor.target);
+            reload();
           }}
         />
-      ) : null}
+      )}
     </SettingsScreen>
   );
 }

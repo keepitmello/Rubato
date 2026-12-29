@@ -1,5 +1,4 @@
 import {
-  CalendarClockIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -7,46 +6,31 @@ import {
   FlaskConicalIcon,
   FolderIcon,
   FolderOpenIcon,
-  LayersIcon,
-  ListIcon,
   MessageSquareIcon,
   MoreVerticalIcon,
-  PencilIcon,
   PlayIcon,
   PlusIcon,
-  RefreshCwIcon,
   RotateCcwIcon,
-  SearchIcon,
   SparklesIcon,
-  TerminalIcon,
   Trash2Icon,
   TriangleAlertIcon,
-  XIcon,
 } from "lucide-react";
+
 import { useAtomValue } from "@effect/atom-react";
+import { serverEnvironment } from "../../state/server";
 import { useNavigate } from "@tanstack/react-router";
-import * as Option from "effect/Option";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type KeyboardEvent,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+
+import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { readLocalApi } from "../../localApi";
 import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
 import { useProjects } from "../../state/entities";
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import { usePrimaryEnvironmentId, useEnvironments } from "../../state/environments";
 import { isRubatoRequestError } from "../../state/rubatoHttp";
 import {
   rubatoSchedule,
+  callSchedule,
   type ConditionMode,
   type ConditionTestResult,
   type ScheduledTask,
@@ -55,19 +39,29 @@ import {
   type ScheduleRun,
   type TaskList,
 } from "../../state/rubatoSchedule";
-import { primaryServerProvidersAtom, primaryServerSettingsAtom } from "../../state/server";
-import { usePreparedConnection } from "../../state/session";
+import {
+  agenda,
+  agendaTime,
+  chooseMachines,
+  dualTime,
+  moveSchedule,
+  scheduleInZone,
+  watchSchedules,
+} from "@t3tools/shared/rubatoAgenda";
+import { visibleMachines } from "../../lib/rubatoMachines";
+import { useClientSettings } from "../../hooks/useSettings";
+import { MemoryList, ListRow } from "./RubatoMemoryParts";
+import { RubatoInactiveSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
+import { SettingsGroup } from "./SettingsGroup";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+
 import { cn } from "../../lib/utils";
 import { iconForProviderModel } from "../chat/rubatoModelIcons";
-import {
-  loadRubatoSessionPrompts,
-  useRubatoSessionPromptLibrary,
-  type SessionPromptEntry,
-} from "../chat/RubatoSessionPrompt";
+import { loadRubatoSessionPrompts, useRubatoSessionPromptLibrary } from "../chat/RubatoSessionPrompt";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
@@ -79,50 +73,37 @@ import {
   INTERVAL_PRESETS,
   WEEK,
   conditionInputFromForm,
-  conditionStatusText,
   copyFor,
-  destinationOf,
   durationLabel,
   emptyForm,
-  filterTasks,
+  folderBasename,
+  isCompletedOnceTask,
   formFieldOf,
   formFromTask,
-  formatNextRunLocalized,
   formatScheduleSummary,
   inputFromForm,
   intervalFromPreset,
   intervalPresetLabel,
   intervalPresetValue,
   isQuietConditionSkip,
-  lastRunCompactLabel,
-  partitionAndGroup,
   reasonLabel,
   runActions,
   runTimeLabel,
   scheduleFromForm,
   scheduleModels,
-  scopeCounts,
   statusLabel,
   systemPromptDisplay,
   targetLabel,
   taskHasRecentFailure,
-  taskNextLabel,
   tildePath,
   validateForm,
   weekDayLabel,
-  type AutomationGroupMode,
-  type AutomationScope,
-  type AutomationStatusFilter,
-  type Destination,
   type FormErrors,
-  type RubatoModel,
   type ScheduleLang,
-  type SystemPromptDisplay,
   type SystemPromptLibraryStatus,
   type TaskForm,
-  type TaskGroup,
 } from "./RubatoScheduleSettings.logic";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsPageContainer, SettingsRow } from "./settingsLayout";
 
 /** The current time, refreshed every `intervalMs`, for relative time labels. */
 function useRelativeTimeTick(intervalMs = 1_000) {
@@ -138,40 +119,9 @@ function useScheduleLang(): ScheduleLang {
   return useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage) === "ko" ? "ko" : "en";
 }
 
-type EnvironmentId = ReturnType<typeof usePrimaryEnvironmentId>;
-
-/** Tasks change behind the page (the session tool, the CLI, the scheduler): look this often. */
-const POLL_MS = 3_000;
-/** Next-run labels are relative ("Today at…"); refresh them at least this often. */
-const RELABEL_MS = 60_000;
-
-const SCOPES: readonly AutomationScope[] = ["all", "personal", "companion"];
-const STATUS_FILTERS: readonly AutomationStatusFilter[] = ["active", "conditional", "inactive", "all"];
-
-function reportError(title: string, error: unknown) {
-  toastManager.add({
-    type: "error",
-    title,
-    description: error instanceof Error ? error.message : String(error),
-  });
-}
-
 async function confirm(message: string): Promise<boolean> {
   const answer = requestConfirmDialog(message, { variant: "destructive" });
   return answer ? await answer : window.confirm(message);
-}
-
-/** The primary environment's id once its HTTP connection is ready; null until then. */
-function useReadyEnvironmentId(): EnvironmentId {
-  const environmentId = usePrimaryEnvironmentId();
-  const prepared = usePreparedConnection(environmentId);
-  return Option.isSome(prepared) ? environmentId : null;
-}
-
-function useRubatoModels() {
-  const providers = useAtomValue(primaryServerProvidersAtom);
-  const settings = useAtomValue(primaryServerSettingsAtom);
-  return useMemo(() => scheduleModels(providers, settings?.providerInstances), [providers, settings]);
 }
 
 function ModelIcon({ slug }: { slug: string }) {
@@ -181,631 +131,450 @@ function ModelIcon({ slug }: { slug: string }) {
 
 type TagTone = "neutral" | "info" | "success" | "warning" | "error";
 
-/** Crisp, understated rectangular tag (never a rounded pill). */
-function InlineTag({
-  tone = "neutral",
-  className,
-  children,
-}: {
-  tone?: TagTone;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium leading-none",
-        tone === "neutral" && "border-border/70 bg-muted/40 text-muted-foreground",
-        tone === "info" && "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-        tone === "success" && "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-        tone === "warning" && "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-        tone === "error" && "border-destructive/30 bg-destructive/10 text-destructive-foreground",
-        className,
-      )}
-    >
-      {children}
-    </span>
-  );
-}
+type Machine = ReturnType<typeof useEnvironments>["environments"][number];
+type EnvironmentId = Machine["environmentId"];
+type View =
+  | { mode: "list" }
+  | { mode: "detail"; owner: EnvironmentId; task: ScheduledTask }
+  | { mode: "form"; owner: EnvironmentId; task: ScheduledTask | null };
 
-function statusDotClass(tone: "running" | "success" | "failed" | "skipped" | "muted"): string {
-  switch (tone) {
-    case "running":
-      return "bg-sky-500";
-    case "success":
-      return "bg-emerald-500/80";
-    case "failed":
-      return "bg-destructive";
-    case "skipped":
-      return "bg-amber-500/80";
-    case "muted":
-      return "bg-muted-foreground/45";
-  }
+function reportError(title: string, _cause: unknown) {
+  toastManager.add({ type: "error", title });
 }
-
-function runStatusTagTone(run: ScheduleRun, inactive = false): TagTone {
-  if (isQuietConditionSkip(run)) return "neutral";
-  if (inactive && run.status === "success") return "neutral";
-  switch (run.status) {
-    case "running":
-      return "info";
-    case "success":
-      return "success";
-    case "failed":
-      return "error";
-    case "skipped":
-      return "warning";
-  }
-}
-
-type View = { readonly mode: "list" } | { readonly mode: "form"; readonly task: ScheduledTask | null };
 
 export function RubatoScheduleSettingsPanel() {
   const lang = useScheduleLang();
+  const ko = lang === "ko";
   const copy = copyFor(lang);
-  const environmentId = useReadyEnvironmentId();
-  const [list, setList] = useState<TaskList | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const { environments } = useEnvironments();
+  const primary = usePrimaryEnvironmentId();
+  const machines = visibleMachines(environments, environments, primary);
+  const projects = useProjects();
+  const [selected, select] = useState<readonly EnvironmentId[]>([]);
+  const { ids, showOwner, showPicker, createOn } = chooseMachines(
+    machines.map((m) => m.environmentId),
+    selected,
+    primary,
+  );
+  const [lists, setLists] = useState<Record<string, TaskList | null>>({});
   const [view, setView] = useState<View>({ mode: "list" });
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [scope, setScope] = useState<AutomationScope>("all");
-  const [statusFilter, setStatusFilter] = useState<AutomationStatusFilter>("active");
   const [search, setSearch] = useState("");
-  const [groupMode, setGroupMode] = useState<AutomationGroupMode>("grouped");
-  const [inactiveOpen, setInactiveOpen] = useState(false);
-  // Bumps whenever the store changes, so an open run history reloads too.
-  const [signal, setSignal] = useState(0);
-  const revision = useRef<number | null>(null);
-  const models = useRubatoModels();
-  const promptLibrary = useRubatoSessionPromptLibrary(environmentId);
-  const [promptLibraryStates, setPromptLibraryStates] = useState<Readonly<Record<string, SystemPromptLibraryStatus>>>({});
-  const promptLibraryStatus: SystemPromptLibraryStatus =
-    environmentId === null ? "loading" : (promptLibraryStates[environmentId] ?? "loading");
-  const allProjects = useProjects();
-  const now = new Date(useRelativeTimeTick(30_000));
-
-  const projectTitles = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const project of allProjects) {
-      if (project.environmentId === environmentId && !map.has(project.workspaceRoot)) {
-        map.set(project.workspaceRoot, project.title);
-      }
-    }
-    return map;
-  }, [allProjects, environmentId]);
-
-  const load = useCallback(async () => {
-    if (environmentId === null) return;
-    try {
-      const next = await rubatoSchedule.list(environmentId);
-      revision.current = next.revision;
-      setList(next);
-      setLoadError(null);
-      setSignal((value) => value + 1);
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error));
-    }
-  }, [environmentId]);
-
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    try {
-      await load();
-    } finally {
-      setLoading(false);
-    }
-  }, [load]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  useEffect(() => {
-    if (environmentId === null) return;
-    const targetEnv = environmentId;
-    let cancelled = false;
-    setPromptLibraryStates((current) =>
-      current[targetEnv] === "loading" ? current : { ...current, [targetEnv]: "loading" },
-    );
-    void loadRubatoSessionPrompts(targetEnv).then(
-      () => {
-        if (!cancelled) {
-          setPromptLibraryStates((current) =>
-            current[targetEnv] === "ready" ? current : { ...current, [targetEnv]: "ready" },
-          );
-        }
-      },
-      () => {
-        if (!cancelled) {
-          setPromptLibraryStates((current) =>
-            current[targetEnv] === "error" ? current : { ...current, [targetEnv]: "error" },
-          );
-        }
-      },
-    );
-    return () => { cancelled = true; };
-  }, [environmentId, view.mode]);
-
-  // A cheap revision read; the list is fetched again only when something changed.
-  useEffect(() => {
-    if (environmentId === null) return;
-    let lastFull = Date.now();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "hidden") return;
-      void rubatoSchedule.revision(environmentId).then(
-        (next) => {
-          if (next.revision !== revision.current || Date.now() - lastFull > RELABEL_MS) {
-            lastFull = Date.now();
-            void load();
-          }
-        },
-        () => undefined,
-      );
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [environmentId, load]);
-
-  const replaceTask = (task: ScheduledTask) =>
-    setList((current) =>
-      current ? { ...current, tasks: current.tasks.map((entry) => (entry.id === task.id ? task : entry)) } : current,
-    );
-
-  const setEnabled = async (task: ScheduledTask, enabled: boolean) => {
-    replaceTask({ ...task, enabled });
-    try {
-      replaceTask(await rubatoSchedule.setEnabled(environmentId, task.id, enabled));
-    } catch (error) {
-      replaceTask(task);
-      reportError(copy.toggleFailed, error);
-    }
-  };
-
-  const runNow = async (task: ScheduledTask, fromRunId?: string) => {
-    try {
-      await rubatoSchedule.runNow(environmentId, task.id, fromRunId);
-      toastManager.add(
-        task.sendTo
-          ? { type: "info", title: copy.sent(task.name), description: copy.sentBody(targetLabel(task.sendTo, lang)) }
-          : { type: "info", title: copy.started(task.name), description: copy.startedBody },
-      );
-      setExpanded(task.id);
-      void load();
-    } catch (error) {
-      reportError(copy.runFailed, error);
-    }
-  };
-
-  const remove = async (task: ScheduledTask) => {
-    if (!(await confirm(copy.deleteConfirm(task.name)))) return;
-    try {
-      await rubatoSchedule.remove(environmentId, task.id);
-      toastManager.add({ type: "success", title: copy.deleted(task.name) });
-      void load();
-    } catch (error) {
-      reportError(copy.deleteFailed, error);
-    }
-  };
-
-  const nameOf = useCallback(
-    (slug: string | null) =>
-      slug === null ? copy.fields.defaultModel : (models.find((model) => model.slug === slug)?.name ?? slug),
-    [copy.fields.defaultModel, models],
+  const [filter, setFilter] = useState(0);
+  const [archive, setArchive] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const reload = () => setGeneration((n) => n + 1);
+  const keys = JSON.stringify(
+    (view.mode === "form" ? machines : machines.filter((m) => ids.includes(m.environmentId))).map((m) => [
+      m.environmentId,
+      m.connection.phase,
+    ]),
   );
-  const systemPromptOf = useCallback(
-    (task: ScheduledTask) =>
-      task.sendTo ? null : systemPromptDisplay(task.systemPrompt, promptLibrary, lang, promptLibraryStatus),
-    [promptLibrary, lang, promptLibraryStatus],
-  );
-  const systemPromptLabelOf = useCallback(
-    (task: ScheduledTask) => systemPromptOf(task)?.label ?? null,
-    [systemPromptOf],
-  );
-  const projectTitleOf = useCallback((cwd: string) => projectTitles.get(cwd), [projectTitles]);
-
-  const tasks = list?.tasks ?? null;
-  const home = list?.home ?? null;
-
-  const counts = useMemo(() => scopeCounts(tasks ?? []), [tasks]);
-  const filtered = useMemo(
+  useEffect(
     () =>
-      filterTasks(tasks ?? [], {
-        scope,
-        status: statusFilter,
-        search,
-        modelNameOf: nameOf,
-        systemPromptLabelOf,
-        home,
-        lang,
-      }),
-    [tasks, scope, statusFilter, search, nameOf, systemPromptLabelOf, home, lang],
+      watchSchedules(
+        view.mode === "form" ? machines.map((m) => m.environmentId) : ids,
+        rubatoSchedule,
+        (id, list) => setLists((old) => ({ ...old, [id]: list })),
+        () => document.visibilityState !== "hidden",
+      ),
+    [keys, generation],
   );
-  const primaryPartition = useMemo(
-    () => partitionAndGroup(filtered.primary, { groupMode, home, projectTitleOf, lang }),
-    [filtered.primary, groupMode, home, projectTitleOf, lang],
-  );
-  const inactivePartition = useMemo(
-    () => partitionAndGroup(filtered.inactive, { groupMode, home, projectTitleOf, lang }),
-    [filtered.inactive, groupMode, home, projectTitleOf, lang],
-  );
-
-  if (view.mode === "form") {
+  const label = (id: EnvironmentId) => machines.find((m) => m.environmentId === id)?.label;
+  const back = () => setView({ mode: "list" });
+  const now = new Date(useRelativeTimeTick(30000));
+  const titleOf = (owner: EnvironmentId, task: ScheduledTask) =>
+    task.sendTo
+      ? task.targetTitle || targetLabel(task.sendTo, lang)
+      : (projects.find((p) => p.environmentId === owner && p.workspaceRoot === task.cwd)?.title ??
+        folderBasename(task.cwd));
+  if (view.mode === "form")
     return (
       <SettingsPageContainer>
         <TaskFormView
-          environmentId={environmentId}
+          owner={view.owner}
           task={view.task}
-          models={models}
-          promptLibrary={promptLibrary}
-          promptLibraryStatus={promptLibraryStatus}
-          home={home}
+          machines={machines}
+          lists={lists}
+          primary={primary}
           lang={lang}
-          onDone={(saved) => {
-            setView({ mode: "list" });
-            if (saved) setExpanded(saved.id);
-            void load();
+          onDone={(saved, target) => {
+            if (!saved && view.task) {
+              setView({ mode: "detail", task: view.task, owner: view.owner });
+              return;
+            }
+            if (saved && target) {
+              if (!ids.includes(target)) select([target]);
+              setSearch("");
+              setFilter(0);
+              reload();
+            }
+            back();
           }}
         />
       </SettingsPageContainer>
     );
-  }
-
-  const hasTasks = Boolean(tasks && tasks.length > 0);
-  const hasFiltersActive = scope !== "all" || statusFilter !== "active" || search.trim() !== "";
-  const showSectionHeadings = scope === "all" && primaryPartition.personalCount > 0 && primaryPartition.companionCount > 0;
-  const showInactiveSectionHeadings =
-    scope === "all" && inactivePartition.personalCount > 0 && inactivePartition.companionCount > 0;
-
-  return (
-    <SettingsPageContainer>
-      {list && !list.scheduler.running ? (
-        <SchedulerOffBanner environmentId={environmentId} lang={lang} onStarted={() => void load()} />
-      ) : null}
-
-      <div className="space-y-4">
-        {/* Top bar: Layer 1 underline tabs + right actions */}
-        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border/70">
-          <div role="tablist" aria-label={copy.pageTitle} className="flex items-center gap-5">
-            {SCOPES.map((tab) => {
-              const active = scope === tab;
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setScope(tab)}
-                  className={cn(
-                    "relative -mb-px inline-flex items-baseline gap-1.5 border-b-2 pb-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    active
-                      ? "border-foreground font-medium text-foreground"
-                      : "border-transparent text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <span>{copy.tabs[tab]}</span>
-                  {tasks !== null ? (
-                    <span className="text-xs tabular-nums text-muted-foreground">{counts[tab]}</span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex items-center gap-1.5 pb-2">
-            <Button size="xs" variant="ghost" disabled={loading} onClick={() => void refresh()}>
-              {loading ? <Spinner className="size-3.5" /> : <RefreshCwIcon className="size-3.5" />}
-              {copy.refresh}
-            </Button>
-            <Button size="xs" variant="outline" onClick={() => setView({ mode: "form", task: null })}>
-              <PlusIcon className="size-3.5" />
-              {copy.newTask}
-            </Button>
-          </div>
-        </div>
-
-        {/* Layer 2 filter bar: flat segmented control + slim search + group toggle (no pills) */}
-        {hasTasks ? (
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <ToggleGroup
-              aria-label={copy.sectionTasks}
-              variant="segmented"
-              value={[statusFilter]}
-              onValueChange={(next) => {
-                const picked = STATUS_FILTERS.find((entry) => entry === next[0]);
-                if (picked) setStatusFilter(picked);
-              }}
-            >
-              {STATUS_FILTERS.map((entry) => (
-                <Toggle key={entry} value={entry} className="text-xs">
-                  {copy.filters[entry]}
-                </Toggle>
-              ))}
-            </ToggleGroup>
-
-            <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
-              <div className="relative min-w-44 flex-1 sm:w-56 sm:flex-initial">
-                <SearchIcon
-                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-                  aria-hidden
-                />
-                <Input
-                  nativeInput
-                  className="h-8 pr-7 pl-8 text-xs"
-                  placeholder={copy.searchPlaceholder}
-                  aria-label={copy.searchPlaceholder}
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-                {search ? (
-                  <button
-                    type="button"
-                    aria-label={copy.clearSearch}
-                    onClick={() => setSearch("")}
-                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-                  >
-                    <XIcon className="size-3.5" />
-                  </button>
-                ) : null}
-              </div>
-              <Button
-                size="xs"
-                variant="outline"
-                className="h-8 gap-1.5 px-2.5"
-                onClick={() => setGroupMode((current) => (current === "grouped" ? "list" : "grouped"))}
-              >
-                {groupMode === "grouped" ? (
-                  <LayersIcon className="size-3.5 text-muted-foreground" />
-                ) : (
-                  <ListIcon className="size-3.5 text-muted-foreground" />
-                )}
-                {copy.groupMode[groupMode]}
-              </Button>
+  if (view.mode === "detail") {
+    const owner = view.owner;
+    const list = lists[owner];
+    const task = list?.tasks.find((t) => t.id === view.task.id);
+    const act = async (fn: () => Promise<unknown>, failure: string) => {
+      setBusy(true);
+      try {
+        await fn();
+        reload();
+      } catch (cause) {
+        reportError(failure, cause);
+      } finally {
+        setBusy(false);
+      }
+    };
+    const goBack = (
+      <Button variant="ghost" size="sm" onClick={back}>
+        <ChevronLeftIcon />
+        {copy.back}
+      </Button>
+    );
+    if (!task || !list)
+      return (
+        <SettingsPageContainer>
+          {goBack}
+          <p>{copy.loadFailed}</p>
+        </SettingsPageContainer>
+      );
+    const complete = isCompletedOnceTask(task);
+    const moved = task.movedTo;
+    const run = (fromRunId?: string) =>
+      act(() => rubatoSchedule.runNow(owner, task.id, fromRunId), copy.runFailed);
+    return (
+      <SettingsPageContainer>
+        <div className="mx-auto w-full max-w-3xl space-y-5">
+          {goBack}
+          <div className="flex items-center gap-4">
+            {task.sendTo ? (
+              <MessageSquareIcon className="size-8 text-primary" />
+            ) : (
+              <FolderIcon className="size-8 text-primary" />
+            )}
+            <div className="min-w-0">
+              <h2 translate="no" className="text-xl font-semibold wrap-anywhere">
+                {task.name}
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                <span translate="no">
+                  {titleOf(owner, task)}
+                  {showPicker ? ` · ${label(owner)}` : ""}
+                </span>{" "}
+                · {formatScheduleSummary(task.schedule, now, lang)} {list.timeZone}
+              </p>
             </div>
           </div>
-        ) : null}
-
-        {/* Loading / error / empty states */}
-        {loadError ? (
-          <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive-foreground">
-            <div className="font-medium">{copy.loadFailed}</div>
-            <div className="mt-0.5 text-xs opacity-90">{loadError}</div>
-          </div>
-        ) : null}
-
-        {tasks === null && !loadError ? (
-          <div className="flex items-center gap-2 rounded-xl border border-border/60 bg-card/40 px-4 py-5 text-sm text-muted-foreground">
-            <Spinner className="size-4" />
-            <span>{copy.loading}</span>
-          </div>
-        ) : null}
-
-        {tasks?.length === 0 ? (
-          <div className="rounded-xl border border-border/60 bg-card/40">
-            <EmptyState lang={lang} onCreate={() => setView({ mode: "form", task: null })} />
-          </div>
-        ) : null}
-
-        {/* Filtered empty state */}
-        {hasTasks && filtered.primary.length === 0 && filtered.inactive.length === 0 ? (
-          <div className="flex flex-col items-start gap-2.5 rounded-xl border border-border/60 bg-card/30 px-4 py-5">
-            <div className="text-sm font-medium text-foreground">{copy.filteredEmptyTitle}</div>
-            <p className="text-xs text-muted-foreground">{copy.filteredEmptyBody}</p>
-            {hasFiltersActive ? (
+          <div className="flex flex-wrap gap-2">
+            {moved ? (
               <Button
-                size="xs"
                 variant="outline"
-                onClick={() => {
-                  setScope("all");
-                  setStatusFilter("active");
-                  setSearch("");
-                }}
+                disabled={busy}
+                onClick={() =>
+                  void act(async () => {
+                    const destination = machines.find((m) => m.environmentId === moved.destination);
+                    if (!destination) throw new Error();
+                    await moveSchedule(callSchedule, owner, destination.environmentId, task, {});
+                    select([destination.environmentId]);
+                    back();
+                  }, copy.saveFailed)
+                }
               >
-                {copy.resetFilters}
+                {ko ? "옮긴 작업 확인하기" : "Check moved task"}
               </Button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* Primary task sections */}
-        {hasTasks && filtered.primary.length > 0 ? (
-          <TaskSections
-            partition={primaryPartition}
-            showSectionHeadings={showSectionHeadings}
-            groupMode={groupMode}
-            environmentId={environmentId}
-            home={home}
-            now={now}
-            lang={lang}
-            expanded={expanded}
-            signal={signal}
-            onToggleExpanded={(id) => setExpanded((current) => (current === id ? null : id))}
-            onEnabled={setEnabled}
-            onEdit={(task) => setView({ mode: "form", task })}
-            onRunNow={runNow}
-            onDelete={remove}
-            modelNameOf={nameOf}
-            systemPromptOf={systemPromptOf}
-          />
-        ) : null}
-
-        {/* Bottom collapsed disclosure bar for disabled / completed tasks under Active filter */}
-        {hasTasks && statusFilter === "active" && filtered.inactive.length > 0 ? (
-          <div className="rounded-xl border border-border/60 bg-muted/15">
-            <button
-              type="button"
-              aria-expanded={inactiveOpen}
-              onClick={() => setInactiveOpen((current) => !current)}
-              className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <span className="inline-flex items-center gap-1.5 font-medium">
-                {inactiveOpen ? (
-                  <ChevronDownIcon className="size-3.5" />
-                ) : (
-                  <ChevronRightIcon className="size-3.5" />
+            ) : (
+              <>
+                <Button onClick={() => setView({ mode: "form", owner, task })}>
+                  {complete ? (ko ? "다시 예약하기" : "Schedule again") : copy.menu.edit}
+                </Button>
+                <Button variant="outline" disabled={busy || task.running} onClick={() => void run()}>
+                  <PlayIcon />
+                  {copy.runNow}
+                </Button>
+                {!complete && (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      void act(() => rubatoSchedule.setEnabled(owner, task.id, !task.enabled), copy.toggleFailed)
+                    }
+                  >
+                    {task.enabled ? (ko ? "일시 정지하기" : "Pause") : ko ? "재개하기" : "Resume"}
+                  </Button>
                 )}
-                {copy.inactiveDrawer(filtered.inactive.length)}
-              </span>
-              <span className="text-[11px]">{inactiveOpen ? copy.drawerHide : copy.drawerShow}</span>
-            </button>
-            {inactiveOpen ? (
-              <div className="border-t border-border/50 p-3">
-                <TaskSections
-                  partition={inactivePartition}
-                  showSectionHeadings={showInactiveSectionHeadings}
-                  groupMode={groupMode}
-                  environmentId={environmentId}
-                  home={home}
-                  now={now}
-                  lang={lang}
-                  expanded={expanded}
-                  signal={signal}
-                  onToggleExpanded={(id) => setExpanded((current) => (current === id ? null : id))}
-                  onEnabled={setEnabled}
-                  onEdit={(task) => setView({ mode: "form", task })}
-                  onRunNow={runNow}
-                  onDelete={remove}
-                  modelNameOf={nameOf}
-                  systemPromptOf={systemPromptOf}
-                />
-              </div>
+                {showPicker && !complete && list.moveVersion === 1 && (
+                  <Button
+                    variant="outline"
+                    disabled={task.running}
+                    onClick={() => setView({ mode: "form", owner, task })}
+                  >
+                    {ko ? "옮기기" : "Move"}
+                  </Button>
+                )}
+              </>
+            )}
+            <Menu>
+              <MenuTrigger render={<Button variant="ghost" aria-label={copy.taskOptions(task.name)} />}>
+                <MoreVerticalIcon />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuItem
+                  onClick={() =>
+                    void act(async () => {
+                      if (await confirm(copy.deleteConfirm(task.name))) {
+                        await rubatoSchedule.remove(owner, task.id);
+                        back();
+                      }
+                    }, copy.deleteFailed)
+                  }
+                >
+                  <Trash2Icon />
+                  {copy.menu.delete}
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          </div>
+          {task.enabled && (
+            <p className="text-sm tabular-nums">
+              {task.condition ? (ko ? "다음 확인" : "Next check") : copy.nextRun}　
+              {dualTime(task.nextRunAt, lang, list.timeZone)}
+            </p>
+          )}
+          <p translate="no" className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
+            {task.prompt}
+          </p>
+          {task.condition && (
+            <div className="text-sm text-muted-foreground">
+              {copy.fields.condition} ·{" "}
+              <span translate="no">{task.condition.summary ?? copy.conditionFallbackSummary}</span>
+              {task.conditionState?.lastError && (
+                <p className="text-destructive-foreground">{copy.conditionError}</p>
+              )}
+            </div>
+          )}
+          <RunHistory
+            key={task.id}
+            task={task}
+            environmentId={owner}
+            signal={list.revision}
+            lang={lang}
+            onRerun={(r) => void run(r.id)}
+          />
+        </div>
+      </SettingsPageContainer>
+    );
+  }
+  const query = search.trim().toLocaleLowerCase();
+  const rows = agenda(
+    ids.map((environmentId) => ({ environmentId, tasks: lists[environmentId]?.tasks ?? [] })),
+    now,
+  ).filter(
+    ({ task, environmentId }) =>
+      [true, !task.sendTo, !!task.sendTo, !!task.condition, taskHasRecentFailure(task)][filter] &&
+      [task.name, titleOf(environmentId, task), task.prompt, task.condition?.summary, task.model, task.cwd]
+        .join(" ")
+        .toLocaleLowerCase()
+        .includes(query),
+  );
+  const filters = [
+    copy.tabs.all,
+    ko ? "프로젝트" : "Projects",
+    ko ? "대화" : "Conversations",
+    copy.tags.conditional,
+    copy.tags.recentFailure,
+  ];
+  const sections = ko
+    ? ["오늘", "내일", "이후", "일시 정지 및 완료"]
+    : ["Today", "Tomorrow", "Later", "Paused and completed"];
+  const row = ({ task, key, environmentId, section }: (typeof rows)[number]) => {
+    const schedule = task.schedule;
+    const repeat =
+      schedule.kind === "interval"
+        ? formatScheduleSummary(schedule, now, lang)
+        : schedule.kind === "weekly"
+          ? schedule.days.map((day) => weekDayLabel(day, lang)).join("·")
+          : copy.kinds[schedule.kind];
+    return (
+      <ListRow
+        key={key}
+        className="items-center py-3 text-sm"
+        onClick={() => setView({ mode: "detail", owner: environmentId, task })}
+      >
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @2xl:grid-cols-[minmax(0,1fr)_22%_14%_17%]">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span translate="no" className="font-medium wrap-anywhere">
+              {task.name}
+            </span>
+            {task.running ? (
+              <RubatoStatusTag tone="info">{copy.status.running}</RubatoStatusTag>
+            ) : taskHasRecentFailure(task) ? (
+              <RubatoStatusTag tone="error">{copy.tags.recentFailure}</RubatoStatusTag>
+            ) : task.condition ? (
+              <RubatoStatusTag>{copy.tags.conditional}</RubatoStatusTag>
             ) : null}
           </div>
-        ) : null}
+          <div
+            translate="no"
+            className="col-start-1 row-start-2 min-w-0 text-[13px] text-muted-foreground @2xl:col-auto @2xl:row-auto"
+          >
+            <div className="flex items-center gap-1.5">
+              {task.sendTo ? (
+                <MessageSquareIcon className="size-4 shrink-0" />
+              ) : (
+                <FolderIcon className="size-4 shrink-0" />
+              )}
+              <span className="truncate">{titleOf(environmentId, task)}</span>
+            </div>
+            {showOwner && <span className="block truncate text-xs">{label(environmentId)}</span>}
+          </div>
+          <span className="col-start-2 row-start-2 text-right text-[13px] text-muted-foreground @2xl:col-auto @2xl:row-auto @2xl:text-left">
+            {repeat}
+          </span>
+          <span className="col-start-2 row-start-1 text-right font-medium tabular-nums @2xl:col-auto @2xl:row-auto">
+            {section === 3
+              ? task.movedTo
+                ? ko
+                  ? "옮김"
+                  : "Moved"
+                : isCompletedOnceTask(task)
+                  ? copy.done
+                  : ko
+                    ? "일시 정지"
+                    : "Paused"
+              : agendaTime(task.nextRunAt, lang, section === 2)}
+          </span>
+        </div>
+      </ListRow>
+    );
+  };
+  const inactive = rows.filter((r) => r.section === 3);
+  return (
+    <SettingsPageContainer>
+      <div className="@container space-y-5">
+        <div className="flex flex-wrap items-center gap-2 px-4">
+          <h2 className="mr-auto text-xl font-semibold">{copy.back}</h2>
+          {showPicker && (
+            <Menu>
+              <MenuTrigger render={<Button variant="outline" size="sm" />}>
+                <span translate="no">
+                  {ids.length === 1 ? label(ids[0]!) : ko ? `기기 ${ids.length}대` : `${ids.length} machines`}
+                </span>
+                <ChevronDownIcon />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {machines.map(({ environmentId: id, label: name }) => (
+                  <MenuCheckboxItem
+                    key={id}
+                    closeOnClick={false}
+                    checked={ids.includes(id)}
+                    disabled={ids.length === 1 && ids.includes(id)}
+                    onCheckedChange={(on) => select(on ? [...ids, id] : ids.filter((x) => x !== id))}
+                  >
+                    <span translate="no">{name}</span>
+                    {lists[id] === null ? (ko ? "연결 안 됨" : "Unavailable") : lists[id]?.timeZone}
+                  </MenuCheckboxItem>
+                ))}
+              </MenuPopup>
+            </Menu>
+          )}
+          <Input
+            className="w-40"
+            value={search}
+            aria-label={copy.searchPlaceholder}
+            placeholder={copy.searchPlaceholder}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <Menu>
+            <MenuTrigger
+              render={<Button variant="ghost" size="sm" aria-label={ko ? "필터 선택하기" : "Filter tasks"} />}
+            >
+              <FilterIcon />
+              {filter ? filters[filter] : null}
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {filters.map((name, i) => (
+                <MenuItem key={name} onClick={() => setFilter(i)}>
+                  {name}
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+          <Button
+            size="sm"
+            disabled={!createOn}
+            onClick={() => createOn && setView({ mode: "form", owner: createOn, task: null })}
+          >
+            <PlusIcon />
+            {copy.createTitle}
+          </Button>
+        </div>
+        {ids.map((id) =>
+          lists[id] === null ? (
+            <div
+              key={id}
+              role="alert"
+              className="flex flex-wrap items-center gap-2 px-4 text-sm text-destructive-foreground"
+            >
+              {showPicker && <span translate="no">{label(id)}</span>}
+              {copy.loadFailed}
+              <Button size="sm" variant="ghost" onClick={reload}>
+                {copy.retry}
+              </Button>
+            </div>
+          ) : lists[id] && !lists[id].scheduler.running ? (
+            <div key={id}>
+              {showPicker && <span translate="no">{label(id)}</span>}
+              <SchedulerOffBanner environmentId={id} lang={lang} onStarted={reload} />
+            </div>
+          ) : null,
+        )}
+        {ids.some((id) => lists[id] === undefined) && <Spinner />}
+        {rows.length === 0 && ids.length > 0 && ids.every((id) => lists[id]) && (
+          <p className="py-14 text-center text-sm text-muted-foreground">
+            {query || filter ? copy.filteredEmptyTitle : copy.emptyTitle}
+          </p>
+        )}
+        {sections.slice(0, 3).map((name, i) => {
+          const group = rows.filter((r) => r.section === i);
+          if (!group.length) return null;
+          return (
+            <section key={name}>
+              <h3 className="mb-1 flex items-center gap-2 px-4 text-[13px] font-semibold text-primary">
+                {name}
+                <span className="font-normal text-muted-foreground">
+                  {Number.isFinite(group[0]!.at) &&
+                    new Intl.DateTimeFormat(ko ? "ko-KR" : "en-US", {
+                      month: "short",
+                      day: "numeric",
+                      weekday: "short",
+                    }).format(group[0]!.at)}
+                </span>
+                {rows[0] === group[0] && (
+                  <span className="ml-auto font-normal text-muted-foreground">{copy.nextRun}</span>
+                )}
+              </h3>
+              <MemoryList>{group.map(row)}</MemoryList>
+            </section>
+          );
+        })}
+        {inactive.length > 0 && (
+          <RubatoInactiveSection
+            title={sections[3]}
+            count={inactive.length}
+            open={archive || !!query}
+            onOpenChange={setArchive}
+          >
+            <MemoryList>{inactive.map(row)}</MemoryList>
+          </RubatoInactiveSection>
+        )}
       </div>
     </SettingsPageContainer>
   );
 }
-
-function TaskSections({
-  partition,
-  showSectionHeadings,
-  groupMode,
-  environmentId,
-  home,
-  now,
-  lang,
-  expanded,
-  signal,
-  onToggleExpanded,
-  onEnabled,
-  onEdit,
-  onRunNow,
-  onDelete,
-  modelNameOf,
-  systemPromptOf,
-}: {
-  partition: ReturnType<typeof partitionAndGroup>;
-  showSectionHeadings: boolean;
-  groupMode: AutomationGroupMode;
-  environmentId: EnvironmentId;
-  home: string | null;
-  now: Date;
-  lang: ScheduleLang;
-  expanded: string | null;
-  signal: number;
-  onToggleExpanded: (id: string) => void;
-  onEnabled: (task: ScheduledTask, enabled: boolean) => void;
-  onEdit: (task: ScheduledTask) => void;
-  onRunNow: (task: ScheduledTask, fromRunId?: string) => void;
-  onDelete: (task: ScheduledTask) => void;
-  modelNameOf: (slug: string | null) => string;
-  systemPromptOf: (task: ScheduledTask) => SystemPromptDisplay | null;
-}) {
-  const copy = copyFor(lang);
-  const renderGroups = (groups: readonly TaskGroup[]) => (
-    <div className="space-y-3">
-      {groups.map((group) => (
-        <div
-          key={group.key}
-          className="overflow-hidden rounded-xl border border-border/70 bg-card/40 divide-y divide-border/50"
-        >
-          {groupMode === "grouped" ? (
-            <div className="flex items-center justify-between gap-2 bg-muted/25 px-4 py-2">
-              <div className="flex min-w-0 items-center gap-2">
-                {group.category === "personal" ? (
-                  <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                ) : (
-                  <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                )}
-                <span className="truncate text-xs font-medium text-foreground">{group.title}</span>
-                {group.subtitle ? (
-                  <span
-                    className={cn(
-                      "hidden truncate text-[11px] text-muted-foreground sm:inline",
-                      group.category === "personal" && "font-mono",
-                    )}
-                    translate={group.category === "personal" ? "no" : undefined}
-                  >
-                    {group.subtitle}
-                  </span>
-                ) : null}
-              </div>
-              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                {group.tasks.length}
-              </span>
-            </div>
-          ) : null}
-          {group.tasks.map((task) => (
-            <TaskRow
-              key={task.id}
-              environmentId={environmentId}
-              task={task}
-              home={home}
-              now={now}
-              lang={lang}
-              showProjectInline={groupMode === "list"}
-              modelName={modelNameOf(task.model)}
-              promptDisplay={systemPromptOf(task)}
-              expanded={expanded === task.id}
-              signal={signal}
-              onToggleExpanded={() => onToggleExpanded(task.id)}
-              onEnabled={(enabled) => void onEnabled(task, enabled)}
-              onEdit={() => onEdit(task)}
-              onRunNow={(fromRunId) => void onRunNow(task, fromRunId)}
-              onDelete={() => void onDelete(task)}
-              modelNameOf={modelNameOf}
-            />
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-
-  return (
-    <div className="space-y-5">
-      {partition.personal.length > 0 ? (
-        <section className="space-y-2">
-          {showSectionHeadings ? (
-            <div className="flex items-baseline justify-between gap-2 px-0.5">
-              <div className="flex items-baseline gap-2">
-                <h3 className="text-xs font-semibold tracking-tight text-foreground">{copy.sections.personal}</h3>
-                <span className="text-xs text-muted-foreground">{copy.sections.personalHint}</span>
-              </div>
-              <span className="text-xs tabular-nums text-muted-foreground">{partition.personalCount}</span>
-            </div>
-          ) : null}
-          {renderGroups(partition.personal)}
-        </section>
-      ) : null}
-
-      {partition.companion.length > 0 ? (
-        <section className="space-y-2">
-          {showSectionHeadings ? (
-            <div className="flex items-baseline justify-between gap-2 px-0.5">
-              <div className="flex items-baseline gap-2">
-                <h3 className="text-xs font-semibold tracking-tight text-foreground">{copy.sections.companion}</h3>
-                <span className="text-xs text-muted-foreground">{copy.sections.companionHint}</span>
-              </div>
-              <span className="text-xs tabular-nums text-muted-foreground">{partition.companionCount}</span>
-            </div>
-          ) : null}
-          {renderGroups(partition.companion)}
-        </section>
-      ) : null}
-    </div>
-  );
-}
-
-/** The scheduler is off: say what that means and start it from here. */
 function SchedulerOffBanner({
   environmentId,
   lang,
@@ -826,7 +595,7 @@ function SchedulerOffBanner({
       toastManager.add({ type: "success", title: copy.schedulerStarted });
       onStarted();
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      setFailure(copy.schedulerStartFailed);
     } finally {
       setStarting(false);
     }
@@ -837,11 +606,7 @@ function SchedulerOffBanner({
       <AlertTitle>{copy.schedulerOff}</AlertTitle>
       <AlertDescription>
         <span>{copy.schedulerOffBody}</span>
-        {failure ? (
-          <span className="text-destructive-foreground">
-            {copy.schedulerStartFailed}: {failure} {copy.schedulerTerminalHint}
-          </span>
-        ) : null}
+        {failure ? <span className="text-destructive-foreground">{failure}</span> : null}
       </AlertDescription>
       <AlertAction>
         <Button size="xs" variant="outline" disabled={starting} onClick={() => void start()}>
@@ -850,24 +615,6 @@ function SchedulerOffBanner({
         </Button>
       </AlertAction>
     </Alert>
-  );
-}
-
-function EmptyState({ lang, onCreate }: { lang: ScheduleLang; onCreate: () => void }) {
-  const copy = copyFor(lang);
-  return (
-    <div className="flex flex-col items-start gap-3 px-4 py-5 sm:px-5">
-      <div className="flex items-center gap-2 text-sm font-medium">
-        <CalendarClockIcon className="size-4 text-muted-foreground" />
-        {copy.emptyTitle}
-      </div>
-      <p className="max-w-prose text-sm text-muted-foreground">{copy.emptyBody}</p>
-      <p className="max-w-prose text-xs text-muted-foreground">{copy.emptyHint}</p>
-      <Button size="sm" onClick={onCreate}>
-        <PlusIcon className="size-3.5" />
-        {copy.newTask}
-      </Button>
-    </div>
   );
 }
 
@@ -897,12 +644,14 @@ function ConditionTestPanel({
       : copy.conditionUnmet;
   const preview = result.error || result.output || result.stderr;
   return (
-    <div className="space-y-1.5 rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-xs">
+    <div className="space-y-1.5 rounded-lg border border-border/60 bg-background px-3 py-2 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <InlineTag tone={tone}>{badgeText}</InlineTag>
+        <RubatoStatusTag tone={tone}>{badgeText}</RubatoStatusTag>
         {result.matched && !result.error ? (
           <span className="text-muted-foreground">
-            {result.wouldTrigger ? copy.conditionWouldRun : `${copy.conditionUnchanged} · ${copy.conditionWouldSkip}`}
+            {result.wouldTrigger
+              ? copy.conditionWouldRun
+              : `${copy.conditionUnchanged} · ${copy.conditionWouldSkip}`}
           </span>
         ) : null}
         {result.exitCode !== null ? (
@@ -917,330 +666,11 @@ function ConditionTestPanel({
       {preview ? (
         <pre
           translate="no"
-          className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-border/40 bg-background/60 p-2 font-mono text-[11px] text-foreground/90"
+          className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-border/40 bg-background p-2 font-mono text-[11px] text-foreground/90"
         >
           {preview}
           {result.truncated ? "\n…(truncated)" : ""}
         </pre>
-      ) : null}
-    </div>
-  );
-}
-
-function TaskRow({
-  environmentId,
-  task,
-  home,
-  now,
-  lang,
-  showProjectInline,
-  modelName,
-  promptDisplay,
-  expanded,
-  signal,
-  onToggleExpanded,
-  onEnabled,
-  onEdit,
-  onRunNow,
-  onDelete,
-  modelNameOf,
-}: {
-  environmentId: EnvironmentId;
-  task: ScheduledTask;
-  home: string | null;
-  now: Date;
-  lang: ScheduleLang;
-  showProjectInline: boolean;
-  modelName: string;
-  promptDisplay: SystemPromptDisplay | null;
-  expanded: boolean;
-  signal: number;
-  onToggleExpanded: () => void;
-  onEnabled: (enabled: boolean) => void;
-  onEdit: () => void;
-  onRunNow: (fromRunId?: string) => void;
-  onDelete: () => void;
-  modelNameOf: (slug: string | null) => string;
-}) {
-  const copy = copyFor(lang);
-  const [showCommand, setShowCommand] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<ConditionTestResult | null>(null);
-  const [testError, setTestError] = useState<string | null>(null);
-
-  const stop = {
-    onClick: (event: MouseEvent) => event.stopPropagation(),
-    onKeyDown: (event: KeyboardEvent) => event.stopPropagation(),
-  };
-
-  const inactive = !task.enabled;
-  const nextLabel = taskNextLabel(task, now, lang);
-  const scheduleSentence = formatScheduleSummary(task.schedule, now, lang);
-  const lastRunSummary = lastRunCompactLabel(task.lastRun, now, lang, inactive);
-  const condStatus = task.condition ? conditionStatusText(task.conditionState, now, lang) : null;
-  const recentFailure = task.enabled && taskHasRecentFailure(task);
-
-  const runConditionCheck = async () => {
-    if (!task.condition || environmentId === null) return;
-    setTesting(true);
-    setTestError(null);
-    if (!expanded) onToggleExpanded();
-    try {
-      const res = await rubatoSchedule.testCondition(environmentId, { taskId: task.id });
-      setTestResult(res);
-    } catch (cause) {
-      setTestResult(null);
-      setTestError(cause instanceof Error ? cause.message : copy.conditionTestFailed);
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  return (
-    <div
-      className={cn(
-        "px-4 py-3 transition-colors",
-        inactive ? "opacity-65 hover:bg-accent/20 hover:opacity-90" : "hover:bg-accent/25",
-      )}
-    >
-      <div
-        role="button"
-        tabIndex={0}
-        aria-expanded={expanded}
-        onClick={onToggleExpanded}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            onToggleExpanded();
-          }
-        }}
-        className="cursor-pointer focus-visible:outline-none"
-      >
-        {/* Line 1: chevron + name + subtle rectangular tags | right: next run/off/done + switch + menu */}
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2">
-            {expanded ? (
-              <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            ) : (
-              <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            )}
-            <span
-              className={cn(
-                "truncate text-sm font-medium",
-                inactive ? "text-muted-foreground" : "text-foreground",
-              )}
-            >
-              {task.name}
-            </span>
-            {task.condition ? <InlineTag tone="info">{copy.tags.conditional}</InlineTag> : null}
-            {recentFailure ? <InlineTag tone="error">{copy.tags.recentFailure}</InlineTag> : null}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2.5" {...stop}>
-            <span
-              className={cn(
-                "hidden text-xs tabular-nums sm:inline",
-                nextLabel.tone === "active" ? "text-muted-foreground" : "text-muted-foreground/75",
-              )}
-            >
-              {nextLabel.text}
-            </span>
-            <Switch
-              aria-label={copy.enabledLabel(task.name)}
-              checked={task.enabled}
-              onCheckedChange={(enabled) => onEnabled(enabled)}
-            />
-            <Menu>
-              <MenuTrigger
-                render={<Button size="icon-xs" variant="ghost-muted" aria-label={copy.taskOptions(task.name)} />}
-              >
-                <MoreVerticalIcon />
-              </MenuTrigger>
-              <MenuPopup align="end" className="min-w-44">
-                <MenuItem onClick={onEdit}>
-                  <PencilIcon />
-                  {copy.menu.edit}
-                </MenuItem>
-                <MenuItem disabled={task.running} onClick={() => onRunNow()}>
-                  <PlayIcon />
-                  {copy.menu.runNow}
-                </MenuItem>
-                {task.condition ? (
-                  <MenuItem disabled={testing || environmentId === null} onClick={() => void runConditionCheck()}>
-                    <FlaskConicalIcon />
-                    {copy.checkCondition}
-                  </MenuItem>
-                ) : null}
-                <MenuItem variant="destructive" onClick={onDelete}>
-                  <Trash2Icon />
-                  {copy.menu.delete}
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
-          </div>
-        </div>
-
-        {/* Line 2: concise schedule sentence · model/target · inline status dot + last run */}
-        <div className="mt-1 ml-5.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-          <span>{scheduleSentence}</span>
-          <span aria-hidden>·</span>
-          {task.sendTo ? (
-            <span className="inline-flex items-center gap-1">
-              <MessageSquareIcon className="size-3 shrink-0" aria-hidden />
-              <span>{targetLabel(task.sendTo, lang)}</span>
-            </span>
-          ) : (
-            <>
-              <span className="inline-flex items-center gap-1">
-                {task.model ? <ModelIcon slug={task.model} /> : null}
-                <span>{modelName}</span>
-              </span>
-              {promptDisplay ? (
-                <>
-                  <span aria-hidden>·</span>
-                  <span
-                    className={cn(
-                      "inline-flex max-w-44 items-center gap-1",
-                      promptDisplay.status !== "ok" && "text-destructive-foreground",
-                    )}
-                    title={promptDisplay.source ? tildePath(promptDisplay.source, home) : promptDisplay.label}
-                  >
-                    <SparklesIcon className="size-3 shrink-0" aria-hidden />
-                    <span className="truncate">{promptDisplay.label}</span>
-                    {promptDisplay.status === "missing" ? (
-                      <span className="shrink-0">({copy.fields.systemPromptMissingBadge})</span>
-                    ) : promptDisplay.status === "unregistered" ? (
-                      <span className="shrink-0">({copy.fields.systemPromptUnregisteredBadge})</span>
-                    ) : null}
-                  </span>
-                </>
-              ) : null}
-              {showProjectInline && task.cwd ? (
-                <>
-                  <span aria-hidden>·</span>
-                  <span className="truncate font-mono text-[11px]" translate="no">
-                    {tildePath(task.cwd, home)}
-                  </span>
-                </>
-              ) : null}
-            </>
-          )}
-          <span aria-hidden>·</span>
-          <span className="inline-flex items-center gap-1.5">
-            {lastRunSummary.tone === "running" ? (
-              <Spinner className="size-3" />
-            ) : (
-              <span
-                className={cn("size-1.5 shrink-0 rounded-full", statusDotClass(lastRunSummary.tone))}
-                aria-hidden
-              />
-            )}
-            <span className={cn(lastRunSummary.tone === "failed" && "text-destructive-foreground")}>
-              {lastRunSummary.text}
-            </span>
-          </span>
-        </div>
-
-        {/* Line 3 (conditional tasks only): human-readable condition summary + quiet check state */}
-        {task.condition ? (
-          <div className="mt-1 ml-5.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground/90">
-            <span className="inline-flex min-w-0 items-center gap-1 text-foreground/80">
-              <FilterIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="truncate">{task.condition.summary ?? copy.conditionFallbackSummary}</span>
-            </span>
-            {condStatus ? (
-              <>
-                <span aria-hidden>·</span>
-                <span
-                  className={cn(
-                    condStatus.tone === "error" && "text-destructive-foreground",
-                    condStatus.tone === "muted" && "text-muted-foreground",
-                  )}
-                >
-                  {condStatus.label}
-                </span>
-              </>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-
-      {/* Expanded management drawer */}
-      {expanded ? (
-        <div className="mt-3 ml-5.5 space-y-3 border-t border-border/50 pt-3" {...stop}>
-          {/* Quick action bar */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button size="xs" variant="outline" disabled={task.running} onClick={() => onRunNow()}>
-              <PlayIcon className="size-3" />
-              {copy.runNow}
-            </Button>
-            {task.condition ? (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={testing || environmentId === null}
-                onClick={() => void runConditionCheck()}
-              >
-                {testing ? <Spinner className="size-3" /> : <FlaskConicalIcon className="size-3" />}
-                {testing ? copy.fields.conditionTesting : copy.checkCondition}
-              </Button>
-            ) : null}
-            <Button size="xs" variant="outline" onClick={onEdit}>
-              <PencilIcon className="size-3" />
-              {copy.editModelAndSettings}
-            </Button>
-          </div>
-
-          {promptDisplay && promptDisplay.status !== "ok" ? (
-            <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground">
-              <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-              <span>{copy.fields.systemPromptMissingWarning}</span>
-            </div>
-          ) : null}
-
-          {/* Conditional info box */}
-          {task.condition ? (
-            <div className="space-y-2 rounded-lg border border-border/60 bg-background/40 px-3 py-2.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <FilterIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="font-medium text-foreground">
-                    {task.condition.summary ?? copy.conditionFallbackSummary}
-                  </span>
-                  <InlineTag tone="neutral">{copy.fields.conditionModes[task.condition.mode]}</InlineTag>
-                  <span className="text-muted-foreground" translate="no">
-                    {task.condition.timeoutSec}s
-                  </span>
-                </div>
-                <Button size="xs" variant="ghost" onClick={() => setShowCommand((current) => !current)}>
-                  <TerminalIcon className="size-3" />
-                  {showCommand ? copy.conditionHideCommand : copy.conditionShowCommand}
-                </Button>
-              </div>
-              {task.conditionState?.lastError ? (
-                <p className="text-destructive-foreground">{task.conditionState.lastError}</p>
-              ) : null}
-              {showCommand ? (
-                <pre
-                  translate="no"
-                  className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded border border-border/40 bg-background/70 p-2 font-mono text-[11px] text-muted-foreground"
-                >
-                  {task.condition.command}
-                </pre>
-              ) : null}
-              <ConditionTestPanel result={testResult} error={testError} lang={lang} />
-            </div>
-          ) : null}
-
-          <RunHistory
-            environmentId={environmentId}
-            task={task}
-            lang={lang}
-            signal={signal}
-            modelNameOf={modelNameOf}
-            onRerun={(run) => onRunNow(run.id)}
-          />
-        </div>
       ) : null}
     </div>
   );
@@ -1251,17 +681,16 @@ function RunHistory({
   task,
   lang,
   signal,
-  modelNameOf,
   onRerun,
 }: {
   environmentId: EnvironmentId;
   task: ScheduledTask;
   lang: ScheduleLang;
   signal: number;
-  modelNameOf: (slug: string | null) => string;
   onRerun: (run: ScheduleRun) => void;
 }) {
   const copy = copyFor(lang);
+  const [expanded, expand] = useState<string | null>(null);
   const [runs, setRuns] = useState<ScheduleRun[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const nowMs = useRelativeTimeTick(1_000);
@@ -1276,7 +705,7 @@ function RunHistory({
         setError(null);
       },
       (cause: unknown) => {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+        if (!cancelled) setError(copy.loadFailed);
       },
     );
     return () => {
@@ -1310,7 +739,7 @@ function RunHistory({
       ) : null}
       {runs?.length === 0 ? <p className="text-xs text-muted-foreground">{copy.historyEmpty}</p> : null}
       {runs && runs.length > 0 ? (
-        <ol className="divide-y divide-border/50 rounded-lg border border-border/60 bg-background/40">
+        <ol className="space-y-1">
           {runs.map((run) => {
             const actions = runActions(run);
             const reason = reasonLabel(run, lang);
@@ -1320,24 +749,43 @@ function RunHistory({
               <li
                 key={run.id}
                 className={cn(
-                  "flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs",
+                  "flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-sm",
                   quietSkip && "text-muted-foreground/80",
                 )}
               >
-                <InlineTag tone={runStatusTagTone(run, !task.enabled)}>
-                  {run.status === "running" ? <Spinner className="size-3" /> : null}
-                  {statusLabel(run, lang)}
-                </InlineTag>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-expanded={expanded === run.id}
+                  onClick={() => expand(expanded === run.id ? null : run.id)}
+                >
+                  <ChevronRightIcon className={cn("size-4", expanded === run.id && "rotate-90")} />
+                  <span
+                    className={
+                      run.status === "failed"
+                        ? "text-destructive-foreground"
+                        : run.status === "running"
+                          ? "text-primary"
+                          : ""
+                    }
+                  >
+                    {run.status === "running" ? <Spinner className="size-3" /> : null}
+                    {statusLabel(run, lang)}
+                  </span>
+                </Button>
                 <span className="min-w-0 flex-1">
                   <span className={cn(quietSkip ? "text-muted-foreground" : "text-foreground/90")}>
                     {run.trigger === "manual" ? `${copy.manual} · ` : ""}
                     {runTimeLabel(run, now, lang)}
                   </span>
                   {duration ? <span className="text-muted-foreground"> · {duration}</span> : null}
-                  {run.status !== "skipped" && !task.sendTo && (run.model || task.model) ? (
-                    <span className="text-muted-foreground"> · {modelNameOf(run.model ?? task.model)}</span>
+                  {expanded === run.id && run.model ? (
+                    <span className="text-muted-foreground">
+                      {" "}
+                      · <span translate="no">{run.model}</span>
+                    </span>
                   ) : null}
-                  {reason ? (
+                  {reason && expanded === run.id ? (
                     <span
                       className={cn(
                         "line-clamp-3 block whitespace-pre-line",
@@ -1345,18 +793,17 @@ function RunHistory({
                       )}
                     >
                       {reason}
-                      {run.detail ? `: ${run.detail}` : ""}
                     </span>
                   ) : null}
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
-                  {actions.openThread ? (
+                  {expanded === run.id && actions.openThread ? (
                     <Button size="xs" variant="ghost" onClick={() => void openThread(run)}>
                       <MessageSquareIcon className="size-3" />
                       {run.kind === "message" ? copy.openConversation : copy.openThread}
                     </Button>
                   ) : null}
-                  {actions.rerun ? (
+                  {expanded === run.id && !task.movedTo && actions.rerun ? (
                     <Button size="xs" variant="outline" disabled={task.running} onClick={() => onRerun(run)}>
                       {actions.rerun === "retry" ? (
                         <RotateCcwIcon className="size-3" />
@@ -1382,35 +829,65 @@ const OTHER_FOLDER = "__other__";
 const DEFAULT = "__default__";
 const CUSTOM_SYSTEM_PROMPT = "__custom__";
 const KINDS: readonly ScheduleKind[] = ["daily", "weekdays", "weekly", "interval", "once"];
-const DESTINATIONS: readonly Destination[] = ["session", "companion", "conversation"];
 
 function FieldError({ message }: { message: string | undefined }) {
   return message ? <p className="mt-1.5 text-xs text-destructive-foreground">{message}</p> : null;
 }
 
 function TaskFormView({
-  environmentId,
+  owner,
   task,
-  models,
-  promptLibrary,
-  promptLibraryStatus,
-  home,
+  machines,
+  lists,
+  primary,
   lang,
   onDone,
 }: {
-  environmentId: EnvironmentId;
+  owner: EnvironmentId;
   task: ScheduledTask | null;
-  models: readonly RubatoModel[];
-  promptLibrary: readonly SessionPromptEntry[];
-  promptLibraryStatus: SystemPromptLibraryStatus;
-  home: string | null;
+  machines: readonly Machine[];
+  lists: Record<string, TaskList | null>;
+  primary: EnvironmentId | null;
   lang: ScheduleLang;
-  onDone: (saved: ScheduledTask | null) => void;
+  onDone: (saved: ScheduledTask | null, target?: EnvironmentId) => void;
 }) {
+  const ko = lang === "ko";
+  const [environmentId, changeEnvironment] = useState(owner);
+  const links = useClientSettings((s) => s.rubatoWorkLocations);
+  const current = machines.find((m) => m.environmentId === environmentId);
+  const list = lists[environmentId];
+  const home = list?.home ?? null;
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const models = useMemo(
+    () => scheduleModels(providers ?? [], current?.serverConfig?.settings.providerInstances),
+    [providers, current?.serverConfig],
+  );
+  const promptLibrary = useRubatoSessionPromptLibrary(environmentId);
+  const [promptLibraryStatus, setPromptStatus] = useState<SystemPromptLibraryStatus>("loading");
+  useEffect(() => {
+    let active = true;
+    setPromptStatus("loading");
+    void loadRubatoSessionPrompts(environmentId).then(
+      () => {
+        if (active) setPromptStatus("ready");
+      },
+      () => {
+        if (active) setPromptStatus("error");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [environmentId]);
+  const again = task && isCompletedOnceTask(task);
+  const moving = task && !again && owner !== environmentId;
+  const [advanced, showAdvanced] = useState(false);
   const copy = copyFor(lang);
   const id = useId();
   const [form, setForm] = useState<TaskForm>(() =>
-    task ? formFromTask(task, new Date()) : emptyForm(new Date()),
+    task
+      ? { ...formFromTask(task, new Date()), ...(again ? { date: emptyForm(new Date()).date } : {}) }
+      : emptyForm(new Date()),
   );
   const [errors, setErrors] = useState<FormErrors>({});
   const [saving, setSaving] = useState(false);
@@ -1424,7 +901,8 @@ function TaskFormView({
     setErrors((current) => {
       const next = { ...current };
       for (const key of Object.keys(patch)) delete next[key as keyof FormErrors];
-      if ("kind" in patch || "everyHours" in patch || "everyMinutes" in patch || "windowOn" in patch) delete next.schedule;
+      if ("kind" in patch || "everyHours" in patch || "everyMinutes" in patch || "windowOn" in patch)
+        delete next.schedule;
       if ("windowStart" in patch || "windowEnd" in patch) delete next.window;
       if ("systemPromptMode" in patch || "systemPromptId" in patch) {
         delete next.systemPrompt;
@@ -1433,7 +911,12 @@ function TaskFormView({
       }
       return next;
     });
-    if ("conditionCommand" in patch || "conditionMode" in patch || "conditionTimeoutSec" in patch || "conditionOn" in patch) {
+    if (
+      "conditionCommand" in patch ||
+      "conditionMode" in patch ||
+      "conditionTimeoutSec" in patch ||
+      "conditionOn" in patch
+    ) {
       setConditionTestResult(null);
       setConditionTestError(null);
     }
@@ -1462,6 +945,7 @@ function TaskFormView({
       setPreviewError(null);
       return;
     }
+    setPreview(null);
     let cancelled = false;
     const timer = window.setTimeout(() => {
       rubatoSchedule.preview(environmentId, schedule).then(
@@ -1473,7 +957,7 @@ function TaskFormView({
         (cause: unknown) => {
           if (cancelled) return;
           setPreview(null);
-          setPreviewError(cause instanceof Error ? cause.message : String(cause));
+          setPreviewError(ko ? "실행 일정과 기기 연결을 확인하세요." : "Check the schedule and connection.");
         },
       );
     }, 200);
@@ -1486,12 +970,42 @@ function TaskFormView({
 
   const model = models.find((entry) => entry.slug === form.model) ?? null;
   const message = form.destination !== "session";
-  const destinations: readonly Destination[] =
-    task && destinationOf(task.sendTo) === "conversation" ? DESTINATIONS : ["session", "companion"];
-  const availablePrompts = useMemo(
-    () => promptLibrary.filter((entry) => !entry.missing),
-    [promptLibrary],
+  const project = projects.find((p) => p.workspaceRoot === form.cwd);
+  const link = links.find((l) =>
+    l.members.some((m) => m.environmentId === environmentId && m.projectId === project?.id),
   );
+  const changeMachine = (next: Machine) => {
+    const destination = next.environmentId;
+    if (destination === environmentId) return;
+    const matching = allProjects.find(
+      (p) =>
+        p.environmentId === destination &&
+        link?.members.some((m) => m.environmentId === destination && m.projectId === p.id),
+    );
+    set({
+      cwd: matching?.workspaceRoot ?? "",
+      ...scheduleInZone(
+        form,
+        preview?.nextRunAt ?? task?.nextRunAt ?? null,
+        list?.timeZone,
+        lists[destination]?.timeZone,
+      ),
+    });
+    setOtherFolder(false);
+    setConditionTestResult(null);
+    setPreview(null);
+    changeEnvironment(destination);
+  };
+  const targets = new Map(list?.targets?.map((entry) => [entry.sendTo, entry.title]));
+  if (task?.sendTo && !moving && owner === environmentId)
+    targets.set(task.sendTo, task.targetTitle || targetLabel(task.sendTo, lang));
+  const destination =
+    form.destination === "session"
+      ? "session"
+      : form.destination === "companion"
+        ? "companion"
+        : form.conversation;
+  const availablePrompts = useMemo(() => promptLibrary.filter((entry) => !entry.missing), [promptLibrary]);
   const selectedPromptDisplay = useMemo(
     () =>
       form.systemPromptMode === "registered" && form.systemPromptId
@@ -1526,17 +1040,30 @@ function TaskFormView({
     const input = inputFromForm(form);
     if (!input) {
       setErrors(found);
+      if (form.conditionOn || form.systemPromptMode !== "default") showAdvanced(true);
       return;
     }
     setSaving(true);
     try {
-      const saved = task
-        ? await rubatoSchedule.update(environmentId, task.id, input)
-        : await rubatoSchedule.create(environmentId, input);
-      onDone(saved);
+      if (moving && task) {
+        const result = await moveSchedule(callSchedule, owner, environmentId, task, input, true);
+        const when = dualTime(result.nextRunAt, lang, list?.timeZone);
+        const question = ko
+          ? `${current?.label} 기기로 옮길까요? 다음 실행: ${when}\n이전 실행 기록은 원래 기기에 남습니다.`
+          : `Move to ${current?.label}? Next run: ${when}\nHistory stays on the original machine.`;
+        if (!(await (requestConfirmDialog(question) ?? window.confirm(question)))) return;
+        onDone(await moveSchedule(callSchedule, owner, environmentId, task, input), environmentId);
+      } else {
+        const saved =
+          task && !again
+            ? await rubatoSchedule.update(environmentId, task.id, input)
+            : await rubatoSchedule.create(environmentId, input);
+        onDone(saved, environmentId);
+      }
     } catch (cause) {
       const field = isRubatoRequestError(cause) ? formFieldOf(cause.field) : null;
-      if (field) setErrors({ [field]: cause instanceof Error ? cause.message : String(cause) });
+      if (field)
+        setErrors({ [field]: ko ? "실행 일정과 기기 연결을 확인하세요." : "Check the schedule and connection." });
       else reportError(copy.saveFailed, cause);
     } finally {
       setSaving(false);
@@ -1561,12 +1088,12 @@ function TaskFormView({
       const res = await rubatoSchedule.testCondition(environmentId, {
         condition: cond,
         cwd: form.destination === "session" && form.cwd.trim() ? form.cwd.trim() : null,
-        ...(task ? { taskId: task.id } : {}),
+        ...(task && !moving ? { taskId: task.id } : {}),
       });
       setConditionTestResult(res);
     } catch (cause) {
       setConditionTestResult(null);
-      setConditionTestError(cause instanceof Error ? cause.message : copy.conditionTestFailed);
+      setConditionTestError(copy.conditionTestFailed);
     } finally {
       setTestingCondition(false);
     }
@@ -1658,9 +1185,19 @@ function TaskFormView({
               />
               {form.windowOn ? (
                 <>
-                  {timeInput(`${copy.fields.window} start`, form.windowStart, (windowStart) => set({ windowStart }), Boolean(errors.window))}
+                  {timeInput(
+                    `${copy.fields.window} start`,
+                    form.windowStart,
+                    (windowStart) => set({ windowStart }),
+                    Boolean(errors.window),
+                  )}
                   <span className="text-xs text-muted-foreground">{copy.fields.windowTo}</span>
-                  {timeInput(`${copy.fields.window} end`, form.windowEnd, (windowEnd) => set({ windowEnd }), Boolean(errors.window))}
+                  {timeInput(
+                    `${copy.fields.window} end`,
+                    form.windowEnd,
+                    (windowEnd) => set({ windowEnd }),
+                    Boolean(errors.window),
+                  )}
                 </>
               ) : null}
             </span>
@@ -1692,65 +1229,86 @@ function TaskFormView({
   }
 
   const scheduleError = errors.schedule ?? errors.days ?? errors.time ?? errors.date ?? errors.window;
-  const previewNow = new Date();
-  const localizedPreviewSummary = schedule ? formatScheduleSummary(schedule, previewNow, lang) : preview?.summary ?? null;
-  const localizedPreviewNext = preview?.nextRunAt ? formatNextRunLocalized(preview.nextRunAt, previewNow, lang) : null;
-
+  const unavailable = !list || !current || (moving && (lists[owner]?.moveVersion !== 1 || list.moveVersion !== 1));
+  const mismatch = (message && !targets.has(destination)) || (!message && form.model && !model);
   return (
-    <>
-      <div>
-        <Button size="xs" variant="ghost" onClick={() => onDone(null)}>
-          <ChevronLeftIcon className="size-3.5" />
-          {copy.back}
+    <div className="mx-auto w-full max-w-2xl space-y-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="ghost" disabled={saving} onClick={() => onDone(null)}>
+          {copy.cancel}
+        </Button>
+        <h2 className="mr-auto text-xl font-semibold">
+          {moving ? (ko ? "작업 옮기기" : "Move task") : task && !again ? copy.editTitle : copy.createTitle}
+        </h2>
+        <Button disabled={saving || !!unavailable || !!mismatch || !preview} onClick={() => void save()}>
+          {saving && <Spinner />}
+          {moving ? (ko ? "옮기기" : "Move") : task && !again ? copy.save : copy.create}
         </Button>
       </div>
-      <SettingsSection id="scheduled-task-form" title={task ? copy.editTitle : copy.createTitle}>
-        <SettingsRow title={<label htmlFor={`${id}-name`}>{copy.fields.name}</label>}>
-          <Input
-            id={`${id}-name`}
-            className="mt-2"
-            placeholder={copy.fields.namePlaceholder}
-            maxLength={80}
-            value={form.name}
-            aria-invalid={Boolean(errors.name) || undefined}
-            onChange={(event) => set({ name: event.target.value })}
-          />
-          <FieldError message={errors.name} />
+      {unavailable && list !== undefined && (
+        <p role="alert" className="text-sm text-destructive-foreground">
+          {ko ? "기기 연결과 앱 버전을 확인하세요." : "Check the connection and app version."}
+        </p>
+      )}
+      {mismatch && (
+        <p role="alert" className="text-sm text-destructive-foreground">
+          {ko
+            ? "이 기기에서 사용할 대화나 모델을 다시 선택하세요."
+            : "Choose a conversation or model available on this machine."}
+        </p>
+      )}
+      <SettingsGroup>
+        <SettingsRow
+          title={<label htmlFor={`${id}-name`}>{copy.fields.name}</label>}
+          control={
+            <Input
+              id={`${id}-name`}
+              maxLength={80}
+              placeholder={copy.fields.namePlaceholder}
+              value={form.name}
+              onChange={(e) => set({ name: e.target.value })}
+            />
+          }
+        >
+          {" "}
+          <FieldError message={errors.name} />{" "}
         </SettingsRow>
-
-        <SettingsRow title={copy.fields.action} description={copy.fields.actionHint[form.destination]}>
-          <div className="mt-2 space-y-2">
-            <ToggleGroup
-              aria-label={copy.fields.action}
-              variant="segmented"
-              value={[form.destination]}
-              onValueChange={(next) => {
-                const destination = destinations.find((entry) => entry === next[0]);
-                if (destination) set({ destination });
+        <SettingsRow
+          title={ko ? "실행 대상" : "Destination"}
+          control={
+            <Select
+              value={destination}
+              onValueChange={(value) => {
+                if (typeof value === "string")
+                  set({
+                    destination:
+                      value === "session" ? "session" : value === "companion" ? "companion" : "conversation",
+                    conversation: value,
+                  });
               }}
             >
-              {destinations.map((destination) => (
-                <Toggle key={destination} value={destination}>
-                  {copy.destinations[destination]}
-                </Toggle>
-              ))}
-            </ToggleGroup>
-            {form.destination === "conversation" ? (
-              <Input
-                className="min-w-56 font-mono text-xs"
-                placeholder={copy.fields.conversationPlaceholder}
-                aria-label={copy.fields.conversation}
-                aria-invalid={Boolean(errors.conversation) || undefined}
-                value={form.conversation}
-                onChange={(event) => set({ conversation: event.target.value })}
-              />
-            ) : null}
-          </div>
-          <FieldError message={errors.conversation} />
-        </SettingsRow>
-
+              <SelectTrigger size="sm" aria-label={copy.fields.action}>
+                <SelectValue>
+                  {message ? (
+                    <span translate="no">{targets.get(destination) ?? copy.existingConversation}</span>
+                  ) : (
+                    copy.destinations.session
+                  )}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end">
+                <SelectItem value="session">{copy.destinations.session}</SelectItem>
+                {[...targets].map(([value, title]) => (
+                  <SelectItem key={value} value={value}>
+                    <span translate="no">{title}</span>
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
         {form.destination === "session" ? (
-          <SettingsRow title={copy.fields.project} description={copy.fields.projectHint}>
+          <SettingsRow title={copy.fields.project}>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               {projects.length > 0 ? (
                 <Select
@@ -1765,12 +1323,14 @@ function TaskFormView({
                     set({ cwd: next });
                   }}
                 >
-                  <SelectTrigger size="sm" className="min-w-56" aria-label={copy.fields.project}>
+                  <SelectTrigger size="sm" className="min-w-0 max-w-full" aria-label={copy.fields.project}>
                     <SelectValue>
                       {otherFolder
                         ? copy.fields.otherFolder
                         : (projects.find((project) => project.workspaceRoot === form.cwd)?.title ??
-                          (form.cwd ? tildePath(form.cwd, home) : (
+                          (form.cwd ? (
+                            tildePath(form.cwd, home)
+                          ) : (
                             <span className="text-muted-foreground">{copy.fields.chooseProject}</span>
                           )))}
                     </SelectValue>
@@ -1800,7 +1360,7 @@ function TaskFormView({
                     value={form.cwd}
                     onChange={(event) => set({ cwd: event.target.value })}
                   />
-                  {window.desktopBridge ? (
+                  {window.desktopBridge && environmentId === primary ? (
                     <Button size="sm" variant="outline" onClick={() => void pickFolder()}>
                       <FolderOpenIcon className="size-3.5" />
                       {copy.fields.browse}
@@ -1815,11 +1375,10 @@ function TaskFormView({
 
         <SettingsRow
           title={<label htmlFor={`${id}-prompt`}>{message ? copy.fields.message : copy.fields.prompt}</label>}
-          description={message ? copy.fields.messageHint : copy.fields.promptHint}
         >
           <Textarea
             id={`${id}-prompt`}
-            className="mt-2 min-h-24"
+            className="mt-2 min-h-16"
             placeholder={message ? copy.fields.messagePlaceholder : copy.fields.promptPlaceholder}
             value={form.prompt}
             aria-invalid={Boolean(errors.prompt) || undefined}
@@ -1827,345 +1386,415 @@ function TaskFormView({
           />
           <FieldError message={errors.prompt} />
         </SettingsRow>
-
-        {message ? null : (
-          <SettingsRow title={copy.fields.model} description={copy.fields.modelHint}>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
+      </SettingsGroup>
+      <h3 className="px-4 text-sm font-semibold">{ko ? "실행 일정" : "Schedule"}</h3>
+      <SettingsGroup>
+        {machines.length > 1 && (
+          <SettingsRow
+            title={ko ? "실행 환경" : "Run on"}
+            control={
               <Select
-                value={form.model ?? DEFAULT}
-                onValueChange={(next) => {
-                  if (typeof next !== "string") return;
-                  const slug = next === DEFAULT ? null : next;
-                  const levels = models.find((entry) => entry.slug === slug)?.reasoning ?? [];
-                  set({ model: slug, thinking: levels.some((level) => level.id === form.thinking) ? form.thinking : null });
+                value={environmentId}
+                onValueChange={(value) => {
+                  const next = machines.find((m) => m.environmentId === value);
+                  if (next) changeMachine(next);
                 }}
               >
-                <SelectTrigger size="sm" className="min-w-56" aria-label={copy.fields.model}>
+                <SelectTrigger size="sm" aria-label={ko ? "실행 환경 선택하기" : "Choose environment"}>
                   <SelectValue>
-                    <span className="inline-flex items-center gap-2">
-                      {form.model ? <ModelIcon slug={form.model} /> : null}
-                      {form.model ? (model?.name ?? form.model) : copy.fields.defaultModel}
-                    </span>
+                    <span translate="no">{current?.label}</span>{" "}
+                    {link?.preferred.environmentId === environmentId && (
+                      <span className="text-xs text-primary">{ko ? "프로젝트 기본" : "Project default"}</span>
+                    )}
                   </SelectValue>
                 </SelectTrigger>
-                <SelectPopup align="start" alignItemWithTrigger={false}>
-                  <SelectItem value={DEFAULT}>{copy.fields.defaultModel}</SelectItem>
-                  {models.map((entry) => (
-                    <SelectItem key={entry.slug} value={entry.slug}>
-                      <span className="inline-flex items-center gap-2">
-                        <ModelIcon slug={entry.slug} />
-                        {entry.name}
-                      </span>
+                <SelectPopup align="end">
+                  {machines.map((m) => (
+                    <SelectItem
+                      key={m.environmentId}
+                      value={m.environmentId}
+                      disabled={lists[m.environmentId] === null}
+                    >
+                      <span translate="no">{m.label}</span>{" "}
+                      {link?.preferred.environmentId === m.environmentId
+                        ? ko
+                          ? "프로젝트 기본"
+                          : "Project default"
+                        : ""}
                     </SelectItem>
                   ))}
                 </SelectPopup>
               </Select>
-              {model && model.reasoning.length > 0 ? (
-                <Select
-                  value={form.thinking ?? DEFAULT}
-                  onValueChange={(next) => {
-                    if (typeof next === "string") set({ thinking: next === DEFAULT ? null : next });
-                  }}
-                >
-                  <SelectTrigger size="sm" className="w-56" aria-label={copy.fields.thinking}>
-                    <SelectValue>
-                      {copy.fields.thinking}:{" "}
-                      {model.reasoning.find((level) => level.id === form.thinking)?.label ?? copy.fields.defaultThinking}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup align="start" alignItemWithTrigger={false}>
-                    <SelectItem value={DEFAULT}>{copy.fields.defaultThinking}</SelectItem>
-                    {model.reasoning.map((level) => (
-                      <SelectItem key={level.id} value={level.id}>
-                        {level.label}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              ) : null}
-            </div>
-            <FieldError message={errors.model ?? errors.thinking} />
-          </SettingsRow>
+            }
+          />
         )}
-
-        {message ? null : (
-          <SettingsRow title={copy.fields.systemPrompt} description={copy.fields.systemPromptHint}>
-            <div className="mt-2 space-y-2.5">
-              <Select
-                value={systemPromptSelectValue}
-                onValueChange={(next) => {
-                  if (typeof next !== "string") return;
-                  if (next === DEFAULT) {
-                    set({ systemPromptMode: "default" });
-                    return;
-                  }
-                  if (next === CUSTOM_SYSTEM_PROMPT) {
-                    set({ systemPromptMode: "inline" });
-                    return;
-                  }
-                  set({ systemPromptMode: "registered", systemPromptId: next });
-                }}
-              >
-                <SelectTrigger size="sm" className="min-w-56" aria-label={copy.fields.systemPrompt}>
-                  <SelectValue>
-                    <span className="inline-flex min-w-0 items-center gap-2">
-                      {form.systemPromptMode !== "default" ? (
-                        <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                      ) : null}
-                      <span className="truncate">{systemPromptTriggerLabel}</span>
-                      {selectedPromptDisplay?.status === "missing" ? (
-                        <span className="shrink-0 text-xs text-destructive-foreground">
-                          ({copy.fields.systemPromptMissingBadge})
-                        </span>
-                      ) : selectedPromptDisplay?.status === "unregistered" ? (
-                        <span className="shrink-0 text-xs text-destructive-foreground">
-                          ({copy.fields.systemPromptUnregisteredBadge})
-                        </span>
-                      ) : null}
-                    </span>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="start" alignItemWithTrigger={false}>
-                  <SelectItem value={DEFAULT}>{copy.fields.systemPromptDefault}</SelectItem>
-                  {availablePrompts.map((entry) => (
-                    <SelectItem key={entry.id} value={entry.id}>
-                      <span className="flex min-w-0 flex-col">
-                        <span className="truncate">{entry.label}</span>
-                        <span className="truncate font-mono text-xs text-muted-foreground" translate="no">
-                          {tildePath(entry.source, home)}
-                        </span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                  {form.systemPromptMode === "registered" &&
-                  form.systemPromptId &&
-                  !availablePrompts.some((entry) => entry.id === form.systemPromptId) ? (
-                    <SelectItem value={form.systemPromptId}>
-                      <span className="flex min-w-0 flex-col">
-                        <span className={cn("truncate", selectedPromptDisplay?.status !== "ok" && "text-destructive-foreground")}>
-                          {selectedPromptDisplay?.label ?? form.systemPromptId}
-                          {selectedPromptDisplay?.status === "missing"
-                            ? ` (${copy.fields.systemPromptMissingBadge})`
-                            : selectedPromptDisplay?.status === "unregistered"
-                              ? ` (${copy.fields.systemPromptUnregisteredBadge})`
-                              : ""}
-                        </span>
-                        {selectedPromptDisplay?.source ? (
-                          <span className="truncate font-mono text-xs text-muted-foreground" translate="no">
-                            {tildePath(selectedPromptDisplay.source, home)}
-                          </span>
-                        ) : null}
-                      </span>
-                    </SelectItem>
-                  ) : null}
-                  <SelectItem value={CUSTOM_SYSTEM_PROMPT}>{copy.fields.systemPromptCustom}</SelectItem>
-                </SelectPopup>
-              </Select>
-              <FieldError message={errors.systemPrompt} />
-
-              {promptLibraryStatus === "error" ? (
-                <p className="text-xs text-muted-foreground">{copy.fields.systemPromptLoadError}</p>
-              ) : null}
-
-              {missingSelectedPrompt ? (
-                <Alert variant="warning">
-                  <TriangleAlertIcon />
-                  <AlertDescription>{copy.fields.systemPromptMissingWarning}</AlertDescription>
-                </Alert>
-              ) : null}
-
-              {form.systemPromptMode === "inline" ? (
-                <div className="space-y-3 rounded-lg border border-border/60 bg-background/30 p-3">
-                  <div>
-                    <label htmlFor={`${id}-sp-label`} className="block text-xs font-medium text-muted-foreground">
-                      {copy.fields.systemPromptLabel}
-                    </label>
-                    <Input
-                      id={`${id}-sp-label`}
-                      className="mt-1.5"
-                      placeholder={copy.fields.systemPromptLabelPlaceholder}
-                      maxLength={200}
-                      value={form.systemPromptLabel}
-                      aria-invalid={Boolean(errors.systemPromptLabel) || undefined}
-                      onChange={(event) => set({ systemPromptLabel: event.target.value })}
-                    />
-                    <FieldError message={errors.systemPromptLabel} />
-                  </div>
-                  <div>
-                    <label htmlFor={`${id}-sp-text`} className="block text-xs font-medium text-muted-foreground">
-                      {copy.fields.systemPromptText}
-                    </label>
-                    <Textarea
-                      id={`${id}-sp-text`}
-                      className="mt-1.5 min-h-28"
-                      placeholder={copy.fields.systemPromptTextPlaceholder}
-                      value={form.systemPromptText}
-                      aria-invalid={Boolean(errors.systemPromptText) || undefined}
-                      onChange={(event) => set({ systemPromptText: event.target.value })}
-                    />
-                    <FieldError message={errors.systemPromptText} />
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          </SettingsRow>
-        )}
-
-        <SettingsRow title={copy.fields.schedule}>
-          <div className="mt-2 space-y-3">
-            <ToggleGroup
-              aria-label={copy.fields.schedule}
-              variant="segmented"
-              value={[form.kind]}
-              onValueChange={(next) => {
-                const kind = KINDS.find((entry) => entry === next[0]);
+        <SettingsRow
+          title={copy.fields.schedule}
+          control={
+            <Select
+              value={form.kind}
+              onValueChange={(value) => {
+                const kind = KINDS.find((k) => k === value);
                 if (kind) set({ kind });
               }}
             >
-              {KINDS.map((kind) => (
-                <Toggle key={kind} value={kind}>
-                  {copy.kinds[kind]}
-                </Toggle>
-              ))}
-            </ToggleGroup>
-            <div className="space-y-2.5">{scheduleInputs}</div>
-            <FieldError message={scheduleError} />
-            <div className="rounded-lg border border-border/60 bg-background/40 px-3 py-2 text-sm">
-              {preview && localizedPreviewSummary ? (
-                <>
-                  <div>{localizedPreviewSummary}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {copy.nextRun}: {localizedPreviewNext ?? copy.noNextRun}
-                  </div>
-                </>
-              ) : previewError ? (
-                <div className="text-xs text-destructive-foreground">{previewError}</div>
-              ) : (
-                <div className="text-xs text-muted-foreground">
-                  {copy.nextRun}: {schedule ? "…" : copy.noNextRun}
-                </div>
-              )}
-            </div>
-          </div>
-        </SettingsRow>
-
-        <SettingsRow
-          title={copy.fields.condition}
-          description={copy.fields.conditionHint}
-          control={
-            <Switch
-              aria-label={copy.fields.condition}
-              checked={form.conditionOn}
-              onCheckedChange={(conditionOn) => set({ conditionOn })}
-            />
+              <SelectTrigger size="sm" aria-label={copy.fields.schedule}>
+                <SelectValue>{copy.kinds[form.kind]}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end">
+                {KINDS.map((k) => (
+                  <SelectItem value={k} key={k}>
+                    {copy.kinds[k]}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           }
-        >
-          {form.conditionOn ? (
-            <div className="mt-3 space-y-3 rounded-lg border border-border/60 bg-background/30 p-3">
-              <div>
-                <label htmlFor={`${id}-cond-summary`} className="block text-xs font-medium text-muted-foreground">
-                  {copy.fields.conditionSummary}
-                </label>
-                <Input
-                  id={`${id}-cond-summary`}
-                  className="mt-1.5"
-                  placeholder={copy.fields.conditionSummaryPlaceholder}
-                  maxLength={160}
-                  value={form.conditionSummary}
-                  aria-invalid={Boolean(errors.conditionSummary) || undefined}
-                  onChange={(event) => set({ conditionSummary: event.target.value })}
+        />
+        <div className="space-y-2 px-4 py-3 text-sm">
+          {scheduleInputs}
+          {list?.timeZone && list.timeZone !== Intl.DateTimeFormat().resolvedOptions().timeZone && (
+            <p className="text-xs text-muted-foreground">
+              {ko ? "실행 기기 시간대" : "Machine time zone"} · {list.timeZone}
+            </p>
+          )}
+          <FieldError message={scheduleError ?? previewError ?? undefined} />
+          <div className="text-[13px] text-muted-foreground tabular-nums">
+            {copy.nextRun}　{preview ? dualTime(preview.nextRunAt, lang, preview.timeZone) : "…"}
+          </div>
+        </div>
+      </SettingsGroup>
+      <Collapsible open={advanced} onOpenChange={showAdvanced}>
+        <CollapsibleTrigger className="flex w-full flex-wrap items-center gap-2 px-4 py-3 text-sm font-medium">
+          <ChevronRightIcon className={cn("size-4", advanced && "rotate-90")} />
+          {ko ? "고급" : "Advanced"}
+          <span className="ml-auto text-xs text-muted-foreground">
+            {!message && `${copy.fields.model} · ${copy.fields.systemPrompt} · `}
+            {form.conditionOn ? copy.tags.conditional : copy.fields.condition}
+          </span>
+        </CollapsibleTrigger>
+        <CollapsiblePanel>
+          <SettingsGroup>
+            {message ? null : (
+              <SettingsRow title={copy.fields.model} description={copy.fields.modelHint}>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Select
+                    value={form.model ?? DEFAULT}
+                    onValueChange={(next) => {
+                      if (typeof next !== "string") return;
+                      const slug = next === DEFAULT ? null : next;
+                      const levels = models.find((entry) => entry.slug === slug)?.reasoning ?? [];
+                      set({
+                        model: slug,
+                        thinking: levels.some((level) => level.id === form.thinking) ? form.thinking : null,
+                      });
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="min-w-0 max-w-full" aria-label={copy.fields.model}>
+                      <SelectValue>
+                        <span className="inline-flex items-center gap-2">
+                          {form.model ? <ModelIcon slug={form.model} /> : null}
+                          {form.model ? (model?.name ?? form.model) : copy.fields.defaultModel}
+                        </span>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="start" alignItemWithTrigger={false}>
+                      <SelectItem value={DEFAULT}>{copy.fields.defaultModel}</SelectItem>
+                      {models.map((entry) => (
+                        <SelectItem key={entry.slug} value={entry.slug}>
+                          <span className="inline-flex items-center gap-2">
+                            <ModelIcon slug={entry.slug} />
+                            {entry.name}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                  {model && model.reasoning.length > 0 ? (
+                    <Select
+                      value={form.thinking ?? DEFAULT}
+                      onValueChange={(next) => {
+                        if (typeof next === "string") set({ thinking: next === DEFAULT ? null : next });
+                      }}
+                    >
+                      <SelectTrigger size="sm" className="w-56" aria-label={copy.fields.thinking}>
+                        <SelectValue>
+                          {copy.fields.thinking}:{" "}
+                          {model.reasoning.find((level) => level.id === form.thinking)?.label ??
+                            copy.fields.defaultThinking}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup align="start" alignItemWithTrigger={false}>
+                        <SelectItem value={DEFAULT}>{copy.fields.defaultThinking}</SelectItem>
+                        {model.reasoning.map((level) => (
+                          <SelectItem key={level.id} value={level.id}>
+                            {level.label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  ) : null}
+                </div>
+                <FieldError message={errors.model ?? errors.thinking} />
+              </SettingsRow>
+            )}
+
+            {message ? null : (
+              <SettingsRow title={copy.fields.systemPrompt} description={copy.fields.systemPromptHint}>
+                <div className="mt-2 space-y-2.5">
+                  <Select
+                    value={systemPromptSelectValue}
+                    onValueChange={(next) => {
+                      if (typeof next !== "string") return;
+                      if (next === DEFAULT) {
+                        set({ systemPromptMode: "default" });
+                        return;
+                      }
+                      if (next === CUSTOM_SYSTEM_PROMPT) {
+                        set({ systemPromptMode: "inline" });
+                        return;
+                      }
+                      set({ systemPromptMode: "registered", systemPromptId: next });
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="min-w-0 max-w-full" aria-label={copy.fields.systemPrompt}>
+                      <SelectValue>
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          {form.systemPromptMode !== "default" ? (
+                            <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                          ) : null}
+                          <span className="truncate">{systemPromptTriggerLabel}</span>
+                          {selectedPromptDisplay?.status === "missing" ? (
+                            <span className="shrink-0 text-xs text-destructive-foreground">
+                              ({copy.fields.systemPromptMissingBadge})
+                            </span>
+                          ) : selectedPromptDisplay?.status === "unregistered" ? (
+                            <span className="shrink-0 text-xs text-destructive-foreground">
+                              ({copy.fields.systemPromptUnregisteredBadge})
+                            </span>
+                          ) : null}
+                        </span>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="start" alignItemWithTrigger={false}>
+                      <SelectItem value={DEFAULT}>{copy.fields.systemPromptDefault}</SelectItem>
+                      {availablePrompts.map((entry) => (
+                        <SelectItem key={entry.id} value={entry.id}>
+                          <span className="flex min-w-0 flex-col">
+                            <span className="truncate">{entry.label}</span>
+                            <span className="truncate font-mono text-xs text-muted-foreground" translate="no">
+                              {tildePath(entry.source, home)}
+                            </span>
+                          </span>
+                        </SelectItem>
+                      ))}
+                      {form.systemPromptMode === "registered" &&
+                      form.systemPromptId &&
+                      !availablePrompts.some((entry) => entry.id === form.systemPromptId) ? (
+                        <SelectItem value={form.systemPromptId}>
+                          <span className="flex min-w-0 flex-col">
+                            <span
+                              className={cn(
+                                "truncate",
+                                selectedPromptDisplay?.status !== "ok" && "text-destructive-foreground",
+                              )}
+                            >
+                              {selectedPromptDisplay?.label ?? form.systemPromptId}
+                              {selectedPromptDisplay?.status === "missing"
+                                ? ` (${copy.fields.systemPromptMissingBadge})`
+                                : selectedPromptDisplay?.status === "unregistered"
+                                  ? ` (${copy.fields.systemPromptUnregisteredBadge})`
+                                  : ""}
+                            </span>
+                            {selectedPromptDisplay?.source ? (
+                              <span className="truncate font-mono text-xs text-muted-foreground" translate="no">
+                                {tildePath(selectedPromptDisplay.source, home)}
+                              </span>
+                            ) : null}
+                          </span>
+                        </SelectItem>
+                      ) : null}
+                      <SelectItem value={CUSTOM_SYSTEM_PROMPT}>{copy.fields.systemPromptCustom}</SelectItem>
+                    </SelectPopup>
+                  </Select>
+                  <FieldError message={errors.systemPrompt} />
+
+                  {promptLibraryStatus === "error" ? (
+                    <p className="text-xs text-muted-foreground">{copy.fields.systemPromptLoadError}</p>
+                  ) : null}
+
+                  {missingSelectedPrompt ? (
+                    <Alert variant="warning">
+                      <TriangleAlertIcon />
+                      <AlertDescription>{copy.fields.systemPromptMissingWarning}</AlertDescription>
+                    </Alert>
+                  ) : null}
+
+                  {form.systemPromptMode === "inline" ? (
+                    <div className="space-y-3 rounded-lg border border-border/60 bg-background p-3">
+                      <div>
+                        <label
+                          htmlFor={`${id}-sp-label`}
+                          className="block text-xs font-medium text-muted-foreground"
+                        >
+                          {copy.fields.systemPromptLabel}
+                        </label>
+                        <Input
+                          id={`${id}-sp-label`}
+                          className="mt-1.5"
+                          placeholder={copy.fields.systemPromptLabelPlaceholder}
+                          maxLength={200}
+                          value={form.systemPromptLabel}
+                          aria-invalid={Boolean(errors.systemPromptLabel) || undefined}
+                          onChange={(event) => set({ systemPromptLabel: event.target.value })}
+                        />
+                        <FieldError message={errors.systemPromptLabel} />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor={`${id}-sp-text`}
+                          className="block text-xs font-medium text-muted-foreground"
+                        >
+                          {copy.fields.systemPromptText}
+                        </label>
+                        <Textarea
+                          id={`${id}-sp-text`}
+                          className="mt-1.5 min-h-28"
+                          placeholder={copy.fields.systemPromptTextPlaceholder}
+                          value={form.systemPromptText}
+                          aria-invalid={Boolean(errors.systemPromptText) || undefined}
+                          onChange={(event) => set({ systemPromptText: event.target.value })}
+                        />
+                        <FieldError message={errors.systemPromptText} />
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </SettingsRow>
+            )}
+
+            <SettingsRow
+              title={copy.fields.condition}
+              description={copy.fields.conditionHint}
+              control={
+                <Switch
+                  aria-label={copy.fields.condition}
+                  checked={form.conditionOn}
+                  onCheckedChange={(conditionOn) => set({ conditionOn })}
                 />
-                <FieldError message={errors.conditionSummary} />
-              </div>
-
-              <Labeled label={copy.fields.conditionMode}>
-                <ToggleGroup
-                  aria-label={copy.fields.conditionMode}
-                  variant="segmented"
-                  value={[form.conditionMode]}
-                  onValueChange={(next) => {
-                    const mode = CONDITION_MODES.find((entry) => entry === next[0]) as ConditionMode | undefined;
-                    if (mode) set({ conditionMode: mode });
-                  }}
-                >
-                  {CONDITION_MODES.map((mode) => (
-                    <Toggle key={mode} value={mode}>
-                      {copy.fields.conditionModes[mode]}
-                    </Toggle>
-                  ))}
-                </ToggleGroup>
-              </Labeled>
-
-              <div>
-                <label htmlFor={`${id}-cond-command`} className="block text-xs font-medium text-muted-foreground">
-                  {copy.fields.conditionCommand}
-                </label>
-                <p className="mt-0.5 text-xs text-muted-foreground">{copy.fields.conditionCommandHint}</p>
-                <Textarea
-                  id={`${id}-cond-command`}
-                  translate="no"
-                  className="mt-1.5 min-h-20 font-mono text-xs"
-                  placeholder={copy.fields.conditionCommandPlaceholder}
-                  value={form.conditionCommand}
-                  aria-invalid={Boolean(errors.conditionCommand) || undefined}
-                  onChange={(event) => set({ conditionCommand: event.target.value })}
-                />
-                <FieldError message={errors.conditionCommand} />
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-4">
-                  <div className="flex items-center gap-2">
-                    <label htmlFor={`${id}-cond-timeout`} className="text-xs text-muted-foreground">
-                      {copy.fields.conditionTimeout}
+              }
+            >
+              {form.conditionOn ? (
+                <div className="mt-3 space-y-3 rounded-lg border border-border/60 bg-background p-3">
+                  <div>
+                    <label
+                      htmlFor={`${id}-cond-summary`}
+                      className="block text-xs font-medium text-muted-foreground"
+                    >
+                      {copy.fields.conditionSummary}
                     </label>
                     <Input
-                      id={`${id}-cond-timeout`}
-                      nativeInput
-                      type="number"
-                      min={1}
-                      max={60}
-                      className="h-8 w-20"
-                      value={form.conditionTimeoutSec}
-                      aria-invalid={Boolean(errors.conditionTimeout) || undefined}
-                      onChange={(event) => set({ conditionTimeoutSec: event.target.value })}
+                      id={`${id}-cond-summary`}
+                      className="mt-1.5"
+                      placeholder={copy.fields.conditionSummaryPlaceholder}
+                      maxLength={160}
+                      value={form.conditionSummary}
+                      aria-invalid={Boolean(errors.conditionSummary) || undefined}
+                      onChange={(event) => set({ conditionSummary: event.target.value })}
                     />
+                    <FieldError message={errors.conditionSummary} />
                   </div>
-                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <Switch
-                      aria-label={copy.fields.conditionPassOutput}
-                      checked={form.conditionPassOutput}
-                      onCheckedChange={(conditionPassOutput) => set({ conditionPassOutput })}
+
+                  <Labeled label={copy.fields.conditionMode}>
+                    <ToggleGroup
+                      aria-label={copy.fields.conditionMode}
+                      variant="segmented"
+                      value={[form.conditionMode]}
+                      onValueChange={(next) => {
+                        const mode = CONDITION_MODES.find((entry) => entry === next[0]) as
+                          | ConditionMode
+                          | undefined;
+                        if (mode) set({ conditionMode: mode });
+                      }}
+                    >
+                      {CONDITION_MODES.map((mode) => (
+                        <Toggle key={mode} value={mode}>
+                          {copy.fields.conditionModes[mode]}
+                        </Toggle>
+                      ))}
+                    </ToggleGroup>
+                  </Labeled>
+
+                  <div>
+                    <label
+                      htmlFor={`${id}-cond-command`}
+                      className="block text-xs font-medium text-muted-foreground"
+                    >
+                      {copy.fields.conditionCommand}
+                    </label>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{copy.fields.conditionCommandHint}</p>
+                    <Textarea
+                      id={`${id}-cond-command`}
+                      translate="no"
+                      className="mt-1.5 min-h-20 font-mono text-xs"
+                      placeholder={copy.fields.conditionCommandPlaceholder}
+                      value={form.conditionCommand}
+                      aria-invalid={Boolean(errors.conditionCommand) || undefined}
+                      onChange={(event) => set({ conditionCommand: event.target.value })}
                     />
-                    {copy.fields.conditionPassOutput}
-                  </label>
+                    <FieldError message={errors.conditionCommand} />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-4">
+                      <div className="flex items-center gap-2">
+                        <label htmlFor={`${id}-cond-timeout`} className="text-xs text-muted-foreground">
+                          {copy.fields.conditionTimeout}
+                        </label>
+                        <Input
+                          id={`${id}-cond-timeout`}
+                          nativeInput
+                          type="number"
+                          min={1}
+                          max={60}
+                          className="h-8 w-20"
+                          value={form.conditionTimeoutSec}
+                          aria-invalid={Boolean(errors.conditionTimeout) || undefined}
+                          onChange={(event) => set({ conditionTimeoutSec: event.target.value })}
+                        />
+                      </div>
+                      <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <Switch
+                          aria-label={copy.fields.conditionPassOutput}
+                          checked={form.conditionPassOutput}
+                          onCheckedChange={(conditionPassOutput) => set({ conditionPassOutput })}
+                        />
+                        {copy.fields.conditionPassOutput}
+                      </label>
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={testingCondition || environmentId === null}
+                      onClick={() => void testCondition()}
+                    >
+                      {testingCondition ? (
+                        <Spinner className="size-3.5" />
+                      ) : (
+                        <FlaskConicalIcon className="size-3.5" />
+                      )}
+                      {testingCondition ? copy.fields.conditionTesting : copy.fields.conditionTest}
+                    </Button>
+                  </div>
+                  <FieldError message={errors.conditionTimeout} />
+                  <ConditionTestPanel result={conditionTestResult} error={conditionTestError} lang={lang} />
                 </div>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={testingCondition || environmentId === null}
-                  onClick={() => void testCondition()}
-                >
-                  {testingCondition ? <Spinner className="size-3.5" /> : <FlaskConicalIcon className="size-3.5" />}
-                  {testingCondition ? copy.fields.conditionTesting : copy.fields.conditionTest}
-                </Button>
-              </div>
-              <FieldError message={errors.conditionTimeout} />
-              <ConditionTestPanel result={conditionTestResult} error={conditionTestError} lang={lang} />
-            </div>
-          ) : null}
-        </SettingsRow>
-      </SettingsSection>
-      <div className="flex justify-end gap-2 px-3 sm:px-4">
-        <Button variant="ghost" onClick={() => onDone(null)}>
-          {copy.cancel}
-        </Button>
-        <Button disabled={saving} onClick={() => void save()}>
-          {saving ? <Spinner className="size-3.5" /> : null}
-          {task ? copy.save : copy.create}
-        </Button>
-      </div>
-    </>
+              ) : null}
+            </SettingsRow>
+          </SettingsGroup>
+        </CollapsiblePanel>
+      </Collapsible>
+    </div>
   );
 }
 

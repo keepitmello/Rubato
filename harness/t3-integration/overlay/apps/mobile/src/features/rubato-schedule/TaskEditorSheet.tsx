@@ -1,5 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
+import { dualTime, moveSchedule, scheduleInZone } from "@t3tools/shared/rubatoAgenda";
+import { useProjects } from "../../state/entities";
+import { workLocationsAtom } from "../rubato-projects/mobileWorkLocations";
+import { confirm } from "../../components/ui/Dialog";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -9,13 +14,14 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
+
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
 import { SettingsSection } from "../settings/components/SettingsSection";
-import { scheduleApi } from "./scheduleApi";
+import { callScheduleAction, scheduleApi } from "./scheduleApi";
 import {
   buildTaskInputFromForm,
+  buildScheduleFromForm,
   copyFor,
   emptyTaskForm,
   folderBasename,
@@ -30,7 +36,8 @@ import {
   WEEKDAYS,
 } from "./scheduleLogic";
 import type {
-  Destination,
+  TaskList,
+  SchedulePreview,
   ScheduledTask,
   ScheduleKind,
   ScheduleLang,
@@ -48,19 +55,12 @@ export interface ProjectChoice {
   readonly workspaceRoot: string;
 }
 
-function persistTask(
-  environmentId: EnvironmentId,
-  existing: ScheduledTask | null,
-  form: TaskForm,
-): Promise<ScheduledTask> {
-  const input = buildTaskInputFromForm(form);
-  return existing
-    ? scheduleApi.update(environmentId, existing.id, input)
-    : scheduleApi.create(environmentId, input);
-}
-
 export function TaskEditorSheet(props: {
   readonly environmentId: EnvironmentId;
+  readonly owner: EnvironmentId;
+  readonly machines: readonly { readonly environmentId: EnvironmentId; readonly label: string }[];
+  readonly lists: Record<string, TaskList | null>;
+  readonly onMachine: (id: EnvironmentId) => void;
   readonly task: ScheduledTask | null;
   readonly projects: readonly ProjectChoice[];
   readonly models: readonly ScheduleModelChoice[];
@@ -83,17 +83,70 @@ export function TaskEditorSheet(props: {
   });
   const [showModels, setShowModels] = useState(false);
 
-  const destinationOptions = useMemo(
-    () =>
-      (["session", "companion", "conversation"] as const).map((value: Destination) => ({
-        value,
-        label: copy.destinations[value],
-      })),
-    [copy.destinations],
+  const ko = props.lang === "ko";
+  const [picker, pick] = useState("");
+  const [advanced, setAdvanced] = useState(false);
+  const [preview, setPreview] = useState<SchedulePreview | null>(null);
+  const [previewError, setPreviewError] = useState(false);
+  const [conditionResult, report] = useState("");
+  const [testing, setTesting] = useState(false);
+  const id = props.environmentId;
+  const list = props.lists[id];
+  const machine = props.machines.find((m) => m.environmentId === id);
+  const all = useProjects();
+  const locations = useAtomValue(workLocationsAtom);
+  const project = all.find((p) => p.environmentId === id && p.workspaceRoot === form.cwd);
+  const link = [...locations.values()]
+    .flat()
+    .find((l) => l.members.some((m) => m.environmentId === id && m.projectId === project?.id));
+  const targets = new Map(list?.targets?.map((t) => [t.sendTo, t.title]));
+  if (props.task?.sendTo && props.owner === id)
+    targets.set(props.task.sendTo, props.task.targetTitle ?? copy.fields.destination);
+  const target = form.destination === "companion" ? "companion" : form.conversation;
+  const again = props.task && !props.task.enabled && props.task.schedule.kind === "once" && props.task.lastRun;
+  const moving = props.task && !again && id !== props.owner;
+  const schedule = buildScheduleFromForm(form);
+  const scheduleKey = JSON.stringify(schedule);
+  useEffect(() => {
+    let active = true;
+    setPreview(null);
+    setPreviewError(false);
+    const timer = setTimeout(
+      () =>
+        void callScheduleAction<SchedulePreview>(id, "preview", { schedule }).then(
+          (result) => {
+            if (active) setPreview(result);
+          },
+          () => {
+            if (active) setPreviewError(true);
+          },
+        ),
+      250,
+    );
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [id, scheduleKey]);
+  const choice = (key: string, label: string, value: string) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: picker === key }}
+      disabled={saving}
+      onPress={() => pick(picker === key ? "" : key)}
+      className="min-h-11 flex-row flex-wrap items-center justify-between gap-2 px-4 py-3"
+    >
+      <Text textRole="body" className="text-foreground">
+        {label}
+      </Text>
+      <Text textRole="footnote" className="shrink text-foreground-muted">
+        {value}　⌄
+      </Text>
+    </Pressable>
   );
-
   const updateForm = (patch: Partial<TaskForm>) => {
     setForm((current) => ({ ...current, ...patch }));
+    report("");
     if (submitError) setSubmitError(null);
   };
 
@@ -106,17 +159,54 @@ export function TaskEditorSheet(props: {
     if (errors.days) setErrors((current) => ({ ...current, days: undefined }));
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (confirmed = false) => {
     const nextErrors = validateTaskForm(form, props.lang);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
+    if (
+      form.keepCondition &&
+      form.condition &&
+      (!form.condition.command.trim() ||
+        !Number.isInteger(form.condition.timeoutSec) ||
+        form.condition.timeoutSec < 1 ||
+        form.condition.timeoutSec > 60)
+    ) {
+      setAdvanced(true);
+      setSubmitError(
+        ko ? "확인 명령어와 제한 시간(1~60초)을 확인하세요." : "Check the command and timeout (1–60 seconds).",
+      );
+      return;
+    }
     setSaving(true);
     setSubmitError(null);
     try {
-      const saved = await persistTask(props.environmentId, props.task, form);
-      props.onSaved(saved);
+      const input = {
+        ...buildTaskInputFromForm(form),
+        systemPrompt: form.destination === "session" ? (props.task?.systemPrompt ?? null) : null,
+      };
+      if (moving && props.task) {
+        const result = await moveSchedule(callScheduleAction, props.owner, id, props.task, input, !confirmed);
+        if (!confirmed) {
+          setSaving(false);
+          confirm({
+            title: ko ? `${machine?.label} 기기로 옮길까요?` : `Move to ${machine?.label}?`,
+            message: `${copy.fields.nextRun} · ${dualTime(result.nextRunAt, props.lang, list?.timeZone)}\n${ko ? "이전 실행 기록은 원래 기기에 남습니다." : "History stays on the original machine."}`,
+            cancelText: copy.cancel,
+            confirmText: ko ? "옮기기" : "Move",
+            onConfirm: () => void handleSubmit(true),
+          });
+          return;
+        }
+        props.onSaved(result);
+      } else {
+        props.onSaved(
+          props.task && !again
+            ? await scheduleApi.update(id, props.task.id, input)
+            : await scheduleApi.create(id, input),
+        );
+      }
     } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : copy.saveFailed);
+      setSubmitError(copy.saveFailed);
     }
     setSaving(false);
   };
@@ -133,6 +223,19 @@ export function TaskEditorSheet(props: {
       title={props.task ? copy.editTask : copy.newTask}
       onClose={props.onClose}
       dismissDisabled={saving}
+      fullHeight
+      confirm={{
+        label: moving ? (ko ? "옮기기" : "Move") : props.task && !again ? copy.save : copy.create,
+        loading: saving,
+        disabled:
+          !preview ||
+          !machine ||
+          !list ||
+          !!(moving && (list.moveVersion !== 1 || props.lists[props.owner]?.moveVersion !== 1)) ||
+          (form.destination !== "session" && !targets.has(target)) ||
+          (form.destination === "session" && !!form.model && !props.models.some((m) => m.slug === form.model)),
+        onPress: () => void handleSubmit(),
+      }}
     >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
@@ -141,6 +244,19 @@ export function TaskEditorSheet(props: {
         contentContainerClassName="gap-5 px-5 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) + 32 }}
       >
+        {list === null && <Notice tone="danger" message={copy.loadFailed} />}
+        {form.destination !== "session" && !targets.has(target) && (
+          <Notice
+            tone="danger"
+            message={ko ? "이 기기에서 대화를 다시 선택하세요." : "Choose a conversation on this machine."}
+          />
+        )}
+        {form.destination === "session" && form.model && !props.models.some((m) => m.slug === form.model) && (
+          <Notice
+            tone="danger"
+            message={ko ? "고급에서 이 기기의 모델을 선택하세요." : "Choose an available model in Advanced."}
+          />
+        )}
         {submitError ? <Notice tone="danger" message={submitError} /> : null}
 
         <SettingsSection title={copy.sections.basics}>
@@ -149,6 +265,7 @@ export function TaskEditorSheet(props: {
               {copy.fields.name}
             </Text>
             <AppTextInput
+              style={{ minHeight: 44 }}
               value={form.name}
               onChangeText={(name) => {
                 updateForm({ name });
@@ -164,103 +281,77 @@ export function TaskEditorSheet(props: {
             ) : null}
           </View>
 
-          <View className="border-border-subtle gap-2 px-4 py-3" style={HAIRLINE_TOP}>
-            <Text textRole="footnote" className="text-foreground-muted">
-              {copy.fields.destination}
-            </Text>
-            <SegmentedControl
-              options={destinationOptions}
-              selected={form.destination}
-              onSelect={(destination) => {
-                updateForm({ destination });
-                setErrors((c) => ({ ...c, cwd: undefined, conversation: undefined, prompt: undefined }));
-              }}
-            />
-          </View>
-
-          {form.destination === "session" ? (
-            <View className="border-border-subtle" style={HAIRLINE_TOP}>
-              <View className="px-4 pt-3 pb-1">
-                <Text textRole="footnote" className="text-foreground-muted">
-                  {copy.fields.project}
-                </Text>
-              </View>
-              {props.projects.map((project, index) => (
+          {choice(
+            "target",
+            ko ? "실행 대상" : "Destination",
+            form.destination === "session"
+              ? props.projects.find((p) => p.workspaceRoot === form.cwd)?.title ||
+                  folderBasename(form.cwd) ||
+                  copy.fields.project
+              : (targets.get(target) ?? copy.fields.destination),
+          )}
+          {picker === "target" && (
+            <View>
+              {props.projects.map((p) => (
                 <ListChoiceRow
-                  key={project.workspaceRoot}
-                  label={project.title || folderBasename(project.workspaceRoot)}
-                  description={tildePath(project.workspaceRoot, props.home)}
-                  selected={!showCustomCwd && form.cwd === project.workspaceRoot}
-                  separated={index > 0}
-                  disabled={saving}
+                  key={p.workspaceRoot}
+                  label={p.title}
+                  description={tildePath(p.workspaceRoot, props.home)}
+                  selected={form.destination === "session" && form.cwd === p.workspaceRoot}
                   onPress={() => {
+                    updateForm({ destination: "session", cwd: p.workspaceRoot });
                     setShowCustomCwd(false);
-                    updateForm({ cwd: project.workspaceRoot });
-                    if (errors.cwd) setErrors((c) => ({ ...c, cwd: undefined }));
+                    pick("");
                   }}
                 />
               ))}
-              <View className="border-border-subtle gap-2 px-4 py-3" style={props.projects.length > 0 ? HAIRLINE_TOP : undefined}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setShowCustomCwd((open) => !open)}
-                  className="self-start active:opacity-70"
-                >
-                  <Text textRole="footnote" className="font-t3-medium text-primary-text">
-                    {copy.fields.manualFolder}
-                  </Text>
-                </Pressable>
-                {showCustomCwd ? (
-                  <AppTextInput
-                    value={form.cwd}
-                    onChangeText={(cwd) => {
-                      updateForm({ cwd });
-                      if (errors.cwd) setErrors((c) => ({ ...c, cwd: undefined }));
-                    }}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder={copy.fields.folderPlaceholder}
-                    editable={!saving}
-                  />
-                ) : null}
-                {errors.cwd ? (
-                  <Text textRole="caption" className="text-danger-foreground">
-                    {errors.cwd}
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-          ) : null}
-
-          {form.destination === "conversation" ? (
-            <View className="border-border-subtle gap-2 px-4 py-3" style={HAIRLINE_TOP}>
-              <Text textRole="footnote" className="text-foreground-muted">
-                {copy.fields.conversation}
-              </Text>
-              <AppTextInput
-                value={form.conversation}
-                onChangeText={(conversation) => {
-                  updateForm({ conversation });
-                  if (errors.conversation) setErrors((c) => ({ ...c, conversation: undefined }));
+              <ListChoiceRow
+                label={copy.fields.manualFolder}
+                selected={showCustomCwd && form.destination === "session"}
+                onPress={() => {
+                  updateForm({ destination: "session" });
+                  setShowCustomCwd(true);
+                  pick("");
                 }}
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholder={copy.fields.conversationPlaceholder}
-                editable={!saving}
               />
-              {errors.conversation ? (
-                <Text textRole="caption" className="text-danger-foreground">
-                  {errors.conversation}
-                </Text>
-              ) : null}
+              {[...targets].map(([key, title]) => (
+                <ListChoiceRow
+                  key={key}
+                  label={title}
+                  selected={form.destination !== "session" && key === target}
+                  onPress={() => {
+                    updateForm({
+                      destination: key === "companion" ? "companion" : "conversation",
+                      conversation: key,
+                    });
+                    pick("");
+                  }}
+                />
+              ))}
             </View>
-          ) : null}
-
+          )}
+          {form.destination === "session" && showCustomCwd && (
+            <AppTextInput
+              style={{ minHeight: 44 }}
+              value={form.cwd}
+              onChangeText={(cwd) => updateForm({ cwd })}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder={copy.fields.folderPlaceholder}
+              editable={!saving}
+            />
+          )}
+          {errors.cwd && (
+            <Text textRole="caption" className="px-4 text-danger-foreground">
+              {errors.cwd}
+            </Text>
+          )}
           <View className="border-border-subtle gap-2 px-4 py-3" style={HAIRLINE_TOP}>
             <Text textRole="footnote" className="text-foreground-muted">
               {form.destination === "session" ? copy.fields.prompt : copy.fields.message}
             </Text>
             <AppTextInput
+              style={{ minHeight: 44 }}
               value={form.prompt}
               onChangeText={(prompt) => {
                 updateForm({ prompt });
@@ -283,19 +374,82 @@ export function TaskEditorSheet(props: {
         </SettingsSection>
 
         <SettingsSection title={copy.sections.schedule}>
-          {KINDS.map((kind, index) => (
-            <ListChoiceRow
-              key={kind}
-              label={copy.kinds[kind]}
-              selected={form.kind === kind}
-              separated={index > 0}
-              disabled={saving}
-              onPress={() => {
-                updateForm({ kind });
-                setErrors((c) => ({ ...c, days: undefined, time: undefined, date: undefined, window: undefined }));
-              }}
-            />
-          ))}
+          {props.machines.length > 1 &&
+            choice(
+              "machine",
+              ko ? "실행 환경" : "Run on",
+              [
+                machine?.label,
+                link?.preferred.environmentId === id ? (ko ? "프로젝트 기본" : "Project default") : null,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            )}
+          {picker === "machine" &&
+            props.machines.map((m) => (
+              <ListChoiceRow
+                key={m.environmentId}
+                label={m.label}
+                selected={m.environmentId === id}
+                description={[
+                  props.lists[m.environmentId]?.timeZone,
+                  m.environmentId === link?.preferred.environmentId
+                    ? ko
+                      ? "프로젝트 기본"
+                      : "Project default"
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+                disabled={saving || !props.lists[m.environmentId]}
+                onPress={() => {
+                  if (m.environmentId !== id) {
+                    const matching = all.find(
+                      (p) =>
+                        p.environmentId === m.environmentId &&
+                        link?.members.some(
+                          (ref) => ref.environmentId === m.environmentId && ref.projectId === p.id,
+                        ),
+                    );
+                    updateForm({
+                      cwd: matching?.workspaceRoot ?? "",
+                      ...scheduleInZone(
+                        form,
+                        preview?.nextRunAt ?? props.task?.nextRunAt ?? null,
+                        list?.timeZone,
+                        props.lists[m.environmentId]?.timeZone,
+                      ),
+                    });
+                    setShowCustomCwd(false);
+                    setPreview(null);
+                    props.onMachine(m.environmentId);
+                  }
+                  pick("");
+                }}
+              />
+            ))}
+          {choice("repeat", ko ? "반복" : "Repeat", copy.kinds[form.kind])}
+          {picker === "repeat" &&
+            KINDS.map((kind, index) => (
+              <ListChoiceRow
+                key={kind}
+                label={copy.kinds[kind]}
+                selected={form.kind === kind}
+                separated={index > 0}
+                disabled={saving}
+                onPress={() => {
+                  updateForm({ kind });
+                  pick("");
+                  setErrors((c) => ({
+                    ...c,
+                    days: undefined,
+                    time: undefined,
+                    date: undefined,
+                    window: undefined,
+                  }));
+                }}
+              />
+            ))}
 
           {form.kind === "weekly" ? (
             <View className="border-border-subtle gap-2 px-4 py-3" style={HAIRLINE_TOP}>
@@ -313,7 +467,7 @@ export function TaskEditorSheet(props: {
                       onPress={() => toggleDay(day)}
                       disabled={saving}
                       className={cn(
-                        "min-h-9 min-w-10 items-center justify-center rounded-full px-3 active:opacity-70",
+                        "min-h-11 min-w-11 items-center justify-center rounded-full px-3 active:opacity-70",
                         active ? "bg-primary" : "bg-subtle",
                       )}
                     >
@@ -341,6 +495,7 @@ export function TaskEditorSheet(props: {
                 {copy.fields.date}
               </Text>
               <AppTextInput
+                style={{ minHeight: 44 }}
                 value={form.date}
                 onChangeText={(date) => {
                   updateForm({ date });
@@ -380,7 +535,7 @@ export function TaskEditorSheet(props: {
                           if (next) updateForm(next);
                         }}
                         className={cn(
-                          "min-h-9 items-center justify-center rounded-full px-3 active:opacity-70",
+                          "min-h-11 min-w-11 items-center justify-center rounded-full px-3 active:opacity-70",
                           active ? "bg-primary" : "bg-subtle",
                         )}
                       >
@@ -414,6 +569,7 @@ export function TaskEditorSheet(props: {
                         {copy.fields.windowStart}
                       </Text>
                       <AppTextInput
+                        style={{ minHeight: 44 }}
                         value={form.windowStart}
                         onChangeText={(windowStart) => {
                           updateForm({ windowStart });
@@ -429,6 +585,7 @@ export function TaskEditorSheet(props: {
                         {copy.fields.windowEnd}
                       </Text>
                       <AppTextInput
+                        style={{ minHeight: 44 }}
                         value={form.windowEnd}
                         onChangeText={(windowEnd) => {
                           updateForm({ windowEnd });
@@ -451,9 +608,13 @@ export function TaskEditorSheet(props: {
           ) : (
             <View className="border-border-subtle gap-2 px-4 py-3" style={HAIRLINE_TOP}>
               <Text textRole="footnote" className="text-foreground-muted">
-                {copy.fields.time}
+                {copy.fields.time}{" "}
+                {list?.timeZone && list.timeZone !== Intl.DateTimeFormat().resolvedOptions().timeZone
+                  ? `· ${list.timeZone}`
+                  : ""}
               </Text>
               <AppTextInput
+                style={{ minHeight: 44 }}
                 value={form.time}
                 onChangeText={(time) => {
                   updateForm({ time });
@@ -470,14 +631,41 @@ export function TaskEditorSheet(props: {
               ) : null}
             </View>
           )}
+          <Text textRole="footnote" className="px-4 py-3 text-foreground-muted tabular-nums">
+            {copy.fields.nextRun}　
+            {previewError
+              ? ko
+                ? "일정과 기기 연결을 확인하세요."
+                : "Check the schedule and connection."
+              : preview
+                ? dualTime(preview.nextRunAt, props.lang, preview.timeZone)
+                : "…"}
+          </Text>
         </SettingsSection>
-
-        {form.destination === "session" ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: advanced }}
+          className="min-h-11 flex-row flex-wrap items-center justify-between gap-2"
+          onPress={() => setAdvanced(!advanced)}
+        >
+          <Text textRole="body" className="font-t3-medium text-foreground">
+            {advanced ? "⌄" : "›"}　{ko ? "고급" : "Advanced"}
+          </Text>
+          <Text textRole="footnote" className="shrink text-foreground-muted">
+            {[
+              form.destination === "session" ? selectedModelLabel : null,
+              form.keepCondition ? copy.tags.conditional : copy.sections.condition,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </Text>
+        </Pressable>
+        {advanced && form.destination === "session" ? (
           <SettingsSection title={copy.sections.model}>
             <Pressable
               accessibilityRole="button"
               onPress={() => setShowModels((open) => !open)}
-              className="flex-row items-center justify-between px-4 py-3.5 active:opacity-70"
+              className="min-h-11 flex-row flex-wrap items-center justify-between px-4 py-3.5 active:opacity-70"
             >
               <Text textRole="body" className="text-foreground">
                 {copy.fields.model}
@@ -516,34 +704,105 @@ export function TaskEditorSheet(props: {
           </SettingsSection>
         ) : null}
 
-        {form.condition ? (
-          <SettingsSection title={copy.sections.condition} footer={copy.fields.conditionHint}>
+        {advanced && (
+          <SettingsSection title={copy.sections.condition}>
             <ListToggleRow
-              label={copy.fields.keepCondition}
-              description={form.condition.summary ?? form.condition.command}
+              label={copy.sections.condition}
               value={form.keepCondition}
               disabled={saving}
-              onValueChange={(keepCondition) => updateForm({ keepCondition })}
+              onValueChange={(keepCondition) =>
+                updateForm({
+                  keepCondition,
+                  condition: form.condition ?? {
+                    command: "",
+                    summary: null,
+                    mode: "on_change",
+                    timeoutSec: 15,
+                    passOutput: true,
+                  },
+                })
+              }
             />
+            {form.keepCondition && form.condition && (
+              <View className="gap-3 px-4 py-3">
+                <AppTextInput
+                  style={{ minHeight: 44 }}
+                  placeholder={ko ? "조건 요약" : "Summary"}
+                  value={form.condition.summary ?? ""}
+                  onChangeText={(summary) => updateForm({ condition: { ...form.condition!, summary } })}
+                />
+                <AppTextInput
+                  style={{ minHeight: 44 }}
+                  placeholder={ko ? "확인 명령어" : "Check command"}
+                  multiline
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  value={form.condition.command}
+                  onChangeText={(command) => updateForm({ condition: { ...form.condition!, command } })}
+                />
+                <ListToggleRow
+                  label={ko ? "결과가 바뀔 때만 실행" : "Only when output changes"}
+                  value={form.condition.mode === "on_change"}
+                  onValueChange={(changed) =>
+                    updateForm({ condition: { ...form.condition!, mode: changed ? "on_change" : "every_match" } })
+                  }
+                />
+                <ListToggleRow
+                  label={ko ? "결과를 요청에 포함" : "Include output"}
+                  value={form.condition.passOutput}
+                  onValueChange={(passOutput) => updateForm({ condition: { ...form.condition!, passOutput } })}
+                />
+                <Text textRole="footnote" className="text-foreground-muted">
+                  {ko ? "제한 시간 (초)" : "Timeout (seconds)"}
+                </Text>
+                <AppTextInput
+                  style={{ minHeight: 44 }}
+                  keyboardType="number-pad"
+                  value={String(form.condition.timeoutSec || "")}
+                  onChangeText={(text) =>
+                    updateForm({ condition: { ...form.condition!, timeoutSec: Number(text) } })
+                  }
+                />
+                <Button
+                  tone="secondary"
+                  label={ko ? "조건 시험하기" : "Test condition"}
+                  loading={testing}
+                  disabled={!form.condition.command.trim() || saving}
+                  onPress={() => {
+                    setTesting(true);
+                    void callScheduleAction<{ matched: boolean; error?: string }>(
+                      id,
+                      "test-condition",
+                      { condition: form.condition, cwd: form.destination === "session" ? form.cwd : null },
+                      { timeoutMs: 75000 },
+                    )
+                      .then(
+                        (r) =>
+                          report(
+                            r.error
+                              ? copy.status.failed
+                              : r.matched
+                                ? ko
+                                  ? "조건 충족"
+                                  : "Matched"
+                                : ko
+                                  ? "조건 미충족"
+                                  : "Not matched",
+                          ),
+                        () => report(copy.status.failed),
+                      )
+                      .finally(() => setTesting(false));
+                  }}
+                />
+                {conditionResult && (
+                  <Text textRole="footnote" className="text-foreground-muted">
+                    {conditionResult}
+                  </Text>
+                )}
+              </View>
+            )}
           </SettingsSection>
-        ) : null}
-
-        <View className="gap-2 pt-1">
-          <Button
-            tone="primary"
-            fullWidth
-            label={props.task ? copy.save : copy.create}
-            loading={saving}
-            onPress={() => void handleSubmit()}
-          />
-          <Button
-            tone="text"
-            fullWidth
-            label={copy.cancel}
-            disabled={saving}
-            onPress={props.onClose}
-          />
-        </View>
+        )}
       </ScrollView>
     </Sheet>
   );

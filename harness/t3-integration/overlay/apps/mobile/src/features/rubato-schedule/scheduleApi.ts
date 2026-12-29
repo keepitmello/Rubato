@@ -28,7 +28,7 @@ export async function callScheduleAction<T = unknown>(
   if (!prepared) {
     throw new RubatoRequestError({
       code: "unavailable",
-      message: "This Mac is not connected.",
+      message: "This machine is not connected.",
       status: 0,
     });
   }
@@ -53,8 +53,8 @@ export async function callScheduleAction<T = unknown>(
       code: "network",
       message:
         cause instanceof Error && cause.name === "AbortError"
-          ? "The Mac did not answer in time."
-          : "Could not reach the Mac.",
+          ? "The machine did not answer in time."
+          : "Could not reach the machine.",
       status: 0,
     });
   } finally {
@@ -79,7 +79,7 @@ export async function callScheduleAction<T = unknown>(
           ? error
           : response.status === 401
             ? "This connection is not allowed to manage scheduled tasks."
-            : `The Mac returned an error (HTTP ${response.status}).`;
+            : `The machine returned an error (HTTP ${response.status}).`;
     throw new RubatoRequestError({ code, message, status: response.status });
   }
 
@@ -101,7 +101,16 @@ function requireTask(raw: unknown): ScheduledTask {
 export const scheduleApi = {
   async list(environmentId: EnvironmentId, options?: ScheduleCallOptions): Promise<TaskList> {
     const raw = await callScheduleAction(environmentId, "list", {}, options);
-    return parseTaskList(raw);
+    const list = parseTaskList(raw);
+    const titles = new Map<string, Promise<string | null>>();
+    const tasks = await Promise.all(list.tasks.map(async task => {
+      if (!task.sendTo || task.targetTitle || task.sendTo.startsWith("companion")) return task;
+      const lookup = titles.get(task.sendTo) ?? callScheduleAction<{title?:string}>(environmentId, "thread", {sessionId:task.sendTo}, options)
+        .then(result=>result.title ?? null,()=>null);
+      titles.set(task.sendTo,lookup);
+      return {...task,targetTitle:await lookup};
+    }));
+    return {...list,tasks};
   },
 
   async revision(environmentId: EnvironmentId, options?: ScheduleCallOptions): Promise<{ readonly revision: number }> {

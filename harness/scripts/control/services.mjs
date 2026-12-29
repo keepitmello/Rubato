@@ -136,9 +136,17 @@ const memory = {
   change: post("memory"),
 };
 
+function scheduleRequest(ctx, operation, input) {
+  if (input.environment !== undefined || ["move", "move-preview", "environments"].includes(operation)) {
+    return ctx.request("/rubato/peer/schedule", { method: "POST", body: { ...input, operation } });
+  }
+  return post("schedule")(ctx, operation, input);
+}
+
 const schedules = {
-  description: "Scheduled tasks and scheduler state. Show {taskId,limit?} for runs, or {schedule} to preview.",
+  description: "Optional environment: exact id or unique name; list also takes an array or *. Show {environments:true}, {taskId,limit?} for runs, {schedule} to preview, or {environment,destination,taskId,patch:{cwd,schedule}} to preview moving.",
   operations: {
+    move: "Confirm {environment,destination,taskId,patch,updatedAt} from move preview. Repeat to recover a stopped move.",
     create: "Create {task} using the schedule tool's task schema.",
     update: "Edit {taskId,patch}.", "set-enabled": "Set {taskId,enabled}.", delete: "Remove {taskId}.",
     "run-now": "Run {taskId,fromRunId?}.", "start-scheduler": "Start the scheduler.",
@@ -146,11 +154,11 @@ const schedules = {
   },
   async show(ctx, input) {
     return {
-      values: await post("schedule")(ctx, input.taskId ? "runs" : input.schedule ? "preview" : "list", input),
+      values: await scheduleRequest(ctx, input.environments ? "environments" : input.destination !== undefined ? "move-preview" : input.taskId ? "runs" : input.schedule ? "preview" : "list", input),
       choices: { kinds: SCHEDULE_KINDS, days: DAY_NAMES, intervalMinutes: INTERVAL_MINUTES, intervalHours: INTERVAL_HOURS },
     };
   },
-  change: post("schedule"),
+  change: scheduleRequest,
 };
 
 const app = {

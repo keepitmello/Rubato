@@ -211,6 +211,9 @@ const SystemPromptShape = Type.Union([
 
 export const ScheduleToolParams = Type.Object({
   action: Type.Union([
+    Type.Literal("environments"),
+    Type.Literal("move_preview"),
+    Type.Literal("move"),
     Type.Literal("list"),
     Type.Literal("get"),
     Type.Literal("list_prompts"),
@@ -222,6 +225,11 @@ export const ScheduleToolParams = Type.Object({
     Type.Literal("preview"),
     Type.Literal("test_condition"),
   ]),
+  environment: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Array(Type.String({ minLength: 1 }), { minItems: 1 })], {
+    description: "Linked machine id or unique name from environments. list accepts an array or *. Omit for local operations.",
+  })),
+  to_environment: Type.Optional(Type.String({ description: "Destination for move_preview and move. Supply the destination cwd and machine-local schedule." })),
+  updated_at: Type.Optional(Type.String({ description: "Source updatedAt returned by move_preview. Repeat the same fields for move." })),
   task: Type.Optional(Type.String({ description: "Existing task's name or id (get, update, delete, run_now, history, test_condition)" })),
   name: Type.Optional(Type.String()),
   prompt: Type.Optional(Type.String({ description: "First user message of each run's session; for a task with send_to, the message it sends" })),
@@ -239,18 +247,19 @@ export const ScheduleToolParams = Type.Object({
 export type ScheduleToolInput = Static<typeof ScheduleToolParams>
 
 export const SCHEDULE_TOOL_DESCRIPTION = [
-  "Manages Rubato scheduled tasks: at a chosen local time, the scheduler on this Mac starts an ordinary session in a folder with a prompt and runs it unattended. Each run appears as its own thread in the app.",
+  "Manages Rubato scheduled tasks: at a chosen local time, the selected machine starts an ordinary session in a folder with a prompt and runs it unattended. Each run appears as its own thread in the app.",
   "A task with send_to starts no session: at its time it sends its prompt text into a conversation that already exists (\"this\" conversation, \"companion\" for the companion, \"companion:<id>\" for one companion by id, or a conversation id), as Rubato's clock, and that conversation answers in its own turn. Called from a companion's conversation, \"companion\" means that same companion. Use it for reminders and wake-ups of a conversation (\"remind me here every evening\", \"wake the companion at 8 for its report\"); no thread, folder or model of its own. The text is at most 7,000 characters.",
   "",
-  "Schedules are one of five kinds: daily {time}, weekdays {time} (Mon–Fri), weekly {days, time}, interval ({everyMinutes: 5|10|15|30} or {everyHours: 1|2|3|4|6|12}, mutually exclusive, with optional window: {start, end}) and once {date, time}. Times are 24-hour HH:MM in the Mac's local time.",
+  "Schedules are one of five kinds: daily {time}, weekdays {time} (Mon–Fri), weekly {days, time}, interval ({everyMinutes: 5|10|15|30} or {everyHours: 1|2|3|4|6|12}, mutually exclusive, with optional window: {start, end}) and once {date, time}. Times are 24-hour HH:MM on the executing machine.",
   "Only these five kinds exist. For any other cadence (monthly, day-of-month, every N days, custom minutes, cron), offer the nearest supported preset and ask before registering. When a call is refused, the tool names the closest supported schedule.",
-  "Missed times (the Mac asleep or off) are skipped; the settings page and `run_now` can start a skipped task.",
+  "Omit environment for the local scheduler. For another machine call environments, then use its exact environment id and a folder on that machine. list accepts an array of ids. For a move, call move_preview with the destination cwd and time, confirm the result, then move with the same arguments and updated_at.",
+  "Missed times (the device asleep or off) are skipped; the settings page and `run_now` can start a skipped task.",
   "",
   "Optional pre-run `condition` gate (works on both session and send_to tasks): runs a local shell command before creating any session or sending any message (exit 0 = met, non-zero = unmet/quiet skip at zero tokens). Default `mode: \"on_change\"` hashes trimmed stdout and skips unchanged matches (`\"every_match\"` triggers on every exit 0). When `passOutput` is true (default), non-empty stdout is appended as `[Condition output]` to the prompt/message. Always include a short human-readable `summary` for Settings. Use `condition` freely for lightweight zero-token checks—files, public web/APIs (`curl`), CLI tools (`gh`), lightweight browser CLI (`ego-browser`), or local macOS apps (`osascript`/`cua-driver`, up to 60s timeout). Heavy multi-step AI browsing or GUI workflows should run as normal scheduled prompts without a condition gate. Use `action: \"test_condition\"` (with `task` or inline `condition`) to verify a condition immediately at registration time.",
   "",
   "Optional `system_prompt` (session tasks only; rejected on send_to tasks): replaces Rubato's default system prompt for each run's session. Pass a registered prompt from Settings › Prompts as `{ id }` (by `file:/abs/path` or unambiguous registered label), inline text as `{ text, label? }` or a plain string (plain strings are always treated as inline text), or `null`/`\"\"` to reset to Rubato's default. Use `action: \"list_prompts\"` to discover registered prompts and `action: \"get\"` with `task` to read a task's full untruncated prompt, system prompt, and condition.",
   "",
-  "create needs name, prompt and schedule; cwd defaults to this session's folder and model to the user's default (set model only when the user names one); a send_to task takes no cwd, model, thinking or system_prompt. update changes only the fields given (pass condition: null or system_prompt: null to clear them). delete removes the task and its history and keeps its past sessions.",
+  "create needs name, prompt and schedule; local cwd defaults to this session's folder and model to the user's default (set model only when the user names one); a send_to task takes no cwd, model, thinking or system_prompt. update changes only the fields given (pass condition: null or system_prompt: null to clear them). delete removes the task and its history and keeps its past sessions.",
 ].join("\n")
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown>; isError?: boolean }
@@ -496,6 +505,30 @@ export async function runScheduleTool(store: ScheduleStore, params: ScheduleTool
   companionId?: string, env?: NodeJS.ProcessEnv, signal?: AbortSignal,
   listPrompts: (env?: NodeJS.ProcessEnv) => Promise<readonly RegisteredPromptEntry[]> = readRegisteredPrompts): Promise<ToolResult> {
   try {
+    if (params.environment !== undefined || params.action === "environments" || params.action === "move" || params.action === "move_preview") {
+      if (params.send_to === "this") return refuse("Select a conversation on the destination machine.")
+      if (Array.isArray(params.environment) && params.action !== "list") return refuse("Choose one environment.")
+      try {
+        const home = env?.HOME ?? env?.USERPROFILE ?? homedir()
+        const bridge = JSON.parse(await readFile(env?.RUBATO_T3_BRIDGE_PATH ?? join(home, ".rubato", "t3-local-bridge.json"), "utf8"))
+        if (!/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(bridge.url) || !bridge.token) throw new Error("Invalid desktop bridge.")
+        const operation = params.action === "history" ? "runs" : params.action.replaceAll("_", "-")
+        const fields = { cwd: params.cwd, name: params.name, prompt: params.prompt, schedule: params.schedule, condition: params.condition,
+          model: params.model, thinking: params.thinking, enabled: params.enabled, sendTo: params.send_to,
+          systemPrompt: params.system_prompt === "" ? null : params.system_prompt }
+        const timeout = AbortSignal.timeout(125000)
+        const response = await fetch(`${bridge.url}/rubato/peer/schedule`, { method: "POST", redirect: "error",
+          headers: { authorization: `Bearer ${bridge.token}`, "content-type": "application/json" },
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+          body: JSON.stringify({ operation, environment: params.environment, destination: params.to_environment, updatedAt: params.updated_at,
+            taskId: params.task, task: fields, patch: fields, schedule: params.schedule, condition: params.condition, cwd: params.cwd }) })
+        const data = await response.json() as Record<string, unknown>
+        if (!response.ok || data.error) return refuse(String(data.error ?? "Schedule request failed."))
+        return ok(JSON.stringify(data), data)
+      } catch (error) {
+        return refuse(`Cannot reach the selected scheduler through Rubato desktop: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
     let cachedPrompts: PromptLoadResult | null = null
     const loadPrompts = async (): Promise<PromptLoadResult> => {
       if (cachedPrompts !== null) return cachedPrompts
@@ -692,7 +725,7 @@ export function createScheduleComponent(options: ScheduleComponentOptions = {}):
         name: SCHEDULE_TOOL_NAME,
         label: "Scheduled tasks",
         description: SCHEDULE_TOOL_DESCRIPTION,
-        promptSnippet: "schedule - register/list/get/list_prompts/edit/delete/run/test_condition Rubato scheduled tasks (daily, weekdays, weekly, every 5/10/15/30m or 1-12h, once; optional custom system_prompt & local pre-run condition gate; no cron)",
+        promptSnippet: "schedule - environments, move_preview/move, register/list/get/list_prompts/edit/delete/run/test_condition Rubato scheduled tasks (daily, weekdays, weekly, every 5/10/15/30m or 1-12h, once; optional custom system_prompt & local pre-run condition gate; no cron)",
         promptGuidelines: [
           "When the user asks for work to happen at a time, repeatedly, or only when a condition holds, use the schedule tool (and test_condition to verify conditions immediately); after registering, tell the user the schedule sentence, next run, condition summary (if any), folder and model it returned.",
         ],

@@ -35,6 +35,7 @@ import { Input } from "./ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 
 export type WorkLocationRelayCommand =
+  | { readonly kind: "schedule"; readonly body: Record<string, unknown> }
   | { readonly kind: "connect_machine"; readonly targetEnvironmentId: ScopedProjectRef["environmentId"] }
   | { readonly kind: "prefer_work_location"; readonly targetEnvironmentId: string; readonly targetProjectId: string }
   | { readonly kind: "list_work_locations"; readonly environmentId?: string }
@@ -148,6 +149,7 @@ export async function executeWorkLocationCommand(
   command: WorkLocationRelayCommand,
   deps: WorkLocationRelayDeps,
 ): Promise<unknown> {
+  if (command.kind === "schedule") return (await import("../state/rubatoScheduleRelay")).relaySchedule(command.body, deps);
   if (command.kind === "list_work_locations") return runCommand(command, deps);
   // Memory routes are replaced as a complete set. Never let an overlapping
   // settings write or transfer roll back another transaction's route.

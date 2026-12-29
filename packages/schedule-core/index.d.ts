@@ -71,6 +71,7 @@ export interface ConditionEvaluation {
 export type SendTo = "companion" | (string & {})
 
 export interface Task {
+  movedTo?: { destination: string; ticket: string }
   id: string
   name: string
   /** Null: each run starts a new session in `cwd`. Set: each run sends `prompt` to that conversation, no session. */
@@ -162,6 +163,9 @@ export interface ScheduleStore {
   get(taskId: string): Promise<TaskView>
   revision(): Promise<number>
   runs(taskId: string, options?: { limit?: number }): Promise<{ revision: number; runs: Run[] }>
+  stageMove(input: TaskInput): Promise<{ ticket: string }>
+  relinquish(taskId: string, updatedAt: string, enabled: boolean, destination: string, ticket: string): Promise<{ destination: string; ticket: string }>
+  acceptMove(ticket: string): Promise<TaskView>
   create(input: TaskInput): Promise<TaskView>
   update(taskId: string, patch: Partial<TaskInput>): Promise<TaskView>
   setEnabled(taskId: string, enabled: boolean): Promise<TaskView>

@@ -49,6 +49,7 @@ export const PEER_BRIDGE_ACTIONS = [
   "bootstrap_local_project",
   "create_project",
   "work_location",
+  "schedule",
   "client_poll",
   "client_reply",
 ] as const;
@@ -67,6 +68,7 @@ function optionalNonEmptyString(value: unknown): string | undefined {
 
 export interface ClientBridgeCommand {
   readonly kind:
+    | "schedule"
     | "list_work_locations"
     | "connect_machine"
     | "prefer_work_location"
@@ -325,7 +327,7 @@ export const peerRouteCoreLayer = Layer.unwrap(
     const clientRelay = createClientCommandRelay();
     const dispatchRelay = (command: ClientBridgeCommand) =>
       Effect.tryPromise({
-        try: () => clientRelay.dispatch(command, command.kind === "list_work_locations" ? 3_000 :
+        try: () => clientRelay.dispatch(command, command.kind === "schedule" ? 120_000 : command.kind === "list_work_locations" ? 3_000 :
           command.operation === "sync" || command.operation === "move" ? 300_000 : undefined),
         catch: (error) =>
           error instanceof OrchestratorMcpFailure
@@ -352,7 +354,7 @@ export const peerRouteCoreLayer = Layer.unwrap(
             { status: 404 },
           );
         }
-        const localProject = action === "local_project_paths" || action === "bootstrap_local_project";
+        const localProject = action === "schedule" || action === "local_project_paths" || action === "bootstrap_local_project";
         if (localProject && !isLocalBridgeAuthorized(request)) return HttpServerResponse.empty({ status: 403 });
 
         const body = (yield* request.json.pipe(Effect.orElseSucceed(() => ({})))) as Record<
@@ -400,6 +402,7 @@ export const peerRouteCoreLayer = Layer.unwrap(
         );
         const runAction = (): Effect.Effect<unknown, unknown> => {
           switch (action) {
+            case "schedule": return dispatchRelay({ kind: "schedule", body });
             case "links":
               return directory.links(optionalNonEmptyString(body.search));
 

@@ -14,11 +14,7 @@ const polishCssPath = path.join(here, '../overlay/apps/web/src/rubatoPolish.css'
 const TAILWIND_PALETTE_COLOR =
   /\b(?:bg|text|border|ring|fill|stroke|from|to|via)-(?:emerald|amber|sky|blue|rose|red|green|yellow|purple|violet|indigo|zinc|slate|neutral|gray|stone|cyan|teal|orange|pink|fuchsia|lime)-\d+(?:\/\d+)?\b/g;
 
-// Scheduled is the one tracked legacy file left; its cleanup lands with the Scheduled revamp after
-// v0.1.21. Remove it here when that lands; never add new files to these lists.
-const LEGACY_COLOR_FILES = new Set([
-  'RubatoScheduleSettings.tsx',
-]);
+const LEGACY_COLOR_FILES = new Set([]);
 
 const LEGACY_RAW_SELECT_FILES = new Set([]);
 

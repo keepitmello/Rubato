@@ -36,7 +36,8 @@ export const sessionThread = Effect.fn("RubatoSchedule.sessionThread")(function*
   const threadId = yield* threadOfPiSession(sessionId).pipe(
     Effect.provideService(SqlClient.SqlClient, sql),
   );
-  return HttpServerResponse.jsonUnsafe({ threadId });
+  const rows = threadId ? yield* sql<{ title: string }>`SELECT title FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}` : [];
+  return HttpServerResponse.jsonUnsafe({ threadId, title: rows[0]?.title ?? null });
 }, Effect.orElseSucceed(() =>
     HttpServerResponse.jsonUnsafe(
       {

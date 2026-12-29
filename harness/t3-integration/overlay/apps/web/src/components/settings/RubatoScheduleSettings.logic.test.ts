@@ -264,7 +264,7 @@ describe("message tasks", () => {
     expect(formFromTask(task, now)).toMatchObject({ destination: "companion", conversation: "", cwd: "" });
     expect(formFromTask({ ...task, sendTo: "01a154ba-8c2a" }, now)).toMatchObject({ destination: "conversation", conversation: "01a154ba-8c2a" });
     expect(targetLabel("companion")).toBe(COPY.segno);
-    expect(targetLabel("01a154ba-8c2a-74f0")).toContain("01a154ba");
+    expect(targetLabel("01a154ba-8c2a-74f0")).not.toContain("01a154ba");
   });
 
   it("names why a message did not arrive and opens the conversation it reached", () => {
@@ -296,7 +296,7 @@ describe("run history", () => {
     expect(reasonLabel(run({ status: "skipped", reason: "not-running" }))).toBe(COPY.reasons["not-running"]);
     expect(reasonLabel(run({ status: "skipped", reason: "overlap" }))).toBe(COPY.reasons.overlap);
     expect(reasonLabel(run({ status: "failed", reason: "interrupted" }))).toBe(COPY.reasons.interrupted);
-    expect(reasonLabel(run({ status: "failed", reason: "brand-new-code" }))).toBe("brand-new-code");
+    expect(reasonLabel(run({ status: "failed", reason: "brand-new-code" }))).toBeNull();
     expect(reasonLabel(run({ status: "success" }))).toBeNull();
   });
 
@@ -827,5 +827,42 @@ describe("system prompt form, display, search, and failure reason", () => {
 
     expect(reasonLabel(run({ status: "failed", reason: "system-prompt" }), "en")).toBe(COPY.reasons["system-prompt"]);
     expect(reasonLabel(run({ status: "failed", reason: "system-prompt" }), "ko")).toBe(COPY_KO.reasons["system-prompt"]);
+  });
+});
+
+import { agenda, chooseMachines, dualTime, moveSchedule, scheduleInZone, watchSchedules, type SchedulePost } from "@t3tools/shared/rubatoAgenda";
+
+describe("machine-scoped agenda", () => {
+  it("only shows owners in a merged list and preserves the primary creation default", () => {
+    expect(chooseMachines(["Mac"], [], "Mac")).toMatchObject({showOwner:false,showPicker:false,createOn:"Mac"});
+    expect(chooseMachines(["Mac","VM"], ["VM"], "Mac")).toMatchObject({showOwner:false,showPicker:true,createOn:"VM"});
+    expect(chooseMachines(["Mac","VM"], ["VM","Mac"], "Mac")).toMatchObject({showOwner:true,createOn:"Mac"});
+  });
+  it("orders equal ids from different owners by actual instant", () => {
+    const rows=agenda([{environmentId:"Mac",tasks:[makeTask({nextRunAt:"2026-09-29T11:00:00+09:00"})]},
+      {environmentId:"VM",tasks:[makeTask({nextRunAt:"2026-09-29T01:00:00Z"})]}],now);
+    expect(rows.map(r=>r.environmentId)).toEqual(["VM","Mac"]);
+    expect(rows[0]!.key).not.toBe(rows[1]!.key);
+  });
+  it("converts a date and weekdays across midnight and shows both clocks",()=>{
+    const iso="2026-12-27T23:00:00Z";
+    expect(scheduleInZone({kind:"weekdays",days:[]},iso,"Asia/Seoul","UTC")).toEqual({time:"23:00",kind:"weekly",days:["sun","mon","tue","wed","thu"]});
+    expect(scheduleInZone({kind:"once",days:[]},iso,"Asia/Seoul","UTC")).toEqual({time:"23:00",date:"2026-12-27"});
+    const dual=dualTime(iso,"ko","UTC","Asia/Seoul");
+    expect(dual).toContain("08:00");expect(dual).toContain("23:00");
+  });
+  it("publishes a reachable schedule and marks the other unavailable, not empty",async()=>{
+    const updates:Record<string,unknown>={};
+    const stop=watchSchedules(["Mac","VM"],{async list(id){ if(id==="VM") throw new Error();return {revision:1}; },async revision(){return {revision:1}}},(id,value)=>{updates[id]=value},()=>true);
+    await Promise.resolve();stop();
+    expect(updates).toEqual({Mac:{revision:1},VM:null});
+  });
+  it("never activates a staged task when its source has not confirmed release",async()=>{
+    const calls:string[]=[];
+    const post:SchedulePost<string>=async<T,>(id:string,action:string)=>{
+      calls.push(`${id}/${action}`); if(action==="move-release") throw new Error("offline"); return {ticket:"ticket"} as T;
+    };
+    await expect(moveSchedule(post,"Mac","VM",makeTask({updatedAt:"old"}),{})).rejects.toThrow("offline");
+    expect(calls).toEqual(["VM/move-stage","Mac/move-release"]);
   });
 });

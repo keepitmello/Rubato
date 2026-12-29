@@ -66,7 +66,7 @@ export const COPY = {
   loading: "Loading scheduled tasks…",
   loadFailed: "Could not load scheduled tasks",
   noComputerTitle: "No computer connected",
-  noComputerDetail: "Connect a paired Mac to view and manage Rubato scheduled tasks.",
+  noComputerDetail: "Connect a paired machine to view and manage Rubato scheduled tasks.",
   emptyTitle: "No scheduled tasks",
   emptyDetail: "Create a task to start a Rubato session or send a companion message on a schedule.",
   filteredEmptyTitle: "No matching tasks",
@@ -75,7 +75,7 @@ export const COPY = {
   searchPlaceholder: "Search tasks…",
   clearSearch: "Clear search",
   schedulerOffTitle: "Scheduler is not running",
-  schedulerOffDetail: "Tasks will not run until the Rubato scheduler starts on this Mac.",
+  schedulerOffDetail: "Tasks will not run until the Rubato scheduler starts on this machine.",
   startScheduler: "Start scheduler",
   startingScheduler: "Starting…",
   schedulerStarted: "Scheduler started",
@@ -168,7 +168,7 @@ export const COPY = {
   hours: (n: number) => (n === 1 ? "1 hour" : `${n} hours`),
   segno: "Segno",
   companionNamed: (id: string) => `Companion ${id}`,
-  conversationLabel: (id: string) => `Conversation ${id.slice(0, 8)}`,
+  conversationLabel: (_id: string) => "Existing conversation",
   weekdaysShort: {
     mon: "Mon",
     tue: "Tue",
@@ -179,7 +179,7 @@ export const COPY = {
     sun: "Sun",
   } satisfies Record<Weekday, string>,
   reasons: {
-    sleep: "Mac was asleep",
+    sleep: "The device was asleep",
     "not-running": "Scheduler was not running",
     overlap: "Previous run was still going",
     "condition-unmet": "Condition not met",
@@ -236,7 +236,7 @@ export const COPY_KO: ScheduleCopy = {
   loading: "예약 작업을 불러오는 중…",
   loadFailed: "예약 작업을 불러올 수 없습니다",
   noComputerTitle: "연결된 컴퓨터가 없습니다",
-  noComputerDetail: "예약 작업을 보고 관리하려면 페어링된 Mac을 연결하세요.",
+  noComputerDetail: "예약 작업을 보고 관리하려면 페어링된 기기를 연결하세요.",
   emptyTitle: "예약 작업이 없습니다",
   emptyDetail: "정해진 시각에 새 Rubato 세션을 시작하거나 컴패니언에게 메시지를 보낼 수 있습니다.",
   filteredEmptyTitle: "조건에 맞는 작업이 없습니다",
@@ -245,7 +245,7 @@ export const COPY_KO: ScheduleCopy = {
   searchPlaceholder: "작업 검색…",
   clearSearch: "검색어 지우기",
   schedulerOffTitle: "스케줄러가 실행 중이 아닙니다",
-  schedulerOffDetail: "Mac에서 Rubato 스케줄러를 시작할 때까지 예약 작업이 실행되지 않습니다.",
+  schedulerOffDetail: "이 기기에서 Rubato 스케줄러를 시작할 때까지 예약 작업이 실행되지 않습니다.",
   startScheduler: "스케줄러 시작하기",
   startingScheduler: "시작 중…",
   schedulerStarted: "스케줄러를 시작했습니다",
@@ -338,7 +338,7 @@ export const COPY_KO: ScheduleCopy = {
   hours: (n: number) => `${n}시간`,
   segno: "세뇨",
   companionNamed: (id: string) => `컴패니언 ${id}`,
-  conversationLabel: (id: string) => `대화 ${id.slice(0, 8)}`,
+  conversationLabel: (_id: string) => "기존 대화",
   weekdaysShort: {
     mon: "월",
     tue: "화",
@@ -349,7 +349,7 @@ export const COPY_KO: ScheduleCopy = {
     sun: "일",
   },
   reasons: {
-    sleep: "Mac이 잠자기 상태였습니다",
+    sleep: "기기가 잠자기 상태였습니다",
     "not-running": "스케줄러가 실행 중이 아니었습니다",
     overlap: "이전 실행이 아직 진행 중이었습니다",
     "condition-unmet": "조건 미충족",
@@ -429,13 +429,13 @@ export function runStatusTone(run: Pick<ScheduleRun, "status" | "reason">): Stat
     case "failed":
       return "danger";
     case "skipped":
-      return "warning";
+      return "neutral";
   }
 }
 
 export function reasonLabel(reason: string | null, lang: ScheduleLang = "en"): string | null {
   if (!reason) return null;
-  return copyFor(lang).reasons[reason] ?? reason;
+  return copyFor(lang).reasons[reason] ?? null;
 }
 
 export function intervalPresetValue(form: Pick<TaskForm, "everyMinutes" | "everyHours">): string {
@@ -897,6 +897,13 @@ export function parseScheduledTask(raw: unknown): ScheduledTask | null {
   return {
     id: raw.id,
     name: raw.name,
+    ...(typeof raw.updatedAt === "string" ? {updatedAt:raw.updatedAt} : {}),
+    ...(typeof raw.targetTitle === "string" ? {targetTitle:raw.targetTitle} : {}),
+    ...(isRecord(raw.movedTo) && typeof raw.movedTo.ticket === "string" && typeof raw.movedTo.destination === "string"
+      ? {movedTo: {ticket:raw.movedTo.ticket, destination:raw.movedTo.destination}} : {}),
+    ...(isRecord(raw.systemPrompt) && typeof raw.systemPrompt.id === "string" ? {systemPrompt:{id:raw.systemPrompt.id}} :
+      isRecord(raw.systemPrompt) && typeof raw.systemPrompt.text === "string" ? {systemPrompt:{text:raw.systemPrompt.text,
+        ...(typeof raw.systemPrompt.label === "string" ? {label:raw.systemPrompt.label} : {})}} : {}),
     sendTo: strOrNull(raw.sendTo),
     cwd: strOrNull(raw.cwd),
     prompt: typeof raw.prompt === "string" ? raw.prompt : "",
@@ -931,6 +938,10 @@ export function parseTaskList(raw: unknown): TaskList {
   return {
     revision: typeof raw.revision === "number" && Number.isFinite(raw.revision) ? raw.revision : 0,
     scheduler: parseSchedulerState(raw.scheduler),
+    ...(typeof raw.timeZone === "string" ? {timeZone:raw.timeZone} : {}),
+    ...(typeof raw.now === "string" ? {now:raw.now} : {}),
+    ...(raw.moveVersion === 1 ? {moveVersion:1} : {}),
+    ...(Array.isArray(raw.targets) ? {targets:raw.targets.flatMap(t => isRecord(t) && typeof t.title === "string" && typeof t.sendTo === "string" ? [{title:t.title,sendTo:t.sendTo}] : [])} : {}),
     tasks,
     home: strOrNull(raw.home),
   };
