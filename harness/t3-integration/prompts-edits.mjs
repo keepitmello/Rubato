@@ -3,6 +3,7 @@
 export const promptsOverlays = [
   'apps/web/src/state/rubatoPrompts.ts',
   'apps/web/src/components/settings/RubatoPromptsSettings.tsx',
+  'apps/web/src/components/settings/RubatoPromptsSettings.test.tsx',
   'apps/web/src/routes/_chat.settings.prompts.tsx',
 ];
 

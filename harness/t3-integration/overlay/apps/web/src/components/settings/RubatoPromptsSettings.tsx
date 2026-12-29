@@ -123,7 +123,7 @@ export function RubatoPromptsSettingsPanel() {
     try {
       const updated = await rubatoPrompts.saveAgents(environmentId, nextText);
       setData(updated);
-      setAgentsDraft(updated.agents.text);
+      setAgentsDraft((current) => current === agentsDraft ? updated.agents.text : current);
       toastManager.add({
         type: "success",
         title: updated.agents.exists
@@ -153,7 +153,7 @@ export function RubatoPromptsSettingsPanel() {
     try {
       const updated = await rubatoPrompts.saveLead(environmentId, leadDraft);
       setData(updated);
-      setLeadDraft(updated.lead.text);
+      setLeadDraft((current) => current === leadDraft ? updated.lead.text : current);
       toastManager.add({
         type: "success",
         title: ko ? "리드 시스템 프롬프트를 저장했습니다" : "Saved lead system prompt",
@@ -172,7 +172,7 @@ export function RubatoPromptsSettingsPanel() {
     try {
       const updated = await rubatoPrompts.resetLead(environmentId);
       setData(updated);
-      setLeadDraft(updated.lead.text);
+      setLeadDraft((current) => current === leadDraft ? updated.lead.text : current);
       setShowDefault(false);
       toastManager.add({
         type: "success",
