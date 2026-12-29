@@ -2,6 +2,7 @@
 // Pure: the clock, the home folder and the summaries come in as arguments.
 import path from 'node:path';
 import { dayKey } from './scan.mjs';
+import { ARCHIVE_SUFFIX } from '../../../rubato-pi/src/context-notes/protocol.mjs';
 import { scoreFromRatios } from '../../../rubato-pi/src/speed-index.mjs';
 
 export const PERIODS = Object.freeze({ week: 7, month: 30, all: null });
@@ -234,7 +235,25 @@ export function writingLanguage(sessions) {
   return null;
 }
 
-function aggregatePeriod(sessions, speed, { days, now, toMs = now, home, language }) {
+// A rollover keeps the same session header in the active file and each numbered
+// segment. File-specific metrics and story lookups still use the physical files.
+function archiveCounts(summaries) {
+  const parts = new Set();
+  const turns = new Map();
+  for (const [name, summary] of Object.entries(summaries)) {
+    if (!summary || !/^\d{4,}\.jsonl$/.test(path.basename(name))) continue;
+    const dir = path.dirname(name);
+    if (!dir.endsWith(ARCHIVE_SUFFIX)) continue;
+    const owner = dir.slice(0, -ARCHIVE_SUFFIX.length) + '.jsonl';
+    const active = summaries[owner];
+    if (!active || active.start !== summary.start || active.cwd !== summary.cwd) continue;
+    parts.add(name);
+    turns.set(owner, (turns.get(owner) ?? 0) + summary.turns.length);
+  }
+  return { parts, turns };
+}
+
+function aggregatePeriod(sessions, speed, { days, now, toMs = now, home, language, archives }) {
   const endMs = Math.min(now, toMs);
   const endDay = dayKey(endMs);
   const fromMs = days ? startOfDay(addDays(endMs, -(days - 1))) : -Infinity;
@@ -274,12 +293,15 @@ function aggregatePeriod(sessions, speed, { days, now, toMs = now, home, languag
     const projectRow = projects.get(project.path) ?? { name: project.name, sessions: 0, turns: 0, tokens: 0, models: new Map() };
     let touched = false;
     if (s.start >= fromMs && s.start <= endMs) {
-      out.sessions += 1;
-      projectRow.sessions += 1;
-      touched = true;
-      if (s.turns.length > 0 && (!longest || s.turns.length > longest.turns)) {
-        longest = { turns: s.turns.length, seconds: Math.round((s.end - s.start) / 1000), at: new Date(s.start).toISOString(), ...meta };
+      if (!archives.parts.has(name)) {
+        out.sessions += 1;
+        projectRow.sessions += 1;
+        const turns = s.turns.length + (archives.turns.get(name) ?? 0);
+        if (turns > 0 && (!longest || turns > longest.turns)) {
+          longest = { turns, seconds: Math.round((s.end - s.start) / 1000), at: new Date(s.start).toISOString(), ...meta };
+        }
       }
+      touched = true;
       teams += s.teams.filter((at) => at >= fromMs && at <= endMs).length;
     }
     s.turns.forEach((at, index) => {
@@ -440,10 +462,11 @@ export function aggregateStats(summaries, speed, { now, home, offsets = {} }) {
   while (attendance[dayKey(cursor)]) { currentStreak += 1; cursor = addDays(cursor, -1); }
   const periods = {};
   const language = writingLanguage(sessions);
+  const archives = archiveCounts(summaries);
   for (const [name, days] of Object.entries(PERIODS)) {
     const offset = days ? Math.max(0, Math.floor(Number(offsets?.[name] ?? 0) || 0)) : 0;
     const toMs = offset > 0 ? endOfDay(addDays(now, -offset * days)) : now;
-    periods[name] = aggregatePeriod(sessions, speed, { days, now, toMs, home, language });
+    periods[name] = aggregatePeriod(sessions, speed, { days, now, toMs, home, language, archives });
   }
   return {
     generatedAt: new Date(now).toISOString(),

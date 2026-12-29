@@ -396,3 +396,40 @@ test('paired work-time exports exclude scratch sessions, merge overlap before mi
   assert.deepEqual(daily.slice(-2), [[dayKey(at(1, 0)), 59 * 60], [dayKey(NOW), 11 * 60]]);
   assert.equal((await request('work-time', { devices: [[[1, 0]]] })).status, 400);
 });
+
+test('automatic window archiving does not create extra sessions or shorten the longest conversation in Stats', async (t) => {
+  const { archiveSessionFile } = await import('../../pi-server/src/session-archive.mjs');
+  const agentDir = await mkdtemp(path.join(tmpdir(), 'rb-stats-rollover-'));
+  t.after(() => rm(agentDir, { recursive: true, force: true }));
+  const sessions = path.join(agentDir, 'sessions', '--project--');
+  await mkdir(sessions, { recursive: true });
+  const file = path.join(sessions, 'long.jsonl');
+  const rows = [header(at(1, 9), '/Users/me/work/app')];
+  let parentId = null;
+  const append = (type, data) => {
+    const id = `entry-${rows.length}`;
+    rows.push(line({ type, id, parentId, timestamp: iso(at(1, 9, rows.length)), ...data }));
+    parentId = id;
+    return id;
+  };
+  append('session_info', { name: 'Ongoing work' });
+  for (let i = 0; i < 15; i++) {
+    append('message', { message: { role: 'user', content: `Question ${i}` } });
+    append('message', { message: { role: 'assistant', model: 'local-test', content: [] } });
+    if (i < 14) {
+      const anchor = append('custom', { customType: 'rubato.window-prepare', data: {} });
+      append('compaction', { firstKeptEntryId: anchor, summary: 'Window' });
+    }
+  }
+  await writeFile(file, rows.join('\n') + '\n');
+  await writeFile(path.join(sessions, 'other.jsonl'), [header(at(1, 8), '/Users/me/work/app'), user(at(1, 8, 1), 'independent')].join('\n'));
+  const service = createStatsService({ agentDir, now: () => NOW, write: async () => ({ headline: 'H', story: 'S', model: 'stub' }) });
+  const metrics = async () => {
+    const { periods: { all: p } } = await service.handle('summary');
+    return { sessions: p.sessions, project: p.projects[0].sessions, longest: p.longestSession.turns, title: p.longestSession.title, turns: p.turns, calls: p.calls };
+  };
+  const before = await metrics();
+  assert.deepEqual(before, { sessions: 2, project: 2, longest: 15, title: 'Ongoing work', turns: 16, calls: 15 });
+  assert.equal(archiveSessionFile(file).archived, true);
+  assert.deepEqual(await metrics(), before);
+});
