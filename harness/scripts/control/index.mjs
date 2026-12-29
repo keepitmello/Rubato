@@ -3,11 +3,12 @@ import { doctor } from "./doctor.mjs";
 import { domains as config } from "./config.mjs";
 import { domains as connections } from "./connections.mjs";
 import { domains as desktop } from "./desktop.mjs";
+import { domains as images } from "./images.mjs";
 import { domains as services } from "./services.mjs";
 import { domains as workflow } from "./workflow.mjs";
 import { sessionPrompts } from "./session-prompts.mjs";
 
-const domains = { ...services, ...config, ...desktop, ...workflow, sessionPrompts, ...connections };
+const domains = { ...services, ...config, ...desktop, ...images, ...workflow, sessionPrompts, ...connections };
 
 export function catalog() {
   return Object.fromEntries(Object.entries(domains).map(([name, { description, operations }]) =>

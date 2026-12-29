@@ -1,23 +1,31 @@
 ---
 name: gpt-image-gen
-description: Read before creating or editing images with image_create or image_edit — covers tool choice, prompt structure, edit chains, and safety fallbacks.
+description: Read before creating or editing images with image_create or image_edit — covers model choice (GPT-Image-2.6 default vs Nano Banana 3), 4K/8K sizing, prompt structure, edit chains, and safety fallbacks.
 ---
 
-# GPT Image Generation
+# Image Generation (GPT-Image-2.6 & Nano Banana 3)
 
 How to write image prompts that come back right the first time, and how to fix them fast when they don't. Read this before your first image call.
 
-## Which tool
+## Which tool and model
 
-Both tools call the ChatGPT image service on the user's OpenAI ChatGPT login and save a PNG. Your prompt reaches the service exactly as written.
+Both `image_create` and `image_edit` support two model families via the `model` parameter and send your prompt unchanged (no hidden rewriter):
 
-- `image_create` makes a new image from text. It asks for Flare, the fast tier, which suits drafts, explorations and everyday images.
-- `image_edit` changes an image. It asks for Sunburst, the precise-editing tier. Pass `images` to edit or reference specific files. Omit `images` to keep editing the last image made in this session; the earlier requests of that chain ride along so the edit keeps their intent.
+- **`model: "gpt"` (default)**: Uses **GPT-Image-2.6** (`gpt-image-2.6-flare` for create, `gpt-image-2.6-sunburst` for edit) through the OpenAI Platform API whenever an OpenAI API key is configured. Supports custom resolutions up to **4K (`3840x2160`)**, `quality` up to `xhigh`/`max`, `complexity` (`low`/`medium`/`high`), native transparent PNGs, and `moderation: "low"` by default. If no OpenAI API key is configured (or API credits are exhausted), `model: "gpt"` automatically falls back to the user's ChatGPT Codex login (which caps size/quality at backend defaults). You can also request an explicit model ID (`gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`, `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`).
+- **`model: "nano-banana-3"`** (or `gemini-nano-banana-3`): Uses **Gemini Nano Banana 3** through the Gemini API (`v1beta/interactions`). Supports **`1K`, `2K` (default), `4K`, and `8K`** output via `size`, explicit `aspect_ratio` (`1:1`, `3:2`, `16:9`, `9:16`, etc.), native alpha transparency (`background: "transparent"`), visual thinking (`complexity` → `minimal`/`medium`/`high`), and Google Search grounding. Strong choice for 8K renders, real-world references, or when the user explicitly asks for Nano Banana.
 
-The backend decides the model, size and quality it actually uses; the requested values are hints. State the framing (portrait, wide, square) in the prompt as well.
+- `image_create` makes a new image from text.
+- `image_edit` changes an image. Pass `images` to edit or reference specific files. Omit `images` to keep editing the last image made in this session; the earlier requests of that chain ride along so the edit keeps their intent.
+
 Pass `background: "transparent"` on either tool when you need a native RGBA PNG cutout with no backdrop (hardware cutaways, isolated objects, icons that must sit cleanly on both light and dark canvases), and describe an isolated subject with crisp silhouette edges, zero text, and no floor shadow.
 
-A chain restarts whenever `image_create` runs or `image_edit` gets explicit `images`. If a tool says the ChatGPT login is missing, tell the user to run `/login` and choose OpenAI; there is no other credential path.
+A chain restarts whenever `image_create` runs or `image_edit` gets explicit `images`.
+
+### Credentials
+
+- Configure keys and the default model in **Settings › Models › Image generation**, or programmatically via `rubato_control` (`domain: "images"`, `operation: "save"` with `$env` / `$file` secret references).
+- **OpenAI API (GPT-Image-2.6, 4K, `moderation: "low"` default)**: Automatically reuses keys saved in Image settings, `auth.json` (`openai`), Voice settings, Memory settings, or `OPENAI_API_KEY`. Without an OpenAI API key, `model: "gpt"` falls back to the ChatGPT Codex OAuth login (`/login` → OpenAI).
+- **Gemini API (Nano Banana 3, 1K–8K, safety filters `off` by default)**: Uses keys saved in Image settings, `auth.json` (`google`), or `GEMINI_API_KEY`. Saving via Settings or `rubato_control` works across all threads including Antigravity (AGY) sessions without affecting the AGY subscription login.
 
 ## Prompt crafting
 

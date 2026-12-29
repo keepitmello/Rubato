@@ -24,6 +24,7 @@ import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
 import { RubatoAgentAllocationSection } from "./RubatoAgentAllocation";
 import { EffortDefaultRow, useEffortSettings } from "./RubatoEffortSettings";
+import { RubatoImageSettingsSection } from "./RubatoImageSettings";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { RubatoGroupedCard } from "./RubatoSettingsPatterns";
 import { RubatoTitleModelsSection } from "./RubatoTitleModels";
@@ -218,6 +219,8 @@ export function RubatoModelsPage() {
       <RubatoTitleModelsSection />
 
       <DefaultDreamSettings />
+
+      <RubatoImageSettingsSection />
 
       <SettingsSection
         id="rubato-other-models"

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveCodexImageModel } from "./codex.js";
+import { hasAnyImageCredential } from "./credentials.js";
 import { imageCreateTool, imageEditTool } from "./tool.js";
 const IMAGEGEN_BASE_DIR = dirname(fileURLToPath(import.meta.url));
 // Bun compile extracts imported file assets to a real path; Node dist keeps using the copied skill.
@@ -26,7 +26,7 @@ export function registerImageGenExtension(pi, baseDir = IMAGEGEN_BASE_DIR) {
     pi.registerTool(imageCreateTool);
     pi.registerTool(imageEditTool);
     pi.on("resources_discover", async (_event, ctx) => {
-        if (!resolveCodexImageModel(ctx.modelRegistry).ok)
+        if (!hasAnyImageCredential(ctx.modelRegistry, ctx.imagegenAuth))
             return undefined;
         const skillPath = await bundledSkillPath(baseDir);
         return skillPath === undefined ? undefined : { skillPaths: [skillPath] };

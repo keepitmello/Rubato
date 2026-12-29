@@ -5,6 +5,10 @@ import {
   readAllocation,
   writeAllocation,
 } from '../../../pi-runtime/features/session-link/agent-allocation.mjs';
+import {
+  imageGenSettingsStatus,
+  updateImageGenSettings,
+} from '../../../pi-runtime/features/media-tools/src/imagegen/credentials.js';
 import { clearDreamDefaults, dreamDefaultsPlan, readUserDreamConfig } from '../memory/dream-config.mjs';
 
 export function createModelsService({ allocationPath, connected, env = process.env } = {}) {
@@ -45,6 +49,12 @@ export function createModelsService({ allocationPath, connected, env = process.e
         if (adopting && targets.dream) clearDreamDefaults(dreamDocument, dreamEdits);
         writeAllocation(input, { ...options, defaultsTargets });
         return inspect().status;
+      }
+      if (action === 'images-status') {
+        return imageGenSettingsStatus({ env });
+      }
+      if (action === 'images-save') {
+        return updateImageGenSettings(input, { env });
       }
       const err = new Error(`Unknown models action: ${action}`);
       err.status = 404;

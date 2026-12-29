@@ -7,6 +7,16 @@ import test from "node:test";
 import { PRODUCT_MODEL_ORDER } from "../../../../packages/model-core/src/product-model-catalog.mjs";
 import { CHAIN_LIMIT, nextChain } from "./src/imagegen/chain.js";
 import { AUTH_MODEL_IDS, CODEX_PROVIDER, IMAGE_MODELS, imageEndpoint } from "./src/imagegen/codex.js";
+import {
+	hasAnyImageCredential,
+	imageGenSettingsStatus,
+	resolveDefaultImageModel,
+	resolveGeminiApiKey,
+	resolveOpenAiApiKey,
+	updateImageGenSettings,
+} from "./src/imagegen/credentials.js";
+import { GEMINI_API_REVISION, GEMINI_IMAGE_MODEL, GEMINI_INTERACTIONS_URL, GEMINI_SAFETY_OFF } from "./src/imagegen/gemini.js";
+import { OPENAI_IMAGE_MODELS, validateOpenAiSize } from "./src/imagegen/openai.js";
 import { displayPath, resolveTarget, sanitizeImageStem } from "./src/imagegen/paths.js";
 import { imageCreateTool, imageEditTool } from "./src/imagegen/tool.js";
 
@@ -37,20 +47,31 @@ function fakeRegistry({ oauth = true, baseUrl = "https://chatgpt.com/backend-api
 	};
 }
 
-function fixture(t, { reply = imageReply, ...registryOptions } = {}) {
+function fixture(t, { reply = imageReply, env = {}, authJson, configJson, ...registryOptions } = {}) {
 	const cwd = mkdtempSync(join(tmpdir(), "rubato-imagegen-"));
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const authPath = join(cwd, "auth.json");
+	const configPath = join(cwd, "imagegen.json");
+	const voiceConfigPath = join(cwd, "voice.json");
+	const memoryEnvPath = join(cwd, "memory.env");
+	if (authJson !== undefined) writeFileSync(authPath, JSON.stringify(authJson));
+	if (configJson !== undefined) writeFileSync(configPath, JSON.stringify(configJson));
 	const calls = [];
 	const realFetch = globalThis.fetch;
 	globalThis.fetch = async (url, init) => {
 		calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
-		return reply();
+		return reply(calls.length, url, init);
 	};
 	t.after(() => {
 		globalThis.fetch = realFetch;
 	});
 	const branch = [];
-	const ctx = { cwd, modelRegistry: fakeRegistry(registryOptions), sessionManager: { getBranch: () => branch } };
+	const ctx = {
+		cwd,
+		modelRegistry: fakeRegistry(registryOptions),
+		sessionManager: { getBranch: () => branch },
+		imagegenAuth: { env, authPath, configPath, voiceConfigPath, memoryEnvPath },
+	};
 	let callCount = 0;
 	const run = async (tool, params) => {
 		callCount += 1;
@@ -216,4 +237,189 @@ test("image output paths stay deterministic, PNG-only, and tool-call-id safe", (
 	assert.deepEqual(resolveTarget(cwd, "call", "artifacts/result"), { ok: true, path: join(cwd, "artifacts/result.png") });
 	assert.match(resolveTarget(cwd, "call", "artifacts/result.jpg").error, /must end in \.png/);
 	assert.equal(displayPath(cwd, join(cwd, "artifacts/result.png")), "artifacts/result.png");
+});
+
+test("default gpt model prefers OpenAI Platform API (GPT-Image-2.6, 4K, moderation=low) when an OpenAI API key is configured", async (t) => {
+	const { cwd, calls, run } = fixture(t, {
+		authJson: { openai: { type: "api_key", key: "sk-proj-test" } },
+		registered: false,
+	});
+	const created = await run(imageCreateTool, {
+		prompt: "studio product shot of a brass espresso machine",
+		size: "3840x2160",
+		quality: "max",
+		complexity: "high",
+		background: "transparent",
+		output_path: "out/espresso.png",
+	});
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].url, "https://api.openai.com/v1/images/generations");
+	assert.equal(calls[0].headers.Authorization, "Bearer sk-proj-test");
+	assert.deepEqual(calls[0].body, {
+		model: OPENAI_IMAGE_MODELS.create,
+		prompt: "studio product shot of a brass espresso machine",
+		n: 1,
+		output_format: "png",
+		moderation: "low",
+		size: "3840x2160",
+		quality: "max",
+		complexity: "high",
+		background: "transparent",
+	});
+	assert.equal(created.details.provider, "openai-api");
+	assert.equal(created.details.imageModel, OPENAI_IMAGE_MODELS.create);
+	assert.equal(created.details.moderation, "low");
+	assert.match(textOf(created), /gpt-image-2\.6-flare via OpenAI API/);
+	assert.equal(existsSync(join(cwd, "out/espresso.png")), true);
+
+	const edited = await run(imageEditTool, { prompt: "make the brass brushed titanium", quality: "xhigh", output_path: "out/espresso-ti.png" });
+	assert.equal(calls.length, 2);
+	assert.equal(calls[1].url, "https://api.openai.com/v1/images/edits");
+	assert.equal(calls[1].body.model, OPENAI_IMAGE_MODELS.edit);
+	assert.equal(calls[1].body.moderation, "low");
+	assert.equal(calls[1].body.quality, "xhigh");
+	assert.equal(edited.details.continued, true);
+});
+
+test("default gpt model falls back to ChatGPT Codex when OpenAI API credits are exhausted", async (t) => {
+	const { calls, run } = fixture(t, {
+		env: { OPENAI_API_KEY: "sk-empty" },
+		reply: (attempt) => (attempt === 1
+			? jsonReply(429, { error: { code: "credit_balance_exhausted", message: "No credits left" } })
+			: imageReply()),
+	});
+	const res = await run(imageCreateTool, { prompt: "neon alley", size: "3840x2160", quality: "max", output_path: "alley.png" });
+	assert.equal(calls.length, 2);
+	assert.equal(calls[0].url, "https://api.openai.com/v1/images/generations");
+	assert.equal(calls[1].url, "https://chatgpt.com/backend-api/codex/images/generations");
+	assert.equal(calls[1].body.model, IMAGE_MODELS.create);
+	assert.equal(calls[1].body.size, undefined);
+	assert.equal(calls[1].body.quality, "high");
+	assert.equal(res.details.provider, "openai-codex");
+	assert.match(textOf(res), /fell back to ChatGPT Codex/);
+});
+
+test("explicit gpt-image-2.6 model fails closed without an OpenAI API key", async (t) => {
+	const { calls, run } = fixture(t);
+	const res = await run(imageCreateTool, { model: "gpt-image-2.6-sunburst", prompt: "x", output_path: "no-key.png" });
+	assert.equal(res.details.reason, "missing_config");
+	assert.equal(calls.length, 0);
+});
+
+test("OpenAI custom size validation enforces multiples of 16 and 4K UHD pixel cap", () => {
+	assert.equal(validateOpenAiSize("3840x2160").ok, true);
+	assert.equal(validateOpenAiSize("2048x2048").ok, true);
+	assert.equal(validateOpenAiSize("3840x2161").ok, false);
+	assert.equal(validateOpenAiSize("4096x2160").ok, false);
+	assert.equal(validateOpenAiSize("3840x3840").ok, false);
+});
+
+test("nano-banana-3 routes to Gemini Interactions API with 1K-8K sizing, aspect ratio, alpha, and edit chain", async (t) => {
+	const geminiReply = () => jsonReply(200, {
+		steps: [{ type: "model_output", content: [{ type: "image", mime_type: "image/png", data: PNG_DATA }] }],
+	});
+	const { cwd, calls, run } = fixture(t, {
+		authJson: { google: { slots: [{ type: "api_key", key: "AIza-test-key" }] } },
+		registered: false,
+		reply: geminiReply,
+	});
+	const created = await run(imageCreateTool, {
+		model: "nano-banana-3",
+		prompt: "isometric cutaway of a mechanical watch",
+		size: "4K",
+		aspect_ratio: "16:9",
+		background: "transparent",
+		complexity: "high",
+		output_path: "watch.png",
+	});
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].url, GEMINI_INTERACTIONS_URL);
+	assert.equal(calls[0].headers["x-goog-api-key"], "AIza-test-key");
+	assert.equal(calls[0].headers["Api-Revision"], GEMINI_API_REVISION);
+	assert.deepEqual(calls[0].body, {
+		model: GEMINI_IMAGE_MODEL,
+		input: [{ type: "text", text: "isometric cutaway of a mechanical watch" }],
+		response_format: {
+			type: "image",
+			image_size: "4K",
+			mime_type: "image/png",
+			aspect_ratio: "16:9",
+			background: "transparent",
+		},
+		generation_config: { thinking_level: "high" },
+		safety_settings: GEMINI_SAFETY_OFF,
+	});
+	assert.equal(created.details.provider, "gemini-api");
+	assert.equal(created.details.imageModel, GEMINI_IMAGE_MODEL);
+	assert.match(textOf(created), /gemini-nano-banana-3 via Gemini API/);
+	assert.equal(existsSync(join(cwd, "watch.png")), true);
+
+	const edited = await run(imageEditTool, {
+		model: "gemini-nano-banana-3",
+		prompt: "add sapphire glass sheen",
+		size: "3840x2160",
+		output_path: "watch-2.png",
+	});
+	assert.equal(calls.length, 2);
+	assert.equal(calls[1].body.response_format.image_size, "4K");
+	assert.equal(calls[1].body.response_format.aspect_ratio, "16:9");
+	assert.equal(calls[1].body.input[1].type, "image");
+	assert.equal(calls[1].body.input[1].data, PNG_DATA);
+	assert.equal(edited.details.continued, true);
+});
+
+test("nano-banana-3 refuses without Gemini API key and maps safety blocks cleanly", async (t) => {
+	const missing = fixture(t, { registered: false });
+	const res = await missing.run(imageCreateTool, { model: "nano-banana-3", prompt: "x" });
+	assert.equal(res.details.reason, "missing_config");
+	assert.match(textOf(res), /Gemini API key/);
+	assert.equal(missing.calls.length, 0);
+
+	const blocked = fixture(t, {
+		configJson: { geminiApiKey: "AIza-from-config" },
+		registered: false,
+		reply: () => jsonReply(400, { error: { status: "INVALID_ARGUMENT", message: "Request blocked by SAFETY filters" } }),
+	});
+	const bres = await blocked.run(imageCreateTool, { model: "nano-banana-3", prompt: "x", output_path: "blocked.png" });
+	assert.equal(bres.details.reason, "moderation_blocked");
+});
+
+test("credential lookup checks auth.json, imagegen.json, and env; skill activates when any credential exists", (t) => {
+	const cwd = mkdtempSync(join(tmpdir(), "rubato-imagegen-cred-"));
+	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const authPath = join(cwd, "auth.json");
+	const configPath = join(cwd, "imagegen.json");
+	const voiceConfigPath = join(cwd, "voice.json");
+	const memoryEnvPath = join(cwd, "memory.env");
+	const emptyReg = fakeRegistry({ registered: false });
+	const opts = (env = {}) => ({ env, authPath, configPath, voiceConfigPath, memoryEnvPath });
+
+	assert.equal(hasAnyImageCredential(emptyReg, opts()), false);
+	assert.equal(resolveOpenAiApiKey(opts({ OPENAI_API_KEY: "sk-env" })).apiKey, "sk-env");
+	assert.equal(resolveGeminiApiKey(opts({ GEMINI_API_KEY: "AIza-env" })).apiKey, "AIza-env");
+	assert.equal(hasAnyImageCredential(emptyReg, opts({ GEMINI_API_KEY: "AIza-env" })), true);
+
+	writeFileSync(memoryEnvPath, 'OPENAI_API_KEY="sk-mem"\n');
+	assert.deepEqual(resolveOpenAiApiKey(opts()), { ok: true, apiKey: "sk-mem", source: "memory" });
+
+	writeFileSync(voiceConfigPath, JSON.stringify({ openaiApiKey: "sk-voice" }));
+	assert.deepEqual(resolveOpenAiApiKey(opts()), { ok: true, apiKey: "sk-voice", source: "voice" });
+
+	writeFileSync(authPath, JSON.stringify({ openai: { key: "sk-auth" }, google: { key: "AIza-auth" } }));
+	assert.deepEqual(resolveOpenAiApiKey(opts()), { ok: true, apiKey: "sk-auth", source: "auth" });
+	assert.deepEqual(resolveGeminiApiKey(opts()), { ok: true, apiKey: "AIza-auth", source: "auth" });
+
+	const saved = updateImageGenSettings({ defaultModel: "nano-banana-3", openaiApiKey: "sk-proj-12345678", geminiApiKey: "AIzaSy12345678" }, opts());
+	assert.equal(saved.defaultModel, "nano-banana-3");
+	assert.equal(saved.openaiApiKey.source, "settings");
+	assert.equal(saved.openaiApiKey.preview, "sk-p…5678");
+	assert.equal(saved.geminiApiKey.source, "settings");
+	assert.equal(saved.geminiApiKey.preview, "AIza…5678");
+	assert.equal(resolveDefaultImageModel(opts()), "nano-banana-3");
+	assert.equal(resolveOpenAiApiKey(opts()).apiKey, "sk-proj-12345678");
+
+	const cleared = updateImageGenSettings({ defaultModel: "gpt", openaiApiKey: null }, opts());
+	assert.equal(cleared.defaultModel, "gpt");
+	assert.equal(cleared.openaiApiKey.source, "auth");
+	assert.equal(imageGenSettingsStatus(opts()).geminiApiKey.source, "settings");
 });
