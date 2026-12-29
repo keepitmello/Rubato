@@ -41,6 +41,7 @@ export const settingsLayoutOverlays = [
   'apps/web/src/components/settings/RubatoAgentAllocation.logic.test.ts',
   'apps/web/src/state/rubatoImageSettings.ts',
   'apps/web/src/components/settings/RubatoImageSettings.tsx',
+  'apps/web/src/components/settings/RubatoImageSettings.test.tsx',
   'apps/web/src/components/settings/RubatoModelsPage.tsx',
   'apps/web/src/components/settings/RubatoWorkerModelCompare.tsx',
   'apps/web/src/routes/_chat.settings.models.tsx',

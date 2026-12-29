@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
 import {
@@ -32,18 +32,17 @@ export function RubatoImageSettingsSection() {
   const [openaiDraft, setOpenaiDraft] = useState("");
   const [geminiDraft, setGeminiDraft] = useState("");
 
-  const load = useCallback(async () => {
-    if (!environmentId) return;
-    try {
-      setStatus(await rubatoImageSettings.status(environmentId));
-    } catch (cause) {
-      console.error("[RubatoImageSettings] load failed:", cause);
-    }
-  }, [environmentId]);
-
+  const statusRevision = useRef(0);
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!environmentId) return;
+    const revision = statusRevision.current;
+    void rubatoImageSettings.status(environmentId).then((next) => {
+      if (revision === statusRevision.current) setStatus(next);
+    }).catch((cause: unknown) => {
+      console.error("[RubatoImageSettings] load failed:", cause);
+    });
+    return () => { statusRevision.current += 1; };
+  }, [environmentId]);
 
   const save = useCallback(
     async (patch: {
@@ -52,9 +51,13 @@ export function RubatoImageSettingsSection() {
       readonly geminiApiKey?: string | null;
     }) => {
       if (!environmentId) return;
+      const revision = statusRevision.current;
       setBusy(true);
       try {
         const next = await rubatoImageSettings.save(environmentId, patch);
+        if (revision !== statusRevision.current) return;
+        // The initial read can arrive after this newer acknowledgement.
+        statusRevision.current += 1;
         setStatus(next);
         if (patch.openaiApiKey !== undefined) setOpenaiDraft("");
         if (patch.geminiApiKey !== undefined) setGeminiDraft("");
