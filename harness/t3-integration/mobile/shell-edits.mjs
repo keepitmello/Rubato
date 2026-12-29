@@ -298,7 +298,8 @@ export const shellEdits = {
       '  // Rubato: Usage became the third tab; a phone with saved tabs gets it there once.\n  if (parsed.rubatoUsageTabPlaced !== true) Object.assign(preferences, placeUsageTab(preferences));\n  preferences.rubatoUsageTabPlaced = true;\n\n'],
   ],
   // T3's storage tests are about storage: the one-time Usage placement above has its own tests
-  // (usageTabPlacement.test.ts), so here it moves nothing and its flag is left out of the result.
+  // (usageTabPlacement.test.ts), so here it moves nothing. Existing preferences still record the
+  // migration on disk on the next write, including a write recovered from secure storage.
   'apps/mobile/src/lib/storage.test.ts': [
     ['const loadPreferences = Store.pipe(Effect.flatMap((store) => store.load));\n',
       'vi.mock("../features/rubato-shell/usageTabPlacement", () => ({ placeUsageTab: () => ({}) }));\n'
@@ -306,6 +307,10 @@ export const shellEdits = {
       + '  Effect.flatMap((store) => store.load),\n'
       + '  Effect.map(({ rubatoUsageTabPlaced: _placed, ...preferences }) => preferences),\n'
       + ');\n', 'replace'],
+    ['expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(expected);',
+      'expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ ...expected, rubatoUsageTabPlaced: true });', 'replace'],
+    ['expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 19 });',
+      'expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 19, rubatoUsageTabPlaced: true });', 'replace'],
   ],
   // The phone's floating tab picker draws its tabs natively, by name.
   'apps/mobile/modules/t3-native-controls/ios/T3SidebarTabBarView.swift': [

@@ -11,7 +11,11 @@
 //                    switch each on or off and order them, kept in the phone's preferences
 //                    (rubato-shell/usageLayout.ts, with its meaning shared with the desktop)
 
-export const mobileUsageOverlays = ['apps/mobile/src/features/rubato-shell/usageLayout.ts'];
+export const mobileUsageOverlays = [
+  'apps/mobile/src/features/rubato-shell/usageLayout.ts',
+  'apps/mobile/src/features/rubato-shell/usageFilter.ts',
+  'apps/mobile/src/features/rubato-shell/usageFilter.test.ts',
+];
 
 const FILE = 'apps/mobile/src/features/usage/UsageLimitsPooled.tsx';
 
@@ -61,26 +65,43 @@ export const mobileUsageEdits = {
   'apps/mobile/src/features/usage/providerColors.ts': [
     ['    muse: "#0866ff",\n', '    muse: "#0866ff",\n    gemini: "#4796e3",\n    deepseek: "#4d6bfe",\n', 'replace'],
   ],
-  // The phone's limits arrangement, kept with its other preferences.
+  // The phone's environment selection and limits arrangement.
   'apps/mobile/src/persistence/mobile-preferences.ts': [
     ['import * as Context from "effect/Context";\n',
       'import { parseUsageLayout } from "@t3tools/shared/rubatoUsageLayout";\n'],
     ["  readonly collapsedProjectGroups?: readonly string[];\n",
-      "  /** Rubato: the Usage page's provider order, folds and windows (rubato-shell/usageLayout.ts). */\n  readonly rubatoUsageLayout?: import(\"@t3tools/shared/rubatoUsageLayout\").UsageLayout;\n"],
+      "  readonly rubatoUsageEnvironmentIds?: readonly EnvironmentId[] | null;\n  /** Rubato: the Usage page's provider order, folds and windows (rubato-shell/usageLayout.ts). */\n  readonly rubatoUsageLayout?: import(\"@t3tools/shared/rubatoUsageLayout\").UsageLayout;\n"],
     ["    collapsedProjectGroups?: readonly string[];\n",
-      "    rubatoUsageLayout?: import(\"@t3tools/shared/rubatoUsageLayout\").UsageLayout;\n"],
+      "    rubatoUsageEnvironmentIds?: readonly EnvironmentId[] | null;\n    rubatoUsageLayout?: import(\"@t3tools/shared/rubatoUsageLayout\").UsageLayout;\n"],
+    ['const isThreadListFilters = Schema.is(ThreadListFilters);',
+      'const isUsageEnvironmentIds = Schema.is(Schema.NullOr(Schema.Array(EnvironmentId)));\n'],
     ["  if (Array.isArray(parsed.collapsedProjectGroups)) {",
-      "  const rubatoUsageLayout = parseUsageLayout(parsed.rubatoUsageLayout);\n  if (rubatoUsageLayout) preferences.rubatoUsageLayout = rubatoUsageLayout;\n"],
+      `  if (isUsageEnvironmentIds(parsed.rubatoUsageEnvironmentIds)) {
+    preferences.rubatoUsageEnvironmentIds = parsed.rubatoUsageEnvironmentIds;
+  }
+  const rubatoUsageLayout = parseUsageLayout(parsed.rubatoUsageLayout);
+  if (rubatoUsageLayout) preferences.rubatoUsageLayout = rubatoUsageLayout;
+`],
+  ],
+  'apps/mobile/src/features/usage/UsageRouteScreen.tsx': [
+    ['import { EnvironmentId } from "@t3tools/contracts/baseSchemas";',
+      'import { useUsageEnvironmentFilter } from "../rubato-shell/usageFilter";', 'replace'],
+    ['  return (\n    <UsageScreen\n',
+      '  const filter = useUsageEnvironmentFilter();\n  if (!filter) return null;\n  return (\n    <UsageScreen\n      filter={filter}\n', 'replace'],
+    ['  readonly tabParam: string | undefined;\n',
+      '  readonly filter: NonNullable<ReturnType<typeof useUsageEnvironmentFilter>>;\n'],
+    ['  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =\n    useState<ReadonlySet<EnvironmentId> | null>(null);',
+      '  const { selectedEnvironmentIds, setSelectedEnvironmentIds } = props.filter;', 'replace'],
   ],
   [FILE]: [
     ["import { SymbolView } from \"../../components/ui/AppSymbol\";\n",
-      "import { Menu } from \"../../components/ui/Menu\";\nimport { ThemedSwitch } from \"../../components/ui/ThemedSwitch\";\nimport { useRubatoUsageLayout } from \"../rubato-shell/usageLayout\";\nimport { MobileUsageWeightPicker, useRubatoUsageAccountPrefs } from \"../rubato-shell/usageWeights\";\n"],
+      "import { Menu } from \"../../components/ui/Menu\";\nimport { ThemedSwitch } from \"../../components/ui/ThemedSwitch\";\nimport { showUsageNotice } from \"../rubato-shell/usageFilter\";\nimport { useRubatoUsageLayout } from \"../rubato-shell/usageLayout\";\nimport { MobileUsageWeightPicker, useRubatoUsageAccountPrefs } from \"../rubato-shell/usageWeights\";\n"],
     ["  collectLimitPools,\n  displayLimitWindows,\n  paceRemainingPercent,",
       "  collectLimitPools,\n  paceRemainingPercent,", 'replace'],
     ["  const pools = collectLimitPools(collectLimitAccounts(selected), now);",
       "  // Rubato: show the same windows as the desktop, with manual weights and custom names.\n  const layout = useRubatoUsageLayout();\n  const accountPrefs = useRubatoUsageAccountPrefs();\n  // The provider whose windows are being switched and ordered, if any.\n  const [editingDriver, setEditingDriver] = useState<string | null>(null);\n  const pools = layout.arrange(\n    accountPrefs\n      .applyPools(\n        collectLimitPools(accountPrefs.applyAccounts(collectLimitAccounts(selected)), now),\n        now,\n      )\n      .filter((pool) => layout.keepsPool(pool)),\n  );", 'replace'],
     ["  const notices = collectLimitNotices(selected, m);",
-      "  // Rubato: hide expired/refused Cursor token warnings from the limits summary.\n  const notices = collectLimitNotices(selected, m).filter((notice) => !/^(?:.+ · )?Cursor:/i.test(notice));", 'replace'],
+      "  const notices = collectLimitNotices(selected, m).filter(showUsageNotice);", 'replace'],
     [`  const segmentWidth = barWidth / Math.max(pool.columns.length, 1);
   const inlineLabels = wide && segmentWidth >= 96;
   const inlineReset = wide && segmentWidth >= 150;
