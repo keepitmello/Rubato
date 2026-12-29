@@ -14,6 +14,7 @@ import { createAppThreadStore, finalTextOf, textOf } from './app-threads.mjs';
 import { SessionClient } from './client.mjs';
 import { FOLLOW_PREVIEW_CHARS, createFollower, writeFollowReport } from './companion-follow.mjs';
 import { externalNotice } from './external-follow.mjs';
+import { remoteLeads } from './remote-leads.mjs';
 import { defaultAgyThinkingLevel, scheduledAgy } from './scheduled-agy.mjs';
 import { launchProductModel, productCatalogAliases } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { readSessionMetadata } from './session-metadata.mjs';
@@ -729,7 +730,7 @@ export function leadAllocationLine({ usage = null, env = process.env } = {}) {
   return [formatSeatPicks(allocation, TOOL_SEATS.session_create, pools), formatRules(allocation)].filter(Boolean).join(' | ');
 }
 
-export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPollMs = 2000, readQuota = defaultReadQuotaLine,
+export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPollMs = 2000, readQuota = defaultReadQuotaLine, peerBridge,
   readAllocationLine = () => leadAllocationLine({ usage: readQuota.lastUsage?.() ?? null }), appThreads: defaultAppThreads } = {}) {
   const externalLead = new AsyncLocalStorage();
   let bound;
@@ -1263,7 +1264,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
           : [])]
           .some((value) => String(value ?? '').toLowerCase().includes(needle))));
       const live = (item) => item.runtimeId !== null && item.runtimeId !== undefined;
-      const appList = (await need().appThreads?.list({ cwd, query })) ?? [];
+      const appList = [...((await need().appThreads?.list({ cwd, query })) ?? []), ...await need().remote.list(cwds, needle, max)];
       const piIds = new Set(matches.map((item) => item.sessionId));
       const combined = [
         ...matches.map((item, index) => ({ kind: 'pi', item, isLive: live(item), updatedAt: item.modifiedAt ?? 0, index })),
@@ -1332,6 +1333,10 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       const wantImage = includeImage === true;
       const imgIndex = imageIndex ?? 0;
       const { inspector } = need();
+      if (need().remote.has(sessionId)) {
+        if (shown !== 'messages' || wantImage) throw fail('unavailable', 'Peer threads expose text messages only');
+        return need().remote.read(sessionId, { count, chars, entryId, beforeEntryId, offset, tools });
+      }
 
       if (isAgentId(sessionId)) {
         const found = await inspector.agent(sessionId);
@@ -1577,15 +1582,19 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       try {
         for (const target of targets) {
           const rawId = requireId(target?.sessionId, 'targets[].sessionId');
-          const id = (await describe(rawId)).sessionId;
-          const current = await snapshot(id, seen, listeners, asked);
+          const remote = need().remote;
+          const id = remote.has(rawId) ? rawId : (await describe(rawId)).sessionId;
+          const poll = remote.has(id)
+            ? () => remote.snapshot(id, timeout ? stop.signal : signal)
+            : () => snapshot(id, seen, listeners, asked);
+          const current = await poll();
           // Without a cursor the caller has seen nothing since it sent: a pending question
           // wakes at once, and so does the answer of a target that already finished. Only
           // a running target's latest answer counts as seen, so the wait is for its next one.
           const base = target.afterCursor === undefined
             ? { ...decodeCursor(cursorOf(current)), waiting: false, ui: [], ...(BUSY.has(current.status) ? {} : { final: null }) }
             : decodeCursor(requireId(target.afterCursor, 'afterCursor'));
-          watched.push({ id, base, baseCursor: encodeCursor(base), current });
+          watched.push({ id, base, baseCursor: encodeCursor(base), current, poll });
         }
         const judge = ({ id, base, current }) => {
           if ((current.status === 'waiting' && !base.waiting) || current.ui.some((request) => !base.ui?.includes(request)))
@@ -1601,9 +1610,11 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
           let timer;
           await Promise.race([ended, new Promise((resolve) => { timer = setTimeout(resolve, Math.min(pollMs, Math.max(0, deadline - now()))); })]);
           clearTimeout(timer);
-          if (!bound) break;
-          for (const item of watched) item.current = await snapshot(item.id, seen, listeners, asked);
+          if (!bound || stop.signal.aborted) break;
+          for (const item of watched) item.current = await item.poll();
         }
+      } catch (error) {
+        if (!stop.signal.aborted || error.name !== 'AbortError') throw error;
       } finally {
         waiters.delete(waiter);
         clearTimeout(budget);
@@ -1633,6 +1644,14 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       const id = messageIdOf(messageId);
       if (from === to) throw fail('self_send', 'A conversation cannot send a message to itself');
       const origin = await sender(from);
+      if (need().remote.has(to)) {
+        const release = admit(from, to, text);
+        try {
+          const sent = await need().remote.send(to, text);
+          return { ...sent, cursor: cursorOf({ status: 'running', ui: [] }) };
+        }
+        catch (error) { release(); throw error; }
+      }
       const targetDesc = await describe(to);
       const targetId = targetDesc.sessionId;
       if (from === targetId || origin.sessionId === targetId)
@@ -1713,11 +1732,12 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
      * runtime before its first message, so the first turn already runs on them. The model clamps
      * an unsupported level to its nearest one; the answer reports what took effect.
      */
-    async create({ from, cwd, title, text, model, thinking, tier, role, goal, fresh } = {}) {
+    async create({ from, cwd, title, text, model, thinking, tier, role, goal, fresh, local, localModelError } = {}) {
       requireId(from, 'from'); requireText(text);
       if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw fail('invalid', 'cwd must be an absolute path');
       if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.length > 512)) throw fail('invalid', 'title must be a non-empty string of at most 512 characters');
-      if (model !== undefined && (typeof model !== 'string' || !/^[^/\s]+\/\S+$/.test(model))) throw fail('invalid', 'model must be "provider/model-id"');
+      if (model !== undefined && (typeof model !== 'string' || !/^\S+$/.test(model))) throw fail('invalid', 'model must be "provider/model-id"');
+      if (local !== undefined && typeof local !== 'boolean') throw fail('invalid', 'local must be a boolean');
       if (thinking !== undefined && !EFFORT_LEVELS.includes(thinking)) throw fail('invalid', `thinking must be one of ${EFFORT_LEVELS.join(', ')}`);
       if (tier !== undefined && !WORKER_TIERS.includes(tier)) throw fail('invalid', `tier must be one of ${WORKER_TIERS.join(', ')}`);
       if (goal !== undefined && typeof goal !== 'boolean') throw fail('invalid', 'goal must be a boolean');
@@ -1726,13 +1746,20 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       if (role !== undefined && !origin.companion) throw fail('not_companion', 'Only a companion conversation can select a lead role');
       if (goal === true && !origin.companion) throw fail('not_companion', 'Only a companion conversation can start a lead with a goal');
       if (fresh === true && !origin.companion) throw fail('not_companion', 'Only a companion conversation can pass fresh');
-      if (model === undefined && (tier !== undefined || origin.companion === true)) {
+      const remote = need().remote;
+      const target = local === true ? undefined : await remote.target(cwd);
+      if (!target && localModelError) throw fail('invalid', localModelError);
+      if (!target && model !== undefined && !/^[^/\s]+\/\S+$/.test(model)) throw fail('invalid', 'model must be "provider/model-id"');
+      let models = model === undefined ? [] : [model];
+      if (model === undefined && (target || tier !== undefined || origin.companion === true)) {
         try {
           const seatId = (tier ?? 'main') === 'light' ? 'leadLight' : 'leadMain';
           const { allocation } = readAllocation({ env: need().env });
           const usage = readQuota.lastUsage?.() ?? null;
           const pools = usage ? leadPoolStates(usage) : [];
-          const pick = resolveSeatCandidates({ seatId, allocation, pools })[0];
+          const candidates = resolveSeatCandidates({ seatId, allocation, pools });
+          models = candidates.map(c => c.model);
+          const [pick] = candidates;
           if (pick) {
             model = pick.model;
             if (thinking === undefined && pick.effort && EFFORT_LEVELS.includes(pick.effort)) {
@@ -1743,6 +1770,18 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       }
       if (model !== undefined && /^rubato-companion-acp(?:[-/]|$)/i.test(model)) {
         throw fail('invalid', `model "${model}" is a companion-only internal route and cannot be used for a new conversation; pass an Antigravity alias such as agy/gemini-4-neon or agy/gemini-helium instead`);
+      }
+      if (target) {
+        const release = admit(from, `create:${cwd}`, text, { inbound: false });
+        try {
+          const created = await remote.create(target, { from, cwd, title, text, models, goal, role, companionId: origin.companionId });
+          received(from, created.sessionId, text);
+          return created;
+        } catch (error) {
+          release();
+          throw fail(error.code === 'unavailable' ? 'unavailable' : 'invalid',
+            `Could not start on ${target.machine}: ${error.message}. Pass local: true to run on this machine instead.`);
+        }
       }
       let agy;
       if (model !== undefined) {
@@ -1896,6 +1935,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
      */
     async stop({ from, sessionId } = {}) {
       manageable(from, sessionId, 'stop');
+      if (need().remote.has(sessionId)) return need().remote.stop(sessionId);
       const described = await describe(sessionId);
       const targetId = described.sessionId;
       if (from === targetId) throw fail('self', 'A conversation cannot stop itself');
@@ -2079,7 +2119,8 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
           return run;
         };
       }
-      bound = { host, sessionsDir, socketPath, serverId, onError, inspector, appThreads, env: runtimeEnv };
+      const remote = remoteLeads({ agentDir, env: runtimeEnv, now, peerBridge, slicePagedText });
+      bound = { host, sessionsDir, socketPath, serverId, onError, inspector, appThreads, env: runtimeEnv, remote };
       bound.follower = createCompanionFollower({ store: followStore, onError });
       bound.externalFollower = createCompanionFollower({ store: externalFollowStore, onError, external: true });
       bound.followers = new Map(Object.entries(followStores ?? {}).map(([id, store]) =>

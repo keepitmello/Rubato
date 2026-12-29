@@ -299,7 +299,7 @@ test("session_cache_warming passes only what was asked and says whether warming 
 
 const refused = (code, message) => Object.assign(new Error(message), { code });
 
-test("session_create picks the model by full or bare id and passes the effort; a wrong model never reaches the engine", async () => {
+test("session_create picks the model by full or bare id and passes the effort; a wrong forced-local model never reaches the engine", async () => {
   const { link, calls } = fakeLink({
     create: (args) => ({ sessionId: "01new", title: "New", cwd: args.cwd, status: "running",
       ...(args.model || args.thinking ? { model: args.model ?? "anthropic/claude-opus-5-5", thinking: args.thinking ?? null } : {}) }),
@@ -325,9 +325,9 @@ test("session_create picks the model by full or bare id and passes the effort; a
   assert.deepEqual(calls.at(-1).args, { from: SELF, cwd: "/work/lead", text: "go3", thinking: "low" }, "effort alone keeps the default model");
 
   const before = calls.length;
-  await assert.rejects(execute(pi, "session_create", { text: "x", model: "shared" }, withModels), /several providers; pass one of: anthropic\/shared, cursor\/shared/);
+  await assert.rejects(execute(pi, "session_create", { local: true, text: "x", model: "shared" }, withModels), /several providers; pass one of: anthropic\/shared, cursor\/shared/);
   await assert.rejects(
-    execute(pi, "session_create", { text: "x", model: "gpt-9" }, withModels),
+    execute(pi, "session_create", { local: true, text: "x", model: "gpt-9" }, withModels),
     (error) => {
       assert.match(error.message, /not available .*Available: anthropic\/claude-opus-5-5, anthropic\/shared, cursor\/shared, cursor\/grok-4\.7-high-fast\./);
       assert.doesNotMatch(error.message, /rubato-companion-acp-roo/);
@@ -340,7 +340,7 @@ test("session_create picks the model by full or bare id and passes the effort; a
     /companion-only internal route.*agy\/gemini-4-neon/,
   );
   await assert.rejects(
-    execute(pi, "session_create", { text: "x", model: "gemini-4-neon-medium" }, withModels),
+    execute(pi, "session_create", { local: true, text: "x", model: "gemini-4-neon-medium" }, withModels),
     (error) => {
       assert.match(error.message, /not available/);
       assert.doesNotMatch(error.message, /rubato-companion-acp-roo/);
@@ -899,6 +899,25 @@ test("the companion gets every conversation tool except waiting, plus its hands 
   for (const tool of companion) {
     assert.equal(tool.exposure, COMPANION_DIRECT_SESSION_TOOLS.includes(tool.name) ? "direct" : undefined,
       `${tool.name} exposure matches the companion direct-vs-search split`);
+  }
+});
+
+test("ordinary and companion session_create forward local through Pi and ACP MCP", async () => {
+  for (const companion of [false, true]) {
+    const { link, calls } = fakeLink({ create: args => ({ ...args, sessionId: "new", status: "running" }) });
+    const pi = fakePi();
+    createSessionLinkFactories({ sessionLink: link, companion })[0].factory(pi);
+    const schema = pi.tools.get("session_create").parameters;
+    assert.equal(schema.properties.local.type, "boolean");
+    assert.ok(!schema.required.includes("local"));
+    await execute(pi, "session_create", { text: "Mac", local: true });
+    assert.equal(calls.at(-1).args.local, true);
+    const mcp = createSessionMcpTools({ listTools: () => [...pi.tools.values()],
+      executeTool: (name, args) => execute(pi, name, args), alwaysLoad: ["session_create"], deferredInvoker: true });
+    assert.deepEqual(mcp.list().find(t => t.name === "session_create").inputSchema.properties.local, schema.properties.local);
+    await mcp.call("session_create", { text: "Mac via ACP", local: true });
+    assert.equal(calls.at(-1).args.text, "Mac via ACP");
+    assert.equal(calls.at(-1).args.local, true);
   }
 });
 

@@ -94,6 +94,7 @@ function formatSessionList(result) {
       s.companion ? `companion ${s.companion}` : null,
       s.status || null,
       s.model || null,
+      s.machine || null,
       s.cwd || null,
       Number.isFinite(s.messageCount) ? `${s.messageCount} msgs` : null,
       formatCache(s.cache) || null,
@@ -129,6 +130,7 @@ function formatSessionRead(result) {
   const kind = result.agent ? "Agent" : "Session";
   const headParts = [
     `${kind}: ${s.title ? `"${s.title}" ` : ""}(${s.sessionId ?? s.id ?? "?"})`,
+    s.machine || null,
     s.status || null,
     s.model || null,
     s.cwd || null,
@@ -621,18 +623,19 @@ function sessionTools(getLink, { companion, externalBridge }) {
         required: ["text"],
         properties: {
           text: { type: "string", minLength: 1, description: `The first message for the new conversation, at most ${TEXT_CHARS} characters.` },
-          ...(companion ? { goal: { type: "boolean", description: "Start the lead with a goal (default false): its first message is the objective, and Rubato keeps starting the lead's next turn whenever one ends, until the lead itself calls the goal complete or blocked. " +
+          ...(companion ? { goal: { type: "boolean", description: "Start the lead with a goal (default false): its first message is the objective. Rubato restarts local turns until completion or blockage; a peer gets autonomous completion instructions in the brief. " +
             "Use it for work that must run to the end by itself; leave it off for a short question or a read-only check, where the lead's one answer is the whole job. You are told when the goal completes, blocks, or the turn is stopped." } } : {}),
-          ...(companion ? { role: { type: "string", pattern: "^[a-z][a-z0-9-]{0,47}$", description: "Name of a lead role in your home (prompt/lead-roles/<name>.md). Its instructions join the lead's system prompt for the life of this conversation; text is just the first task." } } : {}),
+          ...(companion ? { role: { type: "string", pattern: "^[a-z][a-z0-9-]{0,47}$", description: "Name of a lead role in your home (prompt/lead-roles/<name>.md). Its instructions join the local lead's system prompt or precede the task in a peer's brief." } } : {}),
           ...(companion ? { fresh: { type: "boolean", description: "Start a new lead immediately without pausing to list running or cache-warm leads already in that folder. Use for a clearly separate topic. Default false." } } : {}),
           cwd: { type: "string", minLength: 1, description: "Folder for the new conversation; defaults to this conversation's folder." },
+          local: { type: "boolean", description: "Run on this machine instead of the folder's preferred work location. Default false. Peer completion wakes the caller." },
           title: { type: "string", minLength: 1, description: "Optional title for the new conversation." },
           tier: { type: "string", enum: ["main", "light"], description: "Seat slot in Settings › Models › Agent allocation (Lead main / Lead light). Pick a model from the pool in Skill(model-guide) when the task or notes call for one, or omit model and pass tier ('main' default, or 'light' for well-scoped execution and checks) to let Rubato pick from the pool. Ignored when an explicit model is passed." },
           model: { type: "string", minLength: 1, description: "Optional explicit model override, as provider/model-id (anthropic/claude-opus-5-6) or just the model id " +
             "(claude-opus-5-6). Official Antigravity uses agy/gemini-4-neon or agy/gemini-helium for the primary account, and agy/sub/gemini-4-neon or agy/sub2/gemini-4-neon for secondary accounts " +
             "(explicit rubato-agy-cli/ and rubato-agy-profile/ routes also work). " +
-            "Omit to auto-pick from Settings › Models via tier (or the user's default). An unavailable model is refused with the list of available ones." },
-          effort: { type: "string", enum: [...EFFORT_LEVELS], description: "Optional thinking effort override. Omit to follow the chosen seat's default. " +
+            "Omit to auto-pick from Settings › Models via tier (or the user's default). An unavailable model is refused locally; a peer can substitute its own model." },
+          effort: { type: "string", enum: [...EFFORT_LEVELS], description: "Optional local thinking effort override. Peers use their own settings. " +
             "A level the model does not support drops to its nearest one; the result says which took effect." },
         },
       },
@@ -640,11 +643,23 @@ function sessionTools(getLink, { companion, externalBridge }) {
         const base = toolCwd(ctx);
         const cwd = params.cwd === undefined ? base : isAbsolute(params.cwd) || !base ? params.cwd : resolve(base, params.cwd);
         if (!cwd) throw new Error("session_create needs a folder: pass cwd");
-        const model = params.model === undefined ? undefined : resolveModel(params.model, ctx);
+        // A peer may offer a model this machine doesn't. Keep the local refusal
+        // until the engine has chosen the checkout, including across ACP RPC.
+        let model, localModelError;
+        if (params.model !== undefined) {
+          try { model = resolveModel(params.model, ctx); }
+          catch (error) {
+            if (params.local === true || COMPANION_INTERNAL_ROUTE.test(params.model.trim())) throw error;
+            model = params.model.trim();
+            localModelError = error.message;
+          }
+        }
         const from = ownSessionId(ctx);
         const result = await untilAborted(() => link().create({
           from,
           cwd,
+          ...(params.local === undefined ? {} : { local: params.local }),
+          ...(localModelError ? { localModelError } : {}),
           ...(params.title === undefined ? {} : { title: params.title }),
           text: params.text,
           ...(companion && params.role !== undefined ? { role: params.role } : {}),
@@ -659,7 +674,7 @@ function sessionTools(getLink, { companion, externalBridge }) {
         const quota = typeof result.quota === "string" && result.quota ? `\nQuota: ${result.quota}` : "";
         const allocation = typeof result.allocation === "string" && result.allocation ? `\nAllocation now: ${result.allocation}` : "";
         return {
-          content: [text(`Created "${result.title}" (${result.sessionId}) in ${result.cwd}; it is ${result.status}.${runs}${quota}${allocation}`)],
+          content: [text(`Created "${result.title}" (${result.sessionId}) in ${result.cwd}${result.machine ? ` on ${result.machine}` : ""}; it is ${result.status}.${runs}${quota}${allocation}`)],
           details: result,
         };
       },
@@ -747,7 +762,9 @@ function sessionTools(getLink, { companion, externalBridge }) {
         const from = ownSessionId(ctx);
         const result = await untilAborted(() => link().stop({ from, sessionId: params.sessionId }), signal);
         const unread = result.unread?.length ? ` ${result.unread.length} queued message${result.unread.length === 1 ? "" : "s"} it never read came back in unread.` : "";
-        const lead = result.stopped
+        const lead = result.status === "cancel_requested"
+          ? `Requested a stop for "${result.title}" (${result.sessionId}).`
+          : result.stopped
           ? `Stopped "${result.title}" (${result.sessionId}); it is ${result.status}.${unread}`
           : `"${result.title}" (${result.sessionId}) was not running (${result.status}); nothing was stopped.`;
         const unreadLines = result.unread?.length

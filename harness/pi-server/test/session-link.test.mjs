@@ -23,6 +23,7 @@ import { companionEnv, companionProfile } from '../../companion/registry.mjs';
 import { markRead, readPresence, recordDelivery } from '../../companion/presentations.mjs';
 import { buildSessionMessage, parseDelivery, projectWakes } from '../../pi-runtime/features/session-link/message.mjs';
 import { installDispatchReminder } from '../../pi-runtime/features/companion-home/dispatch-reminder.mjs';
+import { createSessionTools } from '../../pi-runtime/features/session-link/tools.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/rpc.mjs', import.meta.url));
 const until = async (predicate, message = 'Condition did not settle') => {
@@ -31,12 +32,12 @@ const until = async (predicate, message = 'Condition did not settle') => {
 };
 const keys = (value) => Object.keys(value).sort();
 
-async function setup(t, { now, startDelayMs = 0, readQuota = async () => '', readAllocationLine = () => '', profile = {} } = {}) {
+async function setup(t, { now, startDelayMs = 0, readQuota = async () => '', readAllocationLine = () => '', profile = {}, peerBridge } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'rb-link-')));
   const sessionsDir = path.join(root, 'sessions');
   const socketPath = path.join(root, 'pi.sock');
   const errors = [];
-  const link = createSessionLink({ pollMs: 20, followPollMs: 20, now, readQuota, readAllocationLine });
+  const link = createSessionLink({ pollMs: 20, followPollMs: 20, now, readQuota, readAllocationLine, peerBridge });
   const service = await startSessionServer({ socketPath, sessionsDir, idleMs: 5000, pollMs: 50, sessionLink: link,
     workerFactory: (metadata) => {
       const worker = new RpcWorker(metadata, { cliPath: fixture });
@@ -50,7 +51,7 @@ async function setup(t, { now, startDelayMs = 0, readQuota = async () => '', rea
     leadMain: { models: [{ model: 'fixture/deep', effort: 'high' }] },
   } }));
   link.bind({ host: service.host, sessionsDir, socketPath, serverId: service.serverId,
-    env: { ...process.env, ...profile, RUBATO_AGENT_ALLOCATION_CONFIG: allocation,
+    env: { ...process.env, RUBATO_T3_BRIDGE_PATH: path.join(root, 'bridge.json'), ...profile, RUBATO_AGENT_ALLOCATION_CONFIG: allocation,
       get RUBATO_COMPANIONS_FILE() { return process.env.RUBATO_COMPANIONS_FILE; } } });
   const clients = [];
   t.after(async () => {
@@ -74,6 +75,127 @@ async function setup(t, { now, startDelayMs = 0, readQuota = async () => '', rea
 }
 
 const stamp = () => new Date().toISOString();
+
+async function peerSetup(t) {
+  const calls = [];
+  const local = { environmentId: 'here', projectId: 'local' };
+  const preferred = { environmentId: 'there', projectId: 'remote' };
+  const peer = { environmentId: preferred.environmentId, label: 'oci-rubato', canDelegate: true, status: 'reachable',
+    providers: [{ providerInstanceId: 'other', models: ['fixture/deep'] },
+      { providerInstanceId: 'rubato', models: ['provider/default', 'fixture/deep', 'agy/agy-rubato-lead/gemini-4-neon'] }] };
+  const location = { members: [local, preferred], preferred };
+  const directory = { primaryEnvironmentId: local.environmentId, environments: [peer], projects: [], workLocations: [location] };
+  const results = { projects: directory, delegate: { taskId: 'first', remoteChild: { ...preferred, threadId: 'thread' }, status: 'running' },
+    status: { status: 'running' }, read_thread: { items: [{ itemId: 'reply', type: 'assistant_message', text: 'Verified.' }] },
+    send_thread: { taskId: 'second', delivery: 'started', status: 'running', messageId: 'sent' }, cancel: { status: 'cancel_requested' } };
+  const peerBridge = async (action, body) => {
+    calls.push({ action, body });
+    return { ok: true, data: results[action] };
+  };
+  const env = await setup(t, { peerBridge });
+  directory.projects.push({ ...local, workspaceRoot: env.root }, { ...preferred, workspaceRoot: '/remote/repo' });
+  return { ...env, peerBridge, directory, location, results, calls, peer };
+}
+
+test('preferred work location: companion role, goal, AGY alias, durable handle and follow-up task ownership', async t => {
+  const { api, root, service, sessionsDir, socketPath, make, calls, results, peerBridge } = await peerSetup(t);
+  const previous = process.env.RUBATO_COMPANIONS_FILE;
+  process.env.RUBATO_COMPANIONS_FILE = path.join(root, 'companions.json');
+  t.after(() => { if (previous === undefined) delete process.env.RUBATO_COMPANIONS_FILE; else process.env.RUBATO_COMPANIONS_FILE = previous; });
+  await writeFile(process.env.RUBATO_COMPANIONS_FILE, JSON.stringify({ companions: [{ id: 'roo', home: root, title: 'Roo', memoryAgent: 'roo' }] }));
+  await mkdir(path.join(root, 'prompt', 'lead-roles'), { recursive: true });
+  await writeFile(path.join(root, 'prompt', 'lead-roles', 'ops.md'), 'Operations duties.');
+  const { id: from } = await make('Roo', { companion: true, companionId: 'roo' });
+  const { sessionId } = await api.create({ from, cwd: `${root}/./prompt/`, title: 'Deploy', text: 'Check deployment.',
+    role: 'ops', goal: true, model: 'agy/gemini-4-neon' });
+  assert.deepEqual(calls.map(c => c.action), ['projects', 'delegate']);
+  const { task, ...body } = calls[1].body;
+  assert.deepEqual(body, { sessionId: from, projectId: 'remote', environmentId: 'there', title: 'Deploy',
+    model: 'agy/agy-rubato-lead/gemini-4-neon', providerInstanceId: 'rubato', background: true });
+  assert.match(task, /^Operations duties\.\n\n.*autonomously.*blocked.*\n\n.*"prompt".*\n\nCheck deployment\.$/);
+  assert.equal(service.host.directory.value.sessions.length, 1);
+  assert.equal((await api.list({ query: 'oci', cwd: path.join(root, 'prompt') })).sessions[0].sessionId, sessionId);
+  assert.ok(!calls.some(c => c.action === 'status'), 'listing must not acknowledge the parent completion wake');
+  const read = await api.read({ sessionId });
+  assert.equal(read.messages[0].text, 'Verified.');
+  assert.deepEqual(calls.at(-1).body, { remoteThreadId: 'thread', environmentId: 'there', limit: LIMITS.readDefault });
+  const running = await api.wait({ targets: [{ sessionId }], timeoutMs: 0 });
+  assert.equal(running.timedOut, true);
+  results.status = { status: 'completed', summary: 'Verified.' };
+  const done = await api.wait({ targets: [{ sessionId, afterCursor: running.polls[0].cursor }], timeoutMs: 0 });
+  assert.equal(done.wake.latestAssistant.text, 'Verified.');
+  assert.equal((await api.wait({ targets: [{ sessionId, afterCursor: done.wake.cursor }], timeoutMs: 0 })).timedOut, true);
+  const sent = await api.send({ from, to: sessionId, text: 'Check again.' });
+  assert.equal(sent.to.sessionId, sessionId);
+  assert.deepEqual(calls.at(-1).body, { sessionId: from, remoteThreadId: 'thread', environmentId: 'there', message: 'Check again.' });
+  const restarted = createSessionLink({ peerBridge });
+  restarted.bind({ host: service.host, sessionsDir, socketPath, serverId: service.serverId });
+  t.after(() => restarted.close());
+  results.status = { status: 'waiting', hasPendingQuestion: true };
+  assert.equal((await restarted.wait({ targets: [{ sessionId, afterCursor: sent.cursor }], timeoutMs: 0 })).wake.reason, 'needs-attention');
+  assert.deepEqual(calls.at(-1), { action: 'status', body: { sessionId: from, taskId: 'second' } });
+  assert.equal((await restarted.stop({ from, sessionId })).stopped, true);
+  assert.deepEqual(calls.at(-1), { action: 'cancel', body: { sessionId: from, taskId: 'second' } });
+});
+
+test('preferred work location: exact project, tier, remote-only model, missing model and external lead', async t => {
+  const { root, api, link, calls, make } = await peerSetup(t);
+  const { id: from } = await make('Lead');
+  await api.create({ from, cwd: root, text: 'tier', tier: 'main' });
+  assert.equal(calls.at(-1).body.model, 'fixture/deep');
+  assert.equal(calls.at(-1).body.providerInstanceId, 'rubato');
+  const tool = createSessionTools(() => api).find(t => t.name === 'session_create');
+  const ctx = { cwd: root, sessionManager: { getSessionId: () => from }, modelRegistry: { getAvailable: () => [] } };
+  await tool.execute('id', { text: 'remote only', model: 'fixture/deep' }, undefined, undefined, ctx);
+  assert.equal(calls.at(-1).body.model, 'fixture/deep');
+  const actor = { threadId: 'acp', sessionId: 'acp', cwd: root };
+  await link.fromExternalLead(actor, 'create', { cwd: root, text: 'missing', model: 'other/missing' });
+  assert.equal(calls.at(-1).body.model, 'provider/default');
+  assert.equal(calls.at(-1).body.sessionId, actor.threadId);
+});
+
+test('preferred work location: local override skips discovery, unrelated prefix, nested project and local preference stay local', async t => {
+  const { root, api, directory, location, calls, make, row } = await peerSetup(t);
+  const { id: from } = await make('Lead');
+  const local = async (cwd, text, options) => assert.ok(row((await api.create({ from, cwd, text, ...options })).sessionId));
+  await local(root, 'override', { local: true });
+  assert.equal(calls.length, 0);
+  directory.projects[0].workspaceRoot = root.slice(0, -1);
+  await local(root, 'prefix');
+  directory.projects[0].workspaceRoot = root;
+  directory.projects.push({ environmentId: 'here', projectId: 'inner', workspaceRoot: path.join(root, 'sessions') });
+  await local(path.join(root, 'sessions'), 'nested');
+  location.preferred = location.members[0];
+  await local(root, 'local preferred');
+  assert.ok(calls.every(c => c.action === 'projects'));
+  const tool = createSessionTools(() => api).find(t => t.name === 'session_create');
+  await assert.rejects(tool.execute('id', { text: 'wrong', model: 'fixture/unknown' }, undefined, undefined,
+    { cwd: root, sessionManager: { getSessionId: () => from }, modelRegistry: { getAvailable: () => [] } }), /not available/);
+});
+
+test('preferred work location refuses offline, read-only or missing target without a local fork', async t => {
+  const { root, api, directory, peer, make, calls, host } = await peerSetup(t);
+  const { id: from } = await make('Lead');
+  for (const state of [{ status: 'offline' }, { status: 'reachable', canDelegate: false }, { canDelegate: true }]) {
+    Object.assign(peer, state);
+    if (peer.canDelegate && peer.status === 'reachable') directory.projects.pop();
+    await assert.rejects(api.create({ from, cwd: root, text: 'no fork' }), /oci-rubato.*local: true/);
+  }
+  assert.equal(host.directory.value.sessions.length, 1);
+  assert.ok(calls.every(c => c.action === 'projects'));
+});
+
+test('a rejected peer launch never retries locally and releases duplicate admission for a deliberate retry', async t => {
+  const { root, api, results, make, host } = await peerSetup(t);
+  const { id: from } = await make('Lead');
+  const request = { from, cwd: root, text: 'check' };
+  const started = results.delegate;
+  results.delegate = {};
+  await assert.rejects(api.create(request), /oci-rubato.*no thread or task ID/);
+  assert.equal(host.directory.value.sessions.length, 1);
+  results.delegate = started;
+  assert.equal((await api.create(request)).machine, 'oci-rubato');
+});
 const user = (text) => ({ type: 'message', message: { role: 'user', content: [{ type: 'text', text }], timestamp: Date.now() } });
 const assistant = (text, { stopReason = 'stop', tools = [] } = {}) => ({ type: 'message', message: { role: 'assistant',
   content: [...(text ? [{ type: 'text', text }] : []), ...tools.map((name, i) => ({ type: 'toolCall', id: `call-${i}`, name, arguments: {} }))],
