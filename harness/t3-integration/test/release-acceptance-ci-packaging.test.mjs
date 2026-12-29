@@ -554,25 +554,38 @@ test('Settings › About in a packaged app shows the release from bundle.json an
   assert.equal(existsSync(ran), false, 'a packaged app restarts through the app (drain + relaunch), not the checkout updater (gui-update.sh)');
 });
 
-test('Windows stages a flat release artifact containing both installer and WSL files', (t) => {
-  const windows = workflow().jobs['build-windows'];
-  const stage = stepNamed(windows, /^Stage WSL release assets/);
-  const upload = windows.steps.find((step) => step.with?.name === 'release-windows-x64');
-  const runner = scratch(t, 'rb-accept-release-assets-');
-  const wsl = path.join(runner, 'wsl');
-  const output = path.join(runner, 'release-windows');
-  mkdirSync(wsl);
-  mkdirSync(output);
-  const inputs = { 'wsl-runtime.tar.gz': 'fixture WSL archive', 'wsl-runtime.tar.gz.sha256': 'fixture checksum' };
-  for (const [name, content] of Object.entries(inputs)) writeFileSync(path.join(wsl, name), content);
+test('one WSL archive serves both Windows packaging and release publishing', (t) => {
+  const { jobs } = workflow();
+  const archive = jobs['build-wsl'].steps.find(step => step.uses?.startsWith('actions/upload-artifact@')).with;
+  const windows = jobs['build-windows'];
+  const input = windows.steps.find(step => step.uses?.startsWith('actions/download-artifact@')).with;
+  const installer = windows.steps.find(step => step.with?.name === 'release-windows-x64').with;
+  const publish = jobs['publish-release'].steps.find(step => step.uses?.startsWith('actions/download-artifact@')).with;
+  assert.equal(input.name, archive.name);
+  assert.equal(stepNamed(windows, /verify Windows NSIS package/).env.RUBATO_WSL_RUNTIME_DIR, input.path);
 
-  const staged = spawnSync('bash', ['-c', stage.run], { encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: runner } });
-  assert.equal(staged.status, 0, staged.stderr);
-  const paths = expand(upload.with.path, { runnerTemp: runner }).trim().split('\n');
-  assert.deepEqual([...new Set(paths.map((entry) => path.dirname(entry)))], [output]);
-  for (const [name, content] of Object.entries(inputs)) {
-    assert.ok(paths.includes(path.join(output, name)));
-    assert.equal(readFileSync(path.join(output, name), 'utf8'), content);
+  const work = scratch(t, 'rb-accept-wsl-assets-');
+  const runner = path.join(work, 'runner');
+  const files = { 'wsl/wsl-runtime.tar.gz': 'archive', 'wsl/wsl-runtime.tar.gz.sha256': 'checksum', 'release-windows/Rubato.exe': 'installer' };
+  // Resolve the real upload paths and publish selector, not a hardcoded artifact layout.
+  for (const artifact of [archive, installer]) {
+    assert.ok(path.matchesGlob(artifact.name, publish.pattern), `publish must use ${artifact.name} directly`);
+    for (const [source, content] of Object.entries(files)) {
+      const patterns = expand(artifact.path, { runnerTemp: runner }).trim().split('\n');
+      if (!patterns.some(pattern => path.matchesGlob(path.join(runner, source), pattern))) continue;
+      const dir = path.join(work, 'downloads', artifact.name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, path.basename(source)), content);
+    }
+  }
+  const windowsPaths = expand(installer.path, { runnerTemp: runner }).trim().split('\n');
+  for (const basename of ['wsl-runtime.tar.gz', 'wsl-runtime.tar.gz.sha256']) {
+    assert.ok(!windowsPaths.some(pattern => path.matchesGlob(path.join(runner, 'release-windows', basename), pattern)), 'must not re-upload WSL files');
+  }
+  assert.deepEqual([...new Set(windowsPaths.map(entry => path.dirname(entry)))], [path.join(runner, 'release-windows')]);
+  execFileSync(process.execPath, [path.join(repo, 'scripts/stage-release-assets.mjs'), path.join(work, 'downloads'), path.join(work, 'out')]);
+  for (const [source, content] of Object.entries(files)) {
+    assert.equal(readFileSync(path.join(work, 'out', path.basename(source)), 'utf8'), content);
   }
 });
 
