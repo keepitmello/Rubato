@@ -1,6 +1,6 @@
 import { dualTime } from "@t3tools/shared/rubatoAgenda";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -52,13 +52,16 @@ export function TaskDetailSheet(props: {
   const [actionError, setActionError] = useState<string | null>(null);
   const [expanded, expand] = useState<string | null>(null);
 
+  const latestRunsRequest = useRef(0);
   const loadRuns = useCallback(async () => {
+    const request = ++latestRunsRequest.current;
     try {
       const response = await scheduleApi.runs(props.environmentId, task.id);
+      if (request !== latestRunsRequest.current) return;
       setRuns(response.runs);
       setRunsError(null);
-    } catch (error) {
-      setRunsError(copy.historyFailed);
+    } catch {
+      if (request === latestRunsRequest.current) setRunsError(copy.historyFailed);
     }
   }, [props.environmentId, task.id, copy.historyFailed]);
 
