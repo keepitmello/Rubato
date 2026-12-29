@@ -9,6 +9,7 @@ import { RubatoWorkLocationsHost, executeWorkLocationCommand, reconcileWorkLocat
 import { ProjectPresenceIcon, RubatoProjectPresence } from "./RubatoProjectPresence";
 import { useWorkActivity } from "../lib/rubatoWorkLocation";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
+import { RegisterFolderDialog } from "./settings/RubatoDeviceDialogs";
 import { applyThemePalette } from "../themePalette";
 import { setUiLanguage, uiText } from "../rubatoI18n";
 
@@ -42,6 +43,7 @@ vi.mock("../state/environments", async (original) => ({ ...(await original<Recor
   readEnvironment: (id: string) => fixtures.devices.find((device) => device.environmentId === id) }));
 vi.mock("../state/shell", async (original) => ({ ...(await original<Record<string, unknown>>()), useEnvironmentShellHasSnapshot: () => true }));
 vi.mock("../state/session", async (original) => ({ ...(await original<Record<string, unknown>>()), readEnvironmentScope: () => true,
+  useEnvironmentsWithScope: () => new Set(["mac", "linux"]),
   readPreparedConnection: (id: string) => fixtures.devices.find(d => d.environmentId === id)?.connection.phase === "connected" ?
     { httpAuthorization: { _tag: "Bearer", token: id } } : null,
 }));
@@ -474,6 +476,30 @@ it("executes agent work-location commands to list, auto-register/link with memor
     }, deps) as { reset: boolean; memorySynced: boolean };
     expect(reset).toMatchObject({ reset: true, memorySynced: true });
     expect(fixtures.settings?.rubatoWorkLocations).toEqual([]);
+  } finally {
+    fixtures.projects = original;
+  }
+});
+
+it("keeps folder registration open when the matching project on this device is archived", async () => {
+  const original = fixtures.projects;
+  const close = vi.fn();
+  fixtures.projects = original.map(p => ({ ...p, workspaceRoot: "/books",
+    archivedAt: p.environmentId === "mac" ? "2026-01-01T00:00:00Z" : null,
+  }));
+  try {
+    await using screen = await render(<RegisterFolderDialog initial="mac" close={close} />);
+    const path = page.getByRole("textbox", { name: uiText("Folder path on this device") });
+    await path.fill("/books");
+    await page.getByRole("button", { name: uiText("Register project") }).click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(
+      uiText("This folder belongs to an archived project. Unarchive it in project settings."),
+    );
+    expect(close).not.toHaveBeenCalled();
+    await screen.rerender(<RegisterFolderDialog key="linux" initial="linux" close={close} />);
+    await path.fill("/books");
+    await page.getByRole("button", { name: uiText("Register project") }).click();
+    await expect.poll(() => close.mock.calls.length).toBe(1);
   } finally {
     fixtures.projects = original;
   }

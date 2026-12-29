@@ -1,4 +1,4 @@
-import { ensureBrowseDirectoryPath, isFilesystemBrowseQuery } from "@t3tools/client-runtime/state/projects";
+import { ensureBrowseDirectoryPath, findProjectByPath, isFilesystemBrowseQuery } from "@t3tools/client-runtime/state/projects";
 import { AuthAccessWriteScope, AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
@@ -89,6 +89,11 @@ export function RegisterFolderDialog({ close, initial }: { close: () => void; in
   const create = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   async function register() {
     if (!target || !root || busy) return;
+    const existing = findProjectByPath(projects.filter(p => !p.isScratch && p.environmentId === target.environmentId), root);
+    if (existing?.archivedAt != null) {
+      setError(uiText("This folder belongs to an archived project. Unarchive it in project settings."));
+      return;
+    }
     setBusy(true);
     try {
       await executeWorkLocationCommand({ kind: "create_project", environmentId: target.environmentId, workspaceRoot: root }, {
