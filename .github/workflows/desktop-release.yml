@@ -401,7 +401,7 @@ jobs:
           node harness/t3-integration/packaging/build-wsl-runtime.mjs "$T3_DIR" "$RUNNER_TEMP/wsl" "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-wsl-runtime
+          name: release-wsl-runtime
           path: ${{ runner.temp }}/wsl/wsl-runtime.tar.gz*
           if-no-files-found: error
           compression-level: 0
@@ -506,7 +506,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: windows-wsl-runtime
+          name: release-wsl-runtime
           path: ${{ runner.temp }}/wsl
 
       - name: Build, optionally sign, and verify Windows NSIS package
@@ -590,14 +590,6 @@ jobs:
             ~/AppData/Local/electron-builder/Cache
           key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
 
-      - name: Stage WSL release assets alongside the Windows installer
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Upload Artifact keeps paths relative to the inputs' common ancestor.
-          # Use one directory so the publish job receives files, not subdirectories.
-          cp -- "${RUNNER_TEMP}/wsl/wsl-runtime.tar.gz"{,.sha256} "${RUNNER_TEMP}/release-windows/"
-
       - name: Sign Windows fast-patch assets
         if: ${{ !inputs.dry_run }}
         shell: bash
@@ -621,8 +613,6 @@ jobs:
             ${{ runner.temp }}/release-windows/latest.yml
             ${{ runner.temp }}/release-windows/windows-fast-patch*.json
             ${{ runner.temp }}/release-windows/rubato-*.tar.zst
-            ${{ runner.temp }}/release-windows/wsl-runtime.tar.gz
-            ${{ runner.temp }}/release-windows/wsl-runtime.tar.gz.sha256
           if-no-files-found: error
 
   build-android:
