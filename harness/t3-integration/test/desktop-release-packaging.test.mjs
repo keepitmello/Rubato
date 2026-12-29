@@ -446,6 +446,7 @@ test("stage-rubato-bundle: stages full Resources/rubato layout for desktop and W
       }
       const paths = resolveRuntimePaths({ env: { HOME: scratch, RUBATO_BUNDLE_DIR: outDir } });
       for (const [root, part] of [[paths.promptsDir, "companion/memory.pi.md"],
+        [paths.promptsDir, "companion/companion.pi.md"],
         [paths.promptsDir, "companion/wake-first-meeting.pi.md"],
         [paths.companionDir, "product-skills/companion-first-week/SKILL.md"]]) {
         const file = path.join(root, part);

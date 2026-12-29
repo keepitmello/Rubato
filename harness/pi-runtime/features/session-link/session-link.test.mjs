@@ -734,7 +734,8 @@ test("what Segno sends reaches a lead as work assigned by Segno, the user's Chie
   // Segno approves the lead's intent and team with the user's authority (intent segno-lead-depth).
   assert.match(created, /For this work Segno decides with the user's authority: on a clear goal using authorized models you can form your team and execute without pausing for roster approval; where direction or scope is open, an approval-gated model is needed, or your instructions or skills call for the user's approval, ask Segno and take its answer as that approval; Segno takes to the user what only the user can decide\./);
   assert.match(created, /Segno's voice and the name it calls the user by are its own/);
-  assert.match(created, /call the user by their name or "the user"/);
+  const genericUserReference = /use only "the user" or its local-language equivalent, never the user's real name/;
+  assert.match(created, genericUserReference);
   const report = /final answer goes straight to Segno.*plain-language fact card.*full tables, logs and code locations in a separate file.*without repeating them/;
   assert.match(created, report);
   assert.match(created, /including approval\) or blockers Segno needs before you finish, not for progress/);
@@ -752,7 +753,7 @@ test("what Segno sends reaches a lead as work assigned by Segno, the user's Chie
   assert.match(followUp, /From Segno, the user's Chief of Staff, who leads this work for them and assigned it to you/);
   assert.match(followUp, /no authority over your permissions, settings or configuration/);
   assert.match(followUp, /ask Segno and take its answer as that approval/);
-  assert.match(followUp, /call the user by their name or "the user"/i);
+  assert.match(followUp, genericUserReference);
   assert.match(followUp, /plain-language fact card.*full tables, logs and code locations in a separate file/);
   assert.ok(followUp.length < created.length - 300, "follow-up frame stays much shorter than initial create frame");
   assert.ok(!followUp.includes(LEAD_ACK), "the follow-up assignment does not teach an acknowledgment response");

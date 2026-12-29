@@ -753,6 +753,13 @@ test('bundled companion.pi.md no longer contradicts external reply capability', 
   assert.doesNotMatch(text, /내 손으로 다른 사람한테 바로 보내는 길은 없어/);
 });
 
+test('the default companion prompt keeps the user’s real name out of handoffs and shared writing', (t) => {
+  const prompt = composeCompanionPrompt({ defaultsDir, env: sandbox(t) });
+  const boundary = prompt.split('\n').find(line => line.startsWith('- **Voice boundary**:'));
+  assert.match(boundary, /leads, other conversations, repository docs, or shared skills and memories/);
+  assert.match(boundary, /use only "the user" or its local-language equivalent, never the user's real name/);
+});
+
 test('what the companion asks first: blank by default; the person writes custom rules anytime, null/empty leaves only outbound approvals (intent segno-lead-depth)', (t) => {
   const env = sandbox(t);
   assert.equal(readSettings(env).approval.askFirst, null);
