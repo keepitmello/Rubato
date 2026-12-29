@@ -35,6 +35,12 @@ export const mobileMessageEditEdits = {
         + '      );\n'
         + '      return null;\n'
         + '    }\n\n'],
+    ['    clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });\n    if (freshContext)',
+      '    // The rewind is already committed. Queue its replacement, but leave newer input in the editor.\n'
+        + '    const afterRewind = getComposerDraftSnapshot(threadKey);\n'
+        + '    if (afterRewind.text === draft.text && afterRewind.attachments === draft.attachments && afterRewind.context === draft.context) {\n'
+        + '      clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });\n'
+        + '    }\n    if (freshContext)', 'replace'],
   ],
   'apps/mobile/src/features/threads/ThreadFeed.tsx': [
     ['import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";\n',
