@@ -10,7 +10,7 @@ When the desktop app can give the agent a path on the same computer, it skips th
 
 With both apps updated, you can send videos up to 2 GiB even through a relay. If the connection drops, retry the same attachment without closing the app. Rubato can resume from the last confirmed chunk while the upload authorization is valid. If you still see a 50 MB limit, check the version on the computer running the chat as well as the sending device.
 
-On a phone, use Photo Library to send the original. To save data, choose **Attach Compressed Video** instead. This makes a smaller copy without changing the original.
+On a phone, choose **Photo Library** or **Choose Files** to attach the original video.
 
 ## Reading the file again
 

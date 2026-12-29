@@ -11,14 +11,12 @@ const mock = vi.hoisted(() => ({
   files: new Map<string, Buffer>(),
   pick: vi.fn(),
   pickFiles: vi.fn(),
-  compress: vi.fn(),
   mint: vi.fn(),
   upload: vi.fn(),
   scope: true,
   id: 0,
 }));
 vi.mock("./uuid", () => ({ uuidv4: () => `id-${++mock.id}` }));
-vi.mock("expo", () => ({ requireNativeModule: () => ({ compress: mock.compress }) }));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: mock.pick }));
 vi.mock("expo-document-picker", () => ({ getDocumentAsync: mock.pickFiles }));
 vi.mock("expo-file-system", () => {
@@ -103,6 +101,7 @@ describe("phone video intake", () => {
     expect(mock.pick).toHaveBeenCalledWith(expect.objectContaining({ base64: false, videoExportPreset: 0 }));
     expect(result.error).toBeNull();
     expect(mock.files.get(result.attachments[0]!.fileUri!)).toBe(large);
+    expect(temporary()).toEqual([]);
     mock.pickFiles.mockResolvedValue({ canceled: false, assets: [video, { uri, name: "movie.pdf", mimeType: "application/pdf" }] });
     const files = await pickComposerFiles({ ...options, maxBytes: usual });
     expect(files.files.map((file) => file.name)).toEqual([video.name]);
@@ -110,7 +109,6 @@ describe("phone video intake", () => {
     const camera = await pickComposerMedia({ ...options, source: { captureMedia: mock.pick } });
     expect(mock.pick).toHaveBeenLastCalledWith(direct);
     expect(mock.files.get(camera.attachments[0]!.fileUri!)).toBe(large);
-    expect(mock.compress).not.toHaveBeenCalled();
   });
 
   it("requires an advertised video cap throughout selection, pre-upload, shares and outbox", async () => {
@@ -129,28 +127,6 @@ describe("phone video intake", () => {
       }).step;
       expect(dispatch([staged])).toBe(capable ? "send" : "restore");
       expect(dispatch([staged, doc])).toBe("restore");
-    }
-  });
-
-  it("only the compressed-video menu choice encodes, replaces metadata and clears the temporary copy", async () => {
-    const small = Buffer.from("compressed-copy");
-    mock.compress.mockImplementation(async (_: string, dest: string) => mock.files.set(dest, small));
-    const result = await pickComposerMedia({ ...options, source: "compressed-video" });
-    expect(mock.pick).toHaveBeenCalledWith(expect.objectContaining({ mediaTypes: ["videos"] }));
-    expect(result.attachments).toMatchObject([{ name: "movie-small.mp4", mimeType: "video/mp4", sizeBytes: small.length }]);
-    expect(mock.files.get(result.attachments[0]!.fileUri!)).toBe(small);
-    expect(mock.files.get(uri)).toBe(large);
-    expect(temporary()).toEqual([]);
-  });
-
-  it("never falls back to the original when an encoder fails or produces a larger file", async () => {
-    mock.compress.mockRejectedValueOnce(new Error("encoder failure"))
-      .mockImplementationOnce(async (_: string, dest: string) => mock.files.set(dest, large));
-    for (let n = 0; n < 2; n++) {
-      const result = await pickComposerMedia({ ...options, source: "compressed-video" });
-      expect(result.error).toBeTruthy();
-      expect(result.attachments).toEqual([]);
-      expect(temporary()).toEqual([]);
     }
   });
 

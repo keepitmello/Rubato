@@ -14,16 +14,23 @@ vi.mock("../../components/ui/Menu", () => ({ Menu: menu }));
 vi.mock("../../components/ui/useAndroidControlSizing", () => ({ useAndroidControlSizing: () => ({ scale: 1 }) }));
 vi.mock("./ComposerCamera", () => ({ useComposerCamera: () => ({ camera: null }) }));
 
-it("keeps Photo Library original and exposes a separate compression action only with video support", () => {
+it("offers only camera, library and files even when the thread supports secrets", () => {
   const pick = vi.fn(async () => {});
+  const files = vi.fn(async () => {});
+  const secret = vi.fn();
   function render(supportsFiles: boolean) {
-    renderToStaticMarkup(<ComposerAttachmentButton supportsFiles={supportsFiles} onPickMedia={pick} />);
+    renderToStaticMarkup(
+      <ComposerAttachmentButton
+        supportsFiles={supportsFiles} onPickMedia={pick} onPickFiles={files} onAddSecret={secret}
+      />,
+    );
     return menu.mock.calls.at(-1)![0];
   }
-  expect(render(false).actions.some((action) => action.id === "compressed-video")).toBe(false);
+  expect(render(false).actions.map(({ id }) => id)).toEqual(["camera", "photos"]);
   const { actions, onPressAction } = render(true);
-  expect(actions.find((action) => action.id === "compressed-video")?.title).toBe("Attach Compressed Video");
-  onPressAction({ nativeEvent: { event: "photos" } });
-  onPressAction({ nativeEvent: { event: "compressed-video" } });
-  expect(pick.mock.calls).toEqual([["library"], ["compressed-video"]]);
+  expect(actions.map(({ id }) => id)).toEqual(["camera", "photos", "files"]);
+  for (const event of ["photos", "files", "secret"]) onPressAction({ nativeEvent: { event } });
+  expect(pick.mock.calls).toEqual([["library"]]);
+  expect(files).toHaveBeenCalledOnce();
+  expect(secret).not.toHaveBeenCalled();
 });

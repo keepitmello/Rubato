@@ -1,7 +1,6 @@
 // Phone video intake and ranged POSTs. Threads and companion rooms both use
 // ComposerAttachmentButton and the same draft/queue/outbox.
 const src = 'apps/mobile/src';
-const native = 'apps/mobile/modules/rubato-video';
 const replace = (anchor, value) => [anchor, value, 'replace'];
 const chunkField = '  readonly chunkedVideoMaxBytes?: number | undefined;\n';
 const chunkCapability = 'capabilities?.fileAttachments?.chunkedVideoMaxBytes';
@@ -9,27 +8,19 @@ const limitImport = (prefix) => `import { mobileFileLimit } from "${prefix}rubat
 
 export const videoMobileOverlays = [
   `${src}/lib/rubatoVideoChunk.ts`,
-  `${src}/lib/rubatoVideoCompression.ts`,
   `${src}/lib/rubatoVideoLimits.ts`,
   `${src}/lib/rubatoVideo.test.ts`,
   `${src}/features/threads/rubatoVideoMenu.test.tsx`,
-  `${native}/expo-module.config.json`,
-  `${native}/ios/RubatoVideo.podspec`,
-  `${native}/ios/RubatoVideoModule.swift`,
-  `${native}/android/build.gradle`,
-  `${native}/android/src/main/AndroidManifest.xml`,
-  `${native}/android/src/main/java/expo/modules/rubatovideo/RubatoVideoModule.kt`,
 ];
 
 export const videoMobileEdits = {
   [`${src}/features/threads/ComposerAttachmentButton.tsx`]: [
-    replace('import { msg, useGT, useMessages }', 'import { msg, useGT, useLocale, useMessages }'),
-    ['  const gt = useGT();', '  const ko = useLocale().startsWith("ko");\n'],
-    ['    ...(props.supportsFiles && props.onPickFiles',
-      '    ...(props.supportsFiles ? [{ id: "compressed-video", title: msg("Attach Compressed Video"), image: "video" }] : []),\n'],
-    replace('            title: m(', '            title: ko && action.id === "compressed-video" ? "동영상 압축해서 첨부하기" : m('),
-    ['            } else if (nativeEvent.event === "files") {',
-      '            } else if (nativeEvent.event === "compressed-video") {\n              void props.onPickMedia("compressed-video");\n'],
+    // Keep secret entry in the command picker, not the attachment menu.
+    replace('const SECRET_MENU_ACTION: MenuAction = { id: "secret", title: msg("Add Secret"), image: "lock" };',
+      '// The attachment button offers media and files only.'),
+    replace('    ...(props.onAddSecret ? [SECRET_MENU_ACTION] : []),\n  ];', '  ] satisfies MenuAction[];'),
+    replace('              void props.onPickFiles?.();\n            } else if (nativeEvent.event === "secret") {\n              props.onAddSecret?.();\n            }',
+      '              void props.onPickFiles?.();\n            }'),
   ],
   [`${src}/state/use-composer-attachment-actions.ts`]: [
     ['import * as Dialog', limitImport('../lib/')],
@@ -51,26 +42,16 @@ export const videoMobileEdits = {
     ['            maxVideoBytes: input.maxUploadBytes,', '            chunkedVideoMaxBytes: input.chunkedVideoMaxBytes,\n'],
   ],
   [`${src}/lib/composerImages.ts`]: [
-    ['import { uuidv4 }', `import { mobileFileLimit, videoUploadLimit } from "./rubatoVideoLimits";
-import { prepareVideoAttachment } from "./rubatoVideoCompression";
-`],
-    ['  | "library"\n', '  | "compressed-video"\n'],
+    ['import { uuidv4 }', 'import { mobileFileLimit, videoUploadLimit } from "./rubatoVideoLimits";\n'],
     ['  readonly maxVideoBytes?: number;', chunkField],
-    replace('  const source = input.source ?? "library";', `  const compact = input.source === "compressed-video";
-  const source = input.source === "compressed-video" ? "library" : (input.source ?? "library");
-  const videoLimit = input.maxVideoBytes === undefined ? undefined
-    : videoUploadLimit(input.maxVideoBytes, input.chunkedVideoMaxBytes);`),
+    ['  const source = input.source ?? "library";', `  const videoLimit = input.maxVideoBytes === undefined ? undefined
+    : videoUploadLimit(input.maxVideoBytes, input.chunkedVideoMaxBytes);
+`],
     replace('source.captureMedia(clampFileAttachmentUploadBytes(input.maxVideoBytes ?? 0))',
       'source.captureMedia(videoLimit ?? 0)'),
-    replace('        mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],',
-      `        mediaTypes: videoLimit === undefined ? ["images"] : compact ? ["videos"] : ["images", "videos"],
-        videoExportPreset: 0, // Expo VideoExportPreset.Passthrough. Encode only a requested copy.`),
-    replace('      input.maxVideoBytes,\n      input.resizeImages,',
-      '      videoLimit,\n      input.resizeImages,\n      compact,'),
-    replace('  maxVideoBytes: number | undefined,\n  resizeImages: boolean | undefined,',
-      '  maxVideoBytes: number | undefined,\n  resizeImages: boolean | undefined,\n  compact: boolean,'),
-    replace('          await createComposerFileAttachment({\n            uri: asset.uri,',
-      '          await prepareVideoAttachment(compact, createComposerFileAttachment, {\n            uri: asset.uri,'),
+    ['        mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],',
+      '        videoExportPreset: 0, // Expo VideoExportPreset.Passthrough preserves the original.\n'],
+    replace('      input.maxVideoBytes,\n      input.resizeImages,', '      videoLimit,\n      input.resizeImages,'),
     replace('            maxBytes: clampFileAttachmentUploadBytes(maxVideoBytes),',
       '            maxBytes: maxVideoBytes,'),
     ['  readonly maxBytes?: number;\n  readonly acceptSelection?', chunkField],
