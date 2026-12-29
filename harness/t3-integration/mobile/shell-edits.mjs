@@ -39,6 +39,7 @@ export const shellOverlays = [
   'apps/mobile/src/features/rubato-shell/macRestart.ts',
   'apps/mobile/src/features/rubato-shell/macRestart.test.ts',
   'apps/mobile/src/features/rubato-shell/MacRestartSection.tsx',
+  'apps/mobile/src/features/rubato-shell/MacRestartSection.test.tsx',
   'apps/mobile/src/features/rubato-shell/rubatoReleaseCheck.ts',
   'apps/mobile/src/features/rubato-shell/rubatoReleaseCheck.test.ts',
   'apps/mobile/src/features/rubato-shell/readRubatoRelease.ts',
