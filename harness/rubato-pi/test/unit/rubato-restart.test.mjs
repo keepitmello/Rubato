@@ -150,6 +150,7 @@ function restartHarness(t, { engineToken = "restarted", engineExit = 0, hubPrese
       fakeInstallGui,
       "#!/bin/sh\n" +
         `printf 'INSTALL-GUI %s\\n' "$*" >> '${log}'\n` +
+        `echo "INSTALLER-STDOUT:$1"\necho "INSTALLER-STDERR:$1" >&2\n` +
         // --prepare runs with the app open: 10 means a new bundle was built beside it.
         `[ "$1" = --prepare ] && exit ${installGuiExit === 0 ? 10 : installGuiExit}\n` +
         `exit ${installGuiExit}\n`,
@@ -297,13 +298,35 @@ test("restart closes with the one thing the user must do, only when a session wa
   assert.doesNotMatch(dead.stdout, /다시 실행해 붙으세요/);
 });
 
-test("restart says the app reads the new bridge code without rebuilding for it", () => {
+test("restart reads bridge edits without rebuilding, but rebuilds for desktop overlay edits", (t) => {
   assert.match(restartGuiText, /바뀐 브리지 코드를 읽습니다/);
-  // The bridge is imported at runtime from the repo, so it is not part of what
-  // the bundle fingerprint guards. Keeping it there rebuilt all of T3 for a
-  // file that never reaches the bundle.
-  assert.doesNotMatch(installGuiSource, /find "\$HERE\/overlay" "\$HERE\/src"/);
-  assert.match(installGuiSource, /find "\$HERE\/overlay" -type f/);
+  const here = mkdtempSync(join(tmpdir(), "rubato-bridge-fingerprint-"));
+  t.after(() => rmSync(here, { recursive: true, force: true }));
+  const t3 = join(here, "t3");
+  for (const dir of [t3, join(here, "src"), join(here, "assets/web")]) mkdirSync(dir, { recursive: true });
+  for (const icon of ["Rubato.png", "Rubato.icns", "Rubato.ico"]) writeFileSync(join(here, "assets", icon), "icon");
+  copyFileSync(new URL("../../../t3-integration/desktop-build-fingerprint.mjs", import.meta.url), join(here, "desktop-build-fingerprint.mjs"));
+  const bridge = join(here, "src/bridge.mjs");
+  const overlay = (installedHash) => writeFileSync(join(t3, ".rubato-pi-overlay.json"), JSON.stringify({
+    version: 1, upstreamCommit: "pin", files: { "apps/desktop/src/main.ts": { installedHash } },
+  }));
+  // Use the installer's own cache key, not a copy of its hashing logic.
+  const fingerprint = installGuiSource.match(/^build_fingerprint\(\) \{[\s\S]*?^\}/m)[0];
+  const digest = () => {
+    const result = spawnSync("bash", ["-c", fingerprint + "\nbuild_fingerprint"], {
+      encoding: "utf8", env: { ...process.env, NODE: process.execPath, HERE: here, T3_DIR: t3, PIN: "pin" },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout.trim(), /^[0-9a-f]{64}$/);
+    return result.stdout.trim();
+  };
+  writeFileSync(bridge, "export const version = 1;");
+  overlay("a".repeat(64));
+  const before = digest();
+  writeFileSync(bridge, "export const version = 2;");
+  assert.equal(digest(), before, "the driver imports the bridge at runtime");
+  overlay("b".repeat(64));
+  assert.notEqual(digest(), before, "a bundled desktop input must invalidate the cache");
 });
 
 // `restart` means "rebuild from this working tree, then bring the old code
@@ -349,10 +372,19 @@ test("restart does not pull", () => {
 });
 
 // Each step's own output is dozens of lines nobody reads when it went well.
-test("restart keeps step output in a log instead of on the screen", () => {
+test("restart keeps step output in a log instead of on the screen", (t) => {
   assert.match(launcherText, /RESTART_LOG/);
   assert.match(restartGuiText, /INSTALL_LOG/);
-  assert.match(restartGuiText, /sh "\$INSTALL_GUI" --apply >"\$INSTALL_LOG" 2>&1/);
+  const harness = restartHarness(t, { guiMode: "off", installGui: true });
+  const log = join(harness.root, "install.log");
+  const result = harness.run(["restart"], { RUBATO_GUI_INSTALL_LOG: log });
+  assert.equal(result.status, 0, result.stderr);
+  const saved = readFileSync(log, "utf8");
+  for (const stream of ["STDOUT", "STDERR"]) {
+    const marker = `INSTALLER-${stream}:--apply`;
+    assert.ok(saved.includes(marker), marker);
+    assert.ok(!(result.stdout + result.stderr).includes(marker), marker);
+  }
 });
 
 test("restart quits the app gracefully and relaunches through the single launcher", () => {
