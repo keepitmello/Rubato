@@ -1,8 +1,9 @@
 import type { RubatoUpdateState } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { APP_VERSION } from "../../branding";
+import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { uiText } from "../../rubatoI18n";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { rubatoApp, useRubatoUpdateCheck, type RubatoRestartStatus, type RubatoVersion } from "../../state/rubatoApp";
@@ -121,8 +122,9 @@ const JOB_POLL_MS = 3_000;
 /** Follows the job the updater runs, so the page shows it after it was left and opened again. */
 function useRubatoJob(environmentId: Parameters<typeof rubatoApp.restartStatus>[0]) {
   const [job, setJob] = useState<RubatoJob | null>(null);
+  const { visible } = useSyncExternalStore(subscribeDocumentActivity, getDocumentActivity, getDocumentActivity);
   useEffect(() => {
-    if (environmentId === null) return;
+    if (environmentId === null || !visible) return;
     let stopped = false;
     const read = () => {
       rubatoApp.restartStatus(environmentId).then(
@@ -133,7 +135,7 @@ function useRubatoJob(environmentId: Parameters<typeof rubatoApp.restartStatus>[
     read();
     const timer = setInterval(read, JOB_POLL_MS);
     return () => { stopped = true; clearInterval(timer); };
-  }, [environmentId]);
+  }, [environmentId, visible]);
   return [job, setJob] as const;
 }
 

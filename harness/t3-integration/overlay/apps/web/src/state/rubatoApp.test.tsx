@@ -146,6 +146,7 @@ it.each([true, false])("only source Settings polls for source restart jobs (pack
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const bridge = Object.getOwnPropertyDescriptor(window, "desktopBridge");
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const release = { currentVersion: "0.2.46", phase: "up-to-date" };
   Object.defineProperty(window, "desktopBridge", { configurable: true, value: { rubatoRelease: {
     getInfo: async () => ({ isPackaged: packaged, version: release.currentVersion }),
@@ -164,9 +165,22 @@ it.each([true, false])("only source Settings polls for source restart jobs (pack
     }
     postRubato.mockClear();
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    expect(postRubato.mock.calls.filter(([, , action]) => action === "restart-status")).toHaveLength(packaged ? 0 : 20);
+    const statusReads = () => postRubato.mock.calls.filter(([, , action]) => action === "restart-status").length;
+    expect(statusReads()).toBe(packaged ? 0 : 20);
+    const setVisibility = (next: DocumentVisibilityState) => {
+      visibility.mockReturnValue(next);
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    };
+    setVisibility("hidden");
+    postRubato.mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(statusReads()).toBe(0);
+    setVisibility("visible");
+    await act(async () => {});
+    expect(statusReads()).toBe(packaged ? 0 : 1);
   } finally {
     act(() => root.unmount());
+    visibility.mockRestore();
     if (bridge) Object.defineProperty(window, "desktopBridge", bridge);
     else Reflect.deleteProperty(window, "desktopBridge");
     vi.unstubAllGlobals();
