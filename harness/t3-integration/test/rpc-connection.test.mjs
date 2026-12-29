@@ -251,13 +251,74 @@ const until = async (predicate, ms = 1000) => {
   const end = Date.now() + ms;
   while (!predicate()) { if (Date.now() > end) throw new Error('timed out'); await new Promise((resolve) => setTimeout(resolve, 2)); }
 };
-async function attached(answers) {
+async function attached(answers, bridge) {
   const client = fakeClient(answers);
-  const made = connection(client);
+  const made = connection(client, bridge);
   await made.conn.request({ type: 'switch_session', sessionPath: 's1' });
   client.listener({ runtimeId: 'r1', sequence: 0, status: 'idle', events: [] });
   return { client, ...made };
 }
+
+test('a peer lead reports only the answer after its child, delivery and goal wakes', async (t) => {
+  let pending = { active: 1 };
+  const { client, conn, records } = await attached({
+    get_awaited_wakes: { items: [] },
+    get_pending_work: () => pending,
+  }, { isPeerDelegation: async (id) => id === 't1' });
+  t.after(() => conn.close());
+  const send = (event) => settle(conn, client, conn.sequence + 1, event);
+  const reply = (content) => send({ type: 'message_end', message: { role: 'assistant', content, stopReason: 'stop' } });
+  const finishes = () => records.filter(record => record.type === 'agent_settled');
+  await send({ type: 'agent_start' });
+  await reply('조사가 끝나면 정리해서 넘길게.');
+  await send({ type: 'agent_settled' });
+  assert.equal(finishes().length, 0);
+  pending = { taskStatusUnknown: true, active: 0 };
+  await conn.checkHold(conn.hold);
+  assert.equal(conn.hold.emptySince, undefined, 'a failed child probe is not a completion');
+  pending = { active: 0, undelivered: 1 };
+  await conn.checkHold(conn.hold);
+  assert.equal(conn.hold.emptySince, undefined, 'terminal child still owes its notification');
+  pending = { active: 0, undelivered: 0 };
+  await conn.checkHold(conn.hold);
+  await send({ type: 'agent_start' });
+  await reply('검증 중이야.');
+  pending = { goal: 1 };
+  await send({ type: 'agent_settled' });
+  assert.equal(finishes().length, 0);
+  await send({ type: 'agent_start' });
+  pending = { active: 0, undelivered: 0, goal: 0, watching: 1, runningBackgrounds: 1, warming: 1, streamBlocking: 2 };
+  await reply('최종 조사 결과');
+  await send({ type: 'agent_settled' });
+  assert.equal(finishes().length, 1);
+  assert.equal(records.findLast(record => record.type === 'message_end').message.content, '최종 조사 결과');
+  assert.equal(records.at(-1).type, 'agent_settled');
+});
+
+test('peer wait does not swallow a failure, goal block or Stop, or hold non-peer turns', async (t) => {
+  for (const kind of ['failure', 'blocked', 'stop', 'local', 'companion']) {
+    const { client, conn, records } = await attached({
+      get_pending_work: { active: 1 },
+      get_awaited_wakes: { items: [] },
+      abort: {}, get_state: { isStreaming: false, pendingMessageCount: 0 },
+    }, { isPeerDelegation: async () => kind !== 'local', companionSession: async () => kind === 'companion' });
+    t.after(() => conn.close());
+    if (kind === 'companion') {
+      conn.asked = true;
+      await settle(conn, client, 1, { type: 'agent_start' });
+      conn.turnReplied = true;
+    }
+    if (kind === 'failure') await settle(conn, client, 1, { type: 'message_end', message: { role: 'assistant', stopReason: 'error' } });
+    if (kind === 'blocked') await settle(conn, client, 1, { type: 'tool_execution_end', toolName: 'update_goal', result: { details: { goal: { status: 'blocked' } } } });
+    await settle(conn, client, 2, { type: 'agent_settled' });
+    if (kind === 'stop') {
+      assert.ok(conn.hold);
+      await conn.request({ type: 'abort' });
+      assert.equal(records.at(-1).aborted, true);
+    }
+    assert.equal(records.at(-1)?.type, 'agent_settled', kind);
+  }
+});
 
 // decisions/t3-turn-held-on-awaited-wake.md
 test('a settle while a wake is awaited is held behind a wait row; the wake continues the turn', async () => {

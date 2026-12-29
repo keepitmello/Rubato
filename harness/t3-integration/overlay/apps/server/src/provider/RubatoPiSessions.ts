@@ -651,6 +651,11 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
       if (!bridge) continue;
       bridge.boundSession = (threadId: string) =>
         runPromise(piSessionOfThread(threadId).pipe(Effect.provideService(SqlClient.SqlClient, sql.value)));
+      if (Option.isSome(orchestrator)) {
+        const service = orchestrator.value;
+        bridge.isPeerDelegation = (threadId) => runPromise(service.getThreadShell(ThreadId.make(threadId))
+          .pipe(Effect.map((thread) => thread?.delegatedFrom != null)));
+      }
       bridge.sessionTitle = (threadId: string, title: string) => runPromise(retitle(threadId, title));
       bridge.sessionThread = (sessionId: string, request: PiThreadRequest) => runPromise(sessionThread(sessionId, request));
       bridge.checkRewind = (threadId: string, turns: number) => runPromise(checkRewind(threadId, turns));

@@ -39,6 +39,31 @@ async function setup(t) {
   t.after(async () => { await bridge.close(); await external.close(); await service.close(); await rm(root, { force:true, recursive:true }); });
   return { root, service, events, bridge, external };
 }
+test('a delegated native or AGY lead crosses the engine socket with one settle after its worker wakes', async (t) => {
+  const { root, bridge, service, external } = await setup(t);
+  bridge.isPeerDelegation = async () => true;
+  for (const [provider, modelId] of [['fixture', 'local'], ['agy', 'sub/gemini-4-neon']]) {
+    const { sessionId } = await external.create({ cwd: root, title: `Peer ${provider}` });
+    const records = [];
+    const connection = await bridge.openRpc({ threadId: `peer-${provider}`, cwd: root, onRecord: record => records.push(record) });
+    try {
+      await connection.request({ type: 'switch_session', sessionPath: sessionId });
+      await connection.request({ type: 'set_model', provider, modelId });
+      const worker = service.host.getSessionWorker(sessionId);
+      const pending = data => worker.request({ type: 'extension_request', name: 'fixture.pending-work', data });
+      await pending(1);
+      await connection.request({ type: 'prompt', message: 'reply:intermediate' });
+      await until(() => records.some(record => record.type === 'agent_settled' || record.type === 'tool_execution_start'));
+      assert.equal(records.some(record => record.type === 'agent_settled'), false);
+      await pending(0);
+      await worker.request({ type: 'prompt', message: 'reply:final' });
+      await until(() => records.some(record => record.type === 'agent_settled'));
+      assert.deepEqual(records.flatMap(record => record.type === 'message_end' ? [record.message.content[0].text]
+        : record.type === 'agent_settled' ? ['settled'] : []), ['answer to intermediate', 'answer to final', 'settled']);
+    } finally { await connection.close(); }
+  }
+});
+
 test('T3 discovers stored/live sessions and attaches without a duplicate worker; stopping T3 only detaches', async (t) => {
   const { root, service, events, bridge, external } = await setup(t);
   const created = await external.create({ cwd: root, title: 'Existing' });

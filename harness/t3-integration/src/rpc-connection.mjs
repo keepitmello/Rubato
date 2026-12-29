@@ -702,6 +702,16 @@ export class RubatoRpcConnection {
   emit(event) { if (!this.closed) this.onRecord(event); }
   async process(event) {
     if (!isVisibleCustomMessage(event?.message)) return;
+    if (event?.type === 'agent_start') {
+      this.replyFailed = false;
+      this.goalBlocked = false;
+    }
+    if (event?.type === 'message_end' && event.message?.role === 'assistant') {
+      this.replyFailed = ['error', 'aborted'].includes(event.message.stopReason);
+    }
+    if (event?.type === 'tool_execution_end' && event.toolName === 'update_goal' && !event.isError) {
+      this.goalBlocked = event.result?.details?.goal?.status === 'blocked';
+    }
     // A turn that ends while the engine restarts (it finished, or Stop) closes its restart row first.
     if (event?.type === 'agent_settled' && this.restart?.shown && !this.restart.ended) this.endRestartRow(this.restart, this.restart.reattached ? 'continued' : 'finished');
     if (event?.type === 'agent_settled') {
@@ -745,11 +755,29 @@ export class RubatoRpcConnection {
     this.emit(event);
   }
   async awaitedLabels() {
+    let labels = [];
     try {
       const answer = await this.command({ type: 'get_awaited_wakes' });
       const items = Array.isArray(answer?.items) ? answer.items : [];
-      return [...new Set(items.map((item) => nonempty(item?.description) || nonempty(item?.id)).filter(Boolean))];
-    } catch { return []; } // a runtime that cannot answer has nothing the turn should wait for
+      labels = [...new Set(items.map((item) => nonempty(item?.description) || nonempty(item?.id)).filter(Boolean))];
+    } catch { /* The terminal extension can be absent. */ }
+    if (!this.bridge.isPeerDelegation) return labels;
+    // A peer caller follows the original T3 run. Keep it open across Pi's internal
+    // turns, including the gap between a child's terminal event and its wake.
+    // Idle watches, long-lived servers and cache warming keep a runtime loaded
+    // but don't owe the caller another answer.
+    try {
+      this.peerDelegation ??= await this.bridge.isPeerDelegation(this.threadId);
+      if (!this.peerDelegation) return labels;
+      if (this.replyFailed || this.goalBlocked) return [];
+      if (labels.length) return labels;
+      const work = await this.command({ type: 'get_pending_work' });
+      if (work?.active > 0 || work?.undelivered > 0 || work?.taskStatusUnknown) return ['background work'];
+      if (work?.goal > 0) return ['goal continuation'];
+    } catch {
+      if (!this.closed && !this.engineLost()) return labels.length ? labels : ['background work'];
+    }
+    return [];
   }
   showHold(hold, labels) {
     const detail = labels.join(' · ');
