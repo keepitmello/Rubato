@@ -28,6 +28,7 @@ import { CALL_SAY_TOOL } from "./call.mjs";
 import { installRecentUserWords } from "./recent-user-words.mjs";
 import { installPromptPieceReminder } from "./prompt-piece-reminder.mjs";
 import { installDispatchReminder } from "./dispatch-reminder.mjs";
+import { installExternalDigReminder } from "./external-dig-reminder.mjs";
 import { installSourceClues } from "./source-clues.mjs";
 import { worldFragment, worldText } from "./world.mjs";
 import { busyUntil, showSchedule } from "./schedule.mjs";
@@ -200,6 +201,7 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
       installRecentUserWords(pi);
       installPromptPieceReminder(pi, { env });
       installDispatchReminder(pi, { env, sessionLink });
+      installExternalDigReminder(pi, { env });
       installSourceClues(pi, { env });
       const registerTool = registerWithLegacyNames(pi);
       registerTool({

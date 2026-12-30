@@ -36,15 +36,24 @@ export const DISPATCH_SKILL = "dispatching";
 export const MODEL_SKILL = "model-guide";
 const SKILLS = [DISPATCH_SKILL, MODEL_SKILL];
 export const SHORT_SEND = 200;
+export const PRESCRIPTIVE_LONG_BRIEF = 2500;
+export const PRESCRIPTIVE_CODE_PATHS = 3;
 export const DISPATCH_BLOCK = `일을 넘기기 전에 skill(${DISPATCH_SKILL})(~/.agents/skills/${DISPATCH_SKILL}/SKILL.md)로 브리프를 쓰고 ` +
   `skill(${MODEL_SKILL})(~/.agents/skills/${MODEL_SKILL}/SKILL.md)로 모델을 고른 뒤 다시 보내.`;
 export const SEND_DISPATCH_BLOCK = `일을 넘기기 전에 skill(${DISPATCH_SKILL})(~/.agents/skills/${DISPATCH_SKILL}/SKILL.md)로 브리프를 쓴 뒤 다시 보내.`;
+export const PRESCRIPTION_BLOCK =
+  "브리프에 코드 줄번호나 구현 상세가 많이 들어가 있어. 진단·설계·구현 방법은 리드 몫이야 — " +
+  "목표, 완료 기준, 금지 경계, 관측된 사실(검증된 실패 이력 포함)만 남기고 줄여서 보내. " +
+  "꼭 필요한 좌표라면 그대로 다시 보내면 통과해.";
 export { MODEL_GUIDE_REFRESH_BLOCK };
 /** How long a finished lead still counts as holding work in its folder. */
 export const HOLDER_WINDOW_MS = 48 * 60 * 60 * 1000;
 const HOLDER_ROWS = 6;
 const STATE_WORD = { running: "작업 중", asked: "나한테 물음", queued: "대기" };
 const ACTIVE_STATUS = new Set(["starting", "running", "waiting"]);
+const CODE_EXT = "(?:[cm]?[jt]sx?|py|go|rs|java|kt|rb|php|sh|sql|css|html)";
+const LINE_REF_RE = new RegExp(`(?:\\b[\\w.-]+\\.${CODE_EXT}:[0-9]+(?:\\s*[-–~]\\s*[0-9]+)?\\b|\\bL[0-9]{2,5}\\s*[-–~]\\s*L?[0-9]{2,5}\\b)`);
+const CODE_PATH_RE = new RegExp(`\\b[\\w./-]+\\.${CODE_EXT}\\b`, "g");
 
 function clock(at) {
   if (!Number.isFinite(at)) return "";
@@ -115,16 +124,55 @@ export function holderBlock(rows) {
     "다른 목표거나, 리드 결과를 따로 검수하거나, 기존 리드가 누적 패치 틀에 묶여 백지 재설계가 필요하거나, 돌던 일과 무관한 긴급 건이면 fresh: true로 띄우거나 그대로 다시 띄워.";
 }
 
-/** Whether this call hands over work: a new lead, or a message long enough to be a brief. */
+/** Extract the brief body from a local or remote handoff tool call. */
+export function briefText(event) {
+  const name = event?.toolName;
+  if (name === "session_create") return String(event.input?.text ?? event.input?.task ?? event.input?.prompt ?? "");
+  if (name === "session_send") return String(event.input?.text ?? "");
+  if (name === "peer_delegate") return String(event.input?.task ?? "");
+  if (name === "peer_thread_send") return String(event.input?.message ?? "");
+  return "";
+}
+
+/** Whether this call hands over work: a new lead (local or remote), or a message long enough to be a brief. */
 export function sendsBrief(event) {
-  if (event?.toolName === "session_create") return true;
-  return event?.toolName === "session_send" && String(event.input?.text ?? "").trim().length >= SHORT_SEND;
+  if (event?.toolName === "session_create" || event?.toolName === "peer_delegate") return true;
+  if (event?.toolName === "session_send" || event?.toolName === "peer_thread_send") {
+    return briefText(event).trim().length >= SHORT_SEND;
+  }
+  return false;
+}
+
+/**
+ * Detect briefs that likely prescribe code-level fixes instead of handing over goal, boundaries, and facts:
+ * - explicit code line-number references (`public.ts:79-87`, `L2977~L3012`), or
+ * - long briefs (>= 2,500 chars) packed with 3+ distinct code file paths.
+ */
+export function prescriptiveBriefSignal(text) {
+  const trimmed = String(text ?? "").trim();
+  if (trimmed.length < SHORT_SEND) return null;
+  if (LINE_REF_RE.test(trimmed)) return "line-ref";
+  if (trimmed.length >= PRESCRIPTIVE_LONG_BRIEF) {
+    const paths = new Set(trimmed.match(CODE_PATH_RE) ?? []);
+    if (paths.size >= PRESCRIPTIVE_CODE_PATHS) return "heavy-code-brief";
+  }
+  return null;
+}
+
+function briefTargetKey(event, cwd) {
+  const name = event?.toolName ?? "";
+  if (name === "session_create") return `${name}:${cwd ?? ""}`;
+  if (name === "session_send") return `${name}:${event.input?.sessionId ?? ""}`;
+  if (name === "peer_delegate") return `${name}:${event.input?.environmentId ?? ""}:${event.input?.projectId ?? ""}`;
+  if (name === "peer_thread_send") return `${name}:${event.input?.environmentId ?? ""}:${event.input?.remoteThreadId ?? ""}`;
+  return name;
 }
 
 export function installDispatchReminder(pi, { env = process.env, sessionLink, readPanel = () => readCompanionPanel(env), listSessions, now = Date.now } = {}) {
   const read = new Set();
   const reading = new Map();
   const shownFolders = new Set();
+  const nudgedBriefs = new Set();
   let modelGuideStamp = null;
   let windowBoundary;
   const fetchSessions = listSessions ?? (typeof sessionLink?.list === "function"
@@ -135,6 +183,7 @@ export function installDispatchReminder(pi, { env = process.env, sessionLink, re
     read.clear();
     reading.clear();
     shownFolders.clear();
+    nudgedBriefs.clear();
     modelGuideStamp = null;
     windowBoundary = undefined;
   };
@@ -144,6 +193,7 @@ export function installDispatchReminder(pi, { env = process.env, sessionLink, re
     read.clear();
     reading.clear();
     shownFolders.clear();
+    nudgedBriefs.clear();
     if (window.dispatching) read.add(DISPATCH_SKILL);
     if (window.modelGuideStamp !== null) read.add(MODEL_SKILL);
     modelGuideStamp = window.modelGuideStamp;
@@ -183,6 +233,7 @@ export function installDispatchReminder(pi, { env = process.env, sessionLink, re
   }
   pi.on("agent_start", (_event, ctx) => {
     reading.clear();
+    nudgedBriefs.clear();
     syncWindow(ctx);
   });
   pi.on("tool_call", (event, ctx) => {
@@ -190,16 +241,33 @@ export function installDispatchReminder(pi, { env = process.env, sessionLink, re
     if (sendsBrief(event)) {
       const live = activeSkillReads(ctx);
       const dispatched = live ? live.dispatching : read.has(DISPATCH_SKILL);
-      if (event?.toolName === "session_create") {
+      const isNewLead = event?.toolName === "session_create" || event?.toolName === "peer_delegate";
+      if (isNewLead) {
         const stamp = live ? live.modelGuideStamp : modelGuideStamp;
         if (!dispatched || stamp === null) return { block: true, reason: DISPATCH_BLOCK };
         const currentStamp = allocationConfigStamp({ env });
         if (stamp !== currentStamp) {
           return { block: true, reason: MODEL_GUIDE_REFRESH_BLOCK };
         }
-        return holderCheck(event, ctx);
+        if (event?.toolName === "session_create") {
+          return Promise.resolve(holderCheck(event, ctx)).then((held) => {
+            if (held) return held;
+            const key = briefTargetKey(event, targetFolder(event, ctx));
+            if (!nudgedBriefs.has(key) && prescriptiveBriefSignal(briefText(event))) {
+              nudgedBriefs.add(key);
+              return { block: true, reason: PRESCRIPTION_BLOCK };
+            }
+            return undefined;
+          });
+        }
+      } else if (!dispatched) {
+        return { block: true, reason: SEND_DISPATCH_BLOCK };
       }
-      if (!dispatched) return { block: true, reason: SEND_DISPATCH_BLOCK };
+      const key = briefTargetKey(event, targetFolder(event, ctx));
+      if (!nudgedBriefs.has(key) && prescriptiveBriefSignal(briefText(event))) {
+        nudgedBriefs.add(key);
+        return { block: true, reason: PRESCRIPTION_BLOCK };
+      }
       return undefined;
     }
     const matched = SKILLS.filter((skill) => opensSkillCall(event, skill));

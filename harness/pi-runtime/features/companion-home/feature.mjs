@@ -11,6 +11,7 @@ const LOCAL_RUNTIME_FILES = Object.freeze([
   "recent-user-words.mjs",
   "prompt-piece-reminder.mjs",
   "dispatch-reminder.mjs",
+  "external-dig-reminder.mjs",
   "source-clues.mjs",
 ]);
 const COMPANION_RUNTIME_FILES = Object.freeze([

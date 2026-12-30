@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCompanionHomeFactories } from '../../pi-runtime/features/companion-home/index.mjs';
-import { DISPATCH_BLOCK, MODEL_GUIDE_REFRESH_BLOCK, SEND_DISPATCH_BLOCK, SHORT_SEND, installDispatchReminder, isWarmCache } from '../../pi-runtime/features/companion-home/dispatch-reminder.mjs';
+import { DISPATCH_BLOCK, MODEL_GUIDE_REFRESH_BLOCK, PRESCRIPTION_BLOCK, PRESCRIPTIVE_LONG_BRIEF, SEND_DISPATCH_BLOCK, SHORT_SEND, installDispatchReminder, isWarmCache, prescriptiveBriefSignal } from '../../pi-runtime/features/companion-home/dispatch-reminder.mjs';
 import { createSessionTools } from '../../pi-runtime/features/session-link/tools.mjs';
 
 const DISPATCHING = '/Users/x/.agents/skills/dispatching/SKILL.md';
@@ -418,4 +418,49 @@ test('a single multi-line or chained bash read of both dispatching and model-gui
   const fake = buildCombo();
   await fake.runCall('bash', { command: `cat /tmp/other.txt\necho ${DISPATCHING}\necho ${MODEL_GUIDE}` }, 'fake');
   assert.equal((await fake.runCall('session_create', { cwd: '/repo/empty', text: long })).blocked, DISPATCH_BLOCK);
+});
+
+test('peer_delegate requires dispatching + model-guide; brief-sized peer_thread_send requires dispatching', async () => {
+  const run = session();
+  assert.equal(await run.call('peer_delegate', { environmentId: 'e1', projectId: 'p1', task: long }), DISPATCH_BLOCK);
+  assert.equal(await run.call('peer_thread_send', { environmentId: 'e1', remoteThreadId: 't1', message: long }), SEND_DISPATCH_BLOCK);
+  assert.equal(await run.call('peer_thread_send', { environmentId: 'e1', remoteThreadId: 't1', message: 'short ok' }), undefined);
+
+  await run.call('read', { path: DISPATCHING });
+  assert.equal(await run.call('peer_thread_send', { environmentId: 'e1', remoteThreadId: 't1', message: long }), undefined);
+  assert.equal(await run.call('peer_delegate', { environmentId: 'e1', projectId: 'p1', task: long }), DISPATCH_BLOCK);
+
+  await run.call('read', { path: MODEL_GUIDE });
+  assert.equal(await run.call('peer_delegate', { environmentId: 'e1', projectId: 'p1', task: long }), undefined);
+});
+
+test('prescriptive briefs trigger a 1-time soft stop per turn and pass on retry or revision', async () => {
+  const run = session();
+  await run.call('read', { path: DISPATCHING });
+  await run.call('read', { path: MODEL_GUIDE });
+
+  const lineRefBrief = `${long} Fix txgame-be/src/slot-suite/public.ts:79-87 by appending a version query.`;
+  assert.equal(prescriptiveBriefSignal(lineRefBrief), 'line-ref');
+  assert.equal(await run.call('session_create', { cwd: '/repo/a', text: lineRefBrief }), PRESCRIPTION_BLOCK);
+  // Retrying the same target in the same turn passes (soft stop, not permanent block).
+  assert.equal(await run.call('session_create', { cwd: '/repo/a', text: lineRefBrief }), undefined);
+
+  // New turn resets the soft stop.
+  run.agentStart();
+  const lRangeBrief = `${long} Remove OfflineServer at L2977~L3012 and patch the loader.`;
+  assert.equal(prescriptiveBriefSignal(lRangeBrief), 'line-ref');
+  assert.equal(await run.call('peer_delegate', { environmentId: 'e1', projectId: 'p1', task: lRangeBrief }), PRESCRIPTION_BLOCK);
+  // Revising to a clean goal/boundary brief passes immediately.
+  assert.equal(await run.call('peer_delegate', { environmentId: 'e1', projectId: 'p1', task: `${long} Goal: fix stale thumbnail caching on all three sites.` }), undefined);
+
+  // Long brief packed with 3+ distinct code file paths triggers once; clean long brief passes.
+  run.agentStart();
+  const cleanLong = 'Goal and verified user constraints only. '.repeat(Math.ceil(PRESCRIPTIVE_LONG_BRIEF / 35));
+  assert.equal(prescriptiveBriefSignal(cleanLong), null);
+  assert.equal(await run.call('session_send', { sessionId: 's1', text: cleanLong }), undefined);
+
+  const heavyCodeLong = `${cleanLong} Touch src/a.ts, src/b.mjs, and server/c.py directly.`;
+  assert.equal(prescriptiveBriefSignal(heavyCodeLong), 'heavy-code-brief');
+  assert.equal(await run.call('session_send', { sessionId: 's2', text: heavyCodeLong }), PRESCRIPTION_BLOCK);
+  assert.equal(await run.call('session_send', { sessionId: 's2', text: heavyCodeLong }), undefined);
 });
