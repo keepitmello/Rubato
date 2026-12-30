@@ -73,7 +73,7 @@ test("discovery 의 grok 변형도 베이스 하나로 묶여 피커에 남는�
   assert.equal(grok[0].name, CURSOR_GROK_FAST_NAME);
 });
 
-test("피커에는 쓰던 일곱만, 목록 순서로 남는다", () => {
+test("피커에는 지정된 모델만, 목록 순서로 남는다", () => {
   const presented = presentCursorPicker([
     cursor("claude-opus-4-7"),
     cursor("composer-2.5"),
@@ -81,6 +81,8 @@ test("피커에는 쓰던 일곱만, 목록 순서로 남는다", () => {
     cursor("gpt-5.6-sol"),
     cursor("claude-opus-5-thinking"),
     cursor("claude-opus-5"),
+    cursor("claude-opus-5-5-medium"),
+    cursor("claude-opus-5-6-medium"),
     cursor(CURSOR_GEMINI_38_FLASH_ID),
     cursor("kimi-k3"),
     cursor(CURSOR_FABLE_ID),
@@ -88,6 +90,26 @@ test("피커에는 쓰던 일곱만, 목록 순서로 남는다", () => {
     cursor("default"),
   ]);
   assert.deepEqual(presented.map((model) => model.id), [...CURSOR_PICKER_IDS]);
+});
+
+test("opus 5.5·5.6 변형은 베이스 하나로 접히고 opus 5는 빠진다", () => {
+  const presented = presentCursorPicker([
+    cursor("claude-opus-5"),
+    cursor("claude-opus-5-5-low"),
+    cursor("claude-opus-5-5-medium"),
+    cursor("claude-opus-5-5-high"),
+    cursor("claude-opus-5-5-high-fast"),
+    cursor("claude-opus-5-6-medium"),
+    cursor("claude-opus-5-6-xhigh"),
+    cursor("composer-2.5"),
+  ]);
+  assert.deepEqual(presented.map((model) => model.id), ["claude-opus-5-5", "claude-opus-5-6", "composer-2.5"]);
+  assert.equal(presented[0].upstreamModelId, "claude-opus-5-5-medium");
+  assert.equal(presented[0].compat?.cursorReasoning?.representativeVariantId, "claude-opus-5-5-medium");
+  assert.equal(presented[0].reasoning, true);
+  assert.deepEqual(presented[0].thinkingLevelMap, { low: "low", medium: "medium", high: "high" });
+  assert.equal(presented[1].upstreamModelId, "claude-opus-5-6-medium");
+  assert.deepEqual(presented[1].thinkingLevelMap, { medium: "medium", xhigh: "xhigh" });
 });
 
 test("discovery 에 없는 id 는 만들지 않는다", () => {

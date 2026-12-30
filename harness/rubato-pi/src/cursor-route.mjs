@@ -714,10 +714,12 @@ export function withCursorActivationCanary(provider, {
 }
 
 /** pinned factory 를 그 자리에서 불러온다. 정적 Cursor 모델을 만들지 않는다. */
-export async function loadPinnedCursorProvider() {
-  const module = await import(
-    pathToFileURL(senpiNested("@earendil-works/pi-ai/dist/providers/cursor.js")).href
-  );
+export async function loadPinnedCursorProvider(engineRoot) {
+  const target =
+    typeof engineRoot === "string" && engineRoot.trim() !== ""
+      ? join(engineRoot, "node_modules", "@earendil-works/pi-ai/dist/providers/cursor.js")
+      : senpiNested("@earendil-works/pi-ai/dist/providers/cursor.js");
+  const module = await import(pathToFileURL(target).href);
   if (typeof module.cursorProvider !== "function") throw new Error("pinned pi-ai has no cursorProvider in providers/cursor.js");
   return module.cursorProvider();
 }
@@ -754,7 +756,7 @@ function withCursorPickerPresentation(provider) {
  * 쓰던 일곱과 Grok 4.6 Fast 정체성만 보여 준다.
  */
 export async function cursorDirectProvider(options = {}) {
-  const native = options.provider ?? (await loadPinnedCursorProvider());
+  const native = options.provider ?? (await loadPinnedCursorProvider(options.engineRoot));
   return withCursorPickerPresentation(withCursorActivationCanary(withCursorHttp2Errors(native), options));
 }
 

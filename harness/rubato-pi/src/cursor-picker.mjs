@@ -15,11 +15,85 @@ export const CURSOR_PICKER_IDS = Object.freeze([
   CURSOR_GROK_ID,
   "gpt-5.6-sol",
   "claude-fable-5-1",
-  "claude-opus-5",
+  "claude-opus-5-5",
+  "claude-opus-5-6",
   "gemini-3.8-flash",
   "kimi-k3",
   "composer-2.5",
 ]);
+
+// pinned catalog-grouping 은 claude-opus-5-5 / claude-opus-5-6 을 모르므로
+// discovery 변형(-low/-medium/-high/-xhigh/-max)이 그대로 내려온다.
+// exact-match 인 keepPickerIds 가 버리지 않도록 gemini-3.8-flash 처럼 베이스 하나로 접는다.
+const CURSOR_OPUS_GENERATIONS = Object.freeze([
+  {
+    id: "claude-opus-5-5",
+    name: "Claude Opus 5.5 1M",
+    preferredVariantId: "claude-opus-5-5-medium",
+    variantPattern: /^claude-opus-5-5-(low|medium|high|xhigh|max)$/,
+  },
+  {
+    id: "claude-opus-5-6",
+    name: "Claude Opus 5.6",
+    preferredVariantId: "claude-opus-5-6-medium",
+    variantPattern: /^claude-opus-5-6-(low|medium|high|xhigh|max)$/,
+  },
+]);
+
+export function presentCursorOpus(models) {
+  if (!Array.isArray(models) || models.length === 0) return models;
+  const buckets = new Map(CURSOR_OPUS_GENERATIONS.map((gen) => [gen.id, { gen, base: undefined, variants: new Map() }]));
+  const kept = [];
+  for (const model of models) {
+    const id = model?.id ?? "";
+    let matched = false;
+    if (model?.provider === "cursor") {
+      for (const bucket of buckets.values()) {
+        if (id === bucket.gen.id) {
+          if (!bucket.base) bucket.base = model;
+          matched = true;
+          break;
+        }
+        const hit = bucket.gen.variantPattern.exec(id);
+        if (hit) {
+          if (!bucket.variants.has(hit[1])) bucket.variants.set(hit[1], model);
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (!matched) kept.push(model);
+  }
+  for (const { gen, base, variants } of buckets.values()) {
+    const firstVariant = variants.values().next().value;
+    const source = base ?? variants.get("medium") ?? variants.get("high") ?? firstVariant;
+    if (!source) continue;
+    const representativeVariantId = variants.get("medium")?.id
+      ?? variants.get("high")?.id
+      ?? firstVariant?.id
+      ?? gen.preferredVariantId;
+    const thinkingLevelMap = variants.size > 0
+      ? Object.fromEntries([...variants.keys()].map((level) => [level, level]))
+      : source.thinkingLevelMap;
+    kept.push({
+      ...source,
+      id: gen.id,
+      name: base?.name ?? gen.name,
+      reasoning: true,
+      upstreamModelId: representativeVariantId,
+      ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
+      compat: {
+        ...(source.compat ?? {}),
+        cursorReasoning: {
+          ...(source.compat?.cursorReasoning ?? {}),
+          capabilityId: gen.id,
+          representativeVariantId,
+        },
+      },
+    });
+  }
+  return kept;
+}
 
 // pinned catalog-grouping 은 gemini-3.8-flash 를 모른다 — alias 테이블과
 // capability 에 3.7 까지만 있어서 discovery 변형(`gemini-3.8-flash-medium` 등)이
@@ -71,7 +145,7 @@ export function presentCursorGemini38Flash(models) {
 
 export function presentCursorPicker(models) {
   return keepPickerIds(
-    presentCursorGrokFast(presentCursorGemini38Flash(models)),
+    presentCursorGrokFast(presentCursorOpus(presentCursorGemini38Flash(models))),
     CURSOR_PICKER_IDS,
   );
 }

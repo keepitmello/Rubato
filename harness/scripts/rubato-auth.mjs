@@ -547,9 +547,9 @@ async function loadModelRuntime(root) {
  * `Unknown provider: google-antigravity` 로 로그인이 통째로 막힌다 (cursor 도 같다).
  */
 const RUBATO_OWNED_PROVIDERS = Object.freeze({
-  cursor: async (env) => {
+  cursor: async (env, engineRoot) => {
     const { cursorDirectProvider } = await import("../rubato-pi/src/cursor-route.mjs");
-    return cursorDirectProvider({ env });
+    return cursorDirectProvider({ env, ...(engineRoot ? { engineRoot } : {}) });
   },
   kiro: async (env) => {
     const { kiroDirectProvider } = await import("../rubato-pi/src/kiro-route.mjs");
@@ -557,11 +557,11 @@ const RUBATO_OWNED_PROVIDERS = Object.freeze({
   },
 });
 
-export async function ensureProviderRegistered(runtime, providerId, env) {
+export async function ensureProviderRegistered(runtime, providerId, env, engineRoot) {
   if (runtime.models?.providers?.has?.(providerId)) return;
   const build = RUBATO_OWNED_PROVIDERS[providerId];
   if (!build) return;
-  runtime.registerNativeProvider(await build(env));
+  runtime.registerNativeProvider(await build(env, engineRoot));
 }
 
 export async function loginWithRuntime(runtime, providerId, type, interaction) {
@@ -586,7 +586,7 @@ async function engineRuntime(providerId, ctx) {
     authPath: authJsonPath(env, ctx.home),
     refreshOnCreate: false,
   });
-  await ensureProviderRegistered(runtime, providerId, env);
+  await ensureProviderRegistered(runtime, providerId, env, selection.root);
   return { runtime, root: selection.root, env };
 }
 

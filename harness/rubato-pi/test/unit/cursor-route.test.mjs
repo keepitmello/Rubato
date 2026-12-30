@@ -6,7 +6,7 @@
 // pinned `sanitizeCursorCallerHeaders` 를 그대로 부른다. 우리가 상상한 provider 를
 // 검사하면 실제 등록에서 터지는 지점을 못 본다.
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -29,6 +29,7 @@ import {
   fileActivationMarkerStore,
   isCursorHttp2Failure,
   issueCursorActivationMarker,
+  loadPinnedCursorProvider,
   rewriteCursorHttp2Error,
   runCursorCanary,
   verifyCursorActivationMarker,
@@ -798,4 +799,20 @@ test("피커 filterModels 는 쓰던 일곱만 남긴다", async () => {
     discoveredModel("default"),
   ]);
   assert.deepEqual(filtered.map((model) => model.id), ["gpt-5.6-sol", "composer-2.5"]);
+});
+
+test("loadPinnedCursorProvider는 전달된 engineRoot에서 providers/cursor.js를 읽는다", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-cursor-root-"));
+  try {
+    const targetDir = join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "providers");
+    mkdirSync(targetDir, { recursive: true });
+    writeFileSync(
+      join(targetDir, "cursor.js"),
+      'export function cursorProvider() { return { id: "cursor", fromEngineRoot: true }; }\n',
+    );
+    const loaded = await loadPinnedCursorProvider(root);
+    assert.deepEqual(loaded, { id: "cursor", fromEngineRoot: true });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
