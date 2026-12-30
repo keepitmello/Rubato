@@ -1,3 +1,5 @@
+import { ComposerContextId, type OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { referencedComposerContext } from "../../lib/composerContext";
 import { Atom } from "effect/reactivity";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -8,6 +10,7 @@ interface Projection {
 }
 
 interface MockDraft {
+  context?: OrchestrationMessageContext;
   text: string;
   attachments: Array<{ id: string; type: string; name: string; mimeType: string; sizeBytes: number; fileUri?: string }>;
 }
@@ -72,10 +75,15 @@ const draftOf = (key: string): MockDraft => {
 vi.mock("../../state/use-composer-drafts", () => ({
   getComposerDraftSnapshot: (key: string) => {
     const entry = draftOf(key);
-    return { text: entry.text, attachments: [...entry.attachments] };
+    return { text: entry.text, context: entry.context, attachments: [...entry.attachments] };
   },
   setComposerDraftText: (key: string, text: string) => {
-    draftOf(key).text = text;
+    const draft = draftOf(key);
+    draft.context = referencedComposerContext(text, draft.context);
+    draft.text = text;
+  },
+  setComposerDraftContext: (key: string, context: OrchestrationMessageContext | undefined) => {
+    draftOf(key).context = context;
   },
   replaceComposerDraftAttachments: (key: string, attachments: MockDraft["attachments"]) => {
     draftOf(key).attachments = [...attachments];
@@ -154,6 +162,22 @@ describe("editing a sent message", () => {
     expect(draftOf(KEY).text).toBe("half-written");
     expect(draftOf(KEY).attachments).toEqual([priorPhoto]);
     expect(getSentMessageEdit(KEY)).toBe(null);
+  });
+
+  it("restores the unsent terminal excerpt, not just its label, even after switching edit targets", () => {
+    const context: OrchestrationMessageContext = { version: 1, records: [{
+      version: 1, kind: "terminal", contextId: ComposerContextId.make("build"),
+      label: "Build output", terminalId: "main", terminalLabel: "Terminal",
+      lineStart: 7, lineEnd: 7, text: "Expected 3, received 1",
+    }] };
+    const text = "Explain [Build output](t3-context://v1/terminal/build)";
+    drafts.set(KEY, { text, context, attachments: [] });
+    beginSentMessageEdit(KEY, { id: "m1" as never, text: "first" }, false);
+    expect(draftOf(KEY).context).toBeUndefined();
+    beginSentMessageEdit(KEY, { id: "m2" as never, text: "second" }, false);
+    cancelSentMessageEdit(KEY);
+    expect(draftOf(KEY).text).toBe(text);
+    expect(draftOf(KEY).context).toEqual(context);
   });
 
   it("strips image/file context links and attachment-only placeholder text", () => {
