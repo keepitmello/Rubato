@@ -440,4 +440,14 @@ test("/diff opens staged-only changes and keeps showing worktree edits when both
   assert.deepEqual(await openDiff(), ["committed", "staged"]);
   writeFileSync(file, "working\n");
   assert.deepEqual(await openDiff(), ["staged", "working"]);
+
+  // A staged rename needs both paths to compare the original to its replacement.
+  const renamed = "사용 안내 tracked.txt";
+  git(cwd, ["mv", "tracked.txt", renamed]);
+  writeFileSync(join(cwd, renamed), "committed\n");
+  git(cwd, ["add", "--", renamed]);
+  assert.deepEqual(await openDiff(), ["committed", "committed"]);
+  git(cwd, ["commit", "-m", "rename"]);
+  writeFileSync(join(cwd, renamed), "working after rename\n");
+  assert.deepEqual(await openDiff(), ["committed", "working after rename"]);
 });
