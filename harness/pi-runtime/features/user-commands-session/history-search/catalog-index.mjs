@@ -65,9 +65,13 @@ function parseMessage(line, sessionFile, header) {
   const parsed = parseJsonLine(line);
   if (!isRecord(parsed) || parsed.type !== "message") return undefined;
   const message = parsed.message;
-  if (!isRecord(message) || message.role !== "user") return undefined;
-  const text = extractUserText(message.content);
-  if (text === undefined || !text.trim() || isSystemInjectedPrompt(text)) return undefined;
+  if (!isRecord(message) || message.role !== "user" || message.rubatoOrigin === "restart") return undefined;
+  // The app keeps its original input separately if Pi expanded it; true points
+  // to the unchanged first text block. Terminal and legacy prompts use content.
+  const original = message.rubatoAppText;
+  const text = typeof original === "string" ? original
+    : original === true ? message.content?.[0]?.text : extractUserText(message.content);
+  if (typeof text !== "string" || !text.trim() || isSystemInjectedPrompt(text)) return undefined;
   const rawTimestamp = parsed.timestamp;
   if (typeof rawTimestamp !== "string") return undefined;
   const timestamp = Date.parse(rawTimestamp);
