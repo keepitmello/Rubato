@@ -404,3 +404,40 @@ test("closing /history stops background reads for the closed picker", async (t) 
     assert.equal(lateRenders, 0);
   } finally { release.resolve(); spy.mock.restore(); syncBuiltinESMExports(); }
 });
+
+test("/diff opens staged-only changes and keeps showing worktree edits when both exist", async (t) => {
+  const cwd = join(scratch, "diff-index");
+  mkdirSync(cwd);
+  git(cwd, ["init", "-b", "main"]);
+  // Use Git's real difftool selection. Only replace the graphical viewer.
+  git(cwd, ["config", "difftool.vscode.cmd", 'cat "$LOCAL" "$REMOTE"']);
+  const file = join(cwd, "tracked.txt");
+  writeFileSync(file, "committed\n");
+  git(cwd, ["add", "tracked.txt"]);
+  git(cwd, ["commit", "-m", "baseline"]);
+  writeFileSync(file, "staged\n");
+  git(cwd, ["add", "tracked.txt"]);
+
+  const views = [];
+  const exec = async (command, args, options, pi) => {
+    const result = await pi.exec(command, args, options);
+    if (command === "git" && args[0] === "difftool") views.push(result);
+    return result;
+  };
+  const fixture = await startSession({ name: "diff-index", cwd, factories: createUserCommandSessionFactories({ exec }) });
+  t.after(() => fixture.close());
+  async function openDiff() {
+    const count = views.length;
+    await fixture.session.prompt("/diff");
+    const { text, component } = fixture.rendered.at(-1);
+    assert.match(text, /tracked\.txt/);
+    component.handleInput("\r");
+    await waitUntil(() => views.length > count, "difftool did not finish");
+    const { code, stdout, stderr } = views.at(-1);
+    assert.equal(code, 0, stderr);
+    return stdout.trimEnd().split(/\r?\n/);
+  }
+  assert.deepEqual(await openDiff(), ["committed", "staged"]);
+  writeFileSync(file, "working\n");
+  assert.deepEqual(await openDiff(), ["staged", "working"]);
+});
