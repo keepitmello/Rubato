@@ -3,6 +3,7 @@ import type { RpcResponse, RpcSessionState } from "@earendil-works/pi-coding-age
 import { log } from "@rubato/utils"
 
 import type { RunnerOutcome } from "../in-process/child-handle"
+import type { PendingWorkHoldOptions } from "../in-process/child-handle"
 import type {
   ChildAwaitedWake,
   ChildEventListener,
@@ -26,6 +27,15 @@ import { agentEndOutcome, exitTurnOutcome, extractAssistantText, promptFailureOu
  * engine's extension-rpc command the same way the app asks a lead.
  */
 export const CHILD_AWAITED_WAKES_REQUEST = "rubato.terminal.awaited-wakes"
+const CHILD_PENDING_WORK_REQUESTS = [
+  "rubato.task.pending-work",
+  "rubato.terminal.pending-work",
+  "rubato.research.pending-work",
+  "rubato.codemode.pending-work",
+] as const
+const DEFAULT_PENDING_WORK_POLL_MS = 250
+const DEFAULT_PENDING_WORK_SETTLE_MS = 3_000
+const DEFAULT_PENDING_WORK_STUCK_DELIVERY_MS = 90_000
 export const HANDOFF_RETURN_BOUNCE_ENTRY_TYPE = "rubato.handoff-return-bounce"
 
 export type CreateRpcChildHandleOptions = {
@@ -34,6 +44,7 @@ export type CreateRpcChildHandleOptions = {
   readonly taskId: string
   readonly heartbeatIntervalMs: number
   readonly now: () => number
+  readonly hold?: PendingWorkHoldOptions
 }
 
 export type TrackedRpcChildHandle = RpcChildHandle & {
@@ -64,8 +75,21 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
   let handoffBouncePending = false
   let lastSeenAt: number | undefined
   let outcome: ChildExitOutcome | undefined
+  let holdTimer: ReturnType<typeof setTimeout> | undefined
+  let holdGeneration = 0
+  let holdingPendingWork = false
+
+  const clearHold = (): void => {
+    holdGeneration += 1
+    holdingPendingWork = false
+    if (holdTimer !== undefined) {
+      clearTimeout(holdTimer)
+      holdTimer = undefined
+    }
+  }
 
   const settleTurn = (settled: RunnerOutcome): void => {
+    clearHold()
     if (turnOutcome !== undefined) return
     turnOutcome = settled
     turnTracked = false
@@ -74,12 +98,105 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
     for (const waiter of outcomeWaiters.splice(0)) waiter(settled)
   }
 
+  const waitForPendingWorkThenSettle = (initialEvent: Parameters<typeof agentEndOutcome>[0]): void => {
+    if (holdingPendingWork || outcome !== undefined || abortedByUser) return
+    const pollMs = options.hold?.pollMs ?? DEFAULT_PENDING_WORK_POLL_MS
+    const settleMs = options.hold?.settleMs ?? DEFAULT_PENDING_WORK_SETTLE_MS
+    const stuckDeliveryMs = options.hold?.stuckDeliveryMs ?? DEFAULT_PENDING_WORK_STUCK_DELIVERY_MS
+    const clock = options.hold?.now ?? now
+    const generation = ++holdGeneration
+    holdingPendingWork = true
+    let settledOnce = false
+    let stuckSince: number | undefined
+    let latestEndEvent = initialEvent
+
+    const schedule = (delayMs: number, step: () => void): void => {
+      if (holdGeneration !== generation || outcome !== undefined || abortedByUser) return
+      if (holdTimer !== undefined) clearTimeout(holdTimer)
+      holdTimer = setTimeout(() => {
+        holdTimer = undefined
+        if (holdGeneration !== generation || outcome !== undefined || abortedByUser) return
+        step()
+      }, delayMs)
+      holdTimer.unref?.()
+    }
+
+    const finish = (): void => {
+      if (holdGeneration !== generation) return
+      settleTurn(abortedByUser ? { status: "cancelled" } : agentEndOutcome(latestEndEvent, turnBaseline, finalText, terminalAssistantMessage))
+    }
+
+    const check = async (): Promise<void> => {
+      if (holdGeneration !== generation || outcome !== undefined || abortedByUser || client.exited) {
+        if (holdGeneration === generation && outcome === undefined) finish()
+        return
+      }
+      const pending = await readChildPendingWork(client)
+      if (holdGeneration !== generation || outcome !== undefined || abortedByUser || client.exited) {
+        if (holdGeneration === generation && outcome === undefined) finish()
+        return
+      }
+      if (pending.active === 0 && pending.undelivered === 0) {
+        if (settledOnce) {
+          finish()
+          return
+        }
+        settledOnce = true
+        schedule(settleMs, () => {
+          void check()
+        })
+        return
+      }
+      settledOnce = false
+      if (pending.active === 0) {
+        stuckSince ??= clock()
+        if (clock() - stuckSince >= stuckDeliveryMs) {
+          finish()
+          return
+        }
+      } else {
+        stuckSince = undefined
+      }
+      schedule(pollMs, () => {
+        void check()
+      })
+    }
+
+    // Start checking immediately; only defer settlement if something is actually pending.
+    void (async () => {
+      if (holdGeneration !== generation || outcome !== undefined || abortedByUser || client.exited) {
+        if (holdGeneration === generation && outcome === undefined) finish()
+        return
+      }
+      const pending = await readChildPendingWork(client)
+      if (holdGeneration !== generation || outcome !== undefined || abortedByUser || client.exited) {
+        if (holdGeneration === generation && outcome === undefined) finish()
+        return
+      }
+      if (pending.active === 0 && pending.undelivered === 0) {
+        finish()
+        return
+      }
+      if (pending.active === 0) stuckSince = clock()
+      schedule(pollMs, () => {
+        void check()
+      })
+    })()
+  }
+
   client.onEvent((event) => {
     if (isHandoffBounceEntryEvent(event)) {
+      clearHold()
       handoffBouncePending = true
       terminalAssistantMessage = undefined
       finalText = undefined
       turnBaseline = undefined
+      return
+    }
+    if (event.type === "agent_start" && holdingPendingWork) {
+      // A background completion woke the child before the hold cleared: keep this run open for that turn.
+      clearHold()
+      terminalAssistantMessage = undefined
       return
     }
     if (event.type === "message_end") {
@@ -99,7 +216,16 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
       }
       handoffBouncePending = false
       model.onIdle()
-      settleTurn(abortedByUser ? { status: "cancelled" } : agentEndOutcome(event, turnBaseline, finalText, terminalAssistantMessage))
+      if (abortedByUser || outcome !== undefined || client.exited || !turnTracked) {
+        settleTurn(abortedByUser ? { status: "cancelled" } : agentEndOutcome(event, turnBaseline, finalText, terminalAssistantMessage))
+        return
+      }
+      const endOutcome = agentEndOutcome(event, turnBaseline, finalText, terminalAssistantMessage)
+      if (endOutcome.status === "error" || endOutcome.status === "cancelled") {
+        settleTurn(endOutcome)
+        return
+      }
+      waitForPendingWorkThenSettle(event)
     }
   })
 
@@ -205,6 +331,7 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
     followUp: (text) => runPrompt(text, "followUp"),
     abort: () => {
       abortedByUser = true
+      clearHold()
       return runCommand({ type: "abort" }, "abort")
     },
     subscribe: (listener: ChildEventListener) => client.onEvent(listener),
@@ -223,6 +350,7 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
     exitOutcome: () => outcome,
     waitForExit: () => (outcome ? Promise.resolve(outcome) : new Promise<ChildExitOutcome>((resolve) => exitWaiters.push(resolve))),
     dispose: () => {
+      clearHold()
       clearInterval(heartbeat)
       client.detach()
       return Promise.resolve()
@@ -231,6 +359,31 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
     startInitialPrompt: (text) => runPrompt(text),
     readTurnFacts: () => readTurnFacts(client),
   }
+}
+
+function countOf(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+}
+
+async function readChildPendingWork(client: RpcProtocolClient): Promise<{ readonly active: number; readonly undelivered: number }> {
+  if (client.exited) return { active: 0, undelivered: 0 }
+  const results = await Promise.all(
+    CHILD_PENDING_WORK_REQUESTS.map((name) =>
+      client
+        .send({ type: "extension_request", name } as unknown as Parameters<RpcProtocolClient["send"]>[0])
+        .catch(() => undefined),
+    ),
+  )
+  let active = 0
+  let undelivered = 0
+  for (const response of results) {
+    if (response?.success !== true) continue
+    const data = (response as { readonly data?: unknown }).data
+    if (typeof data !== "object" || data === null) continue
+    active += countOf((data as { readonly active?: unknown }).active)
+    undelivered += countOf((data as { readonly undelivered?: unknown }).undelivered)
+  }
+  return { active, undelivered }
 }
 
 async function readTurnFacts(client: RpcProtocolClient): Promise<ChildTurnFacts> {

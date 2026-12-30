@@ -127,14 +127,14 @@ export class TerminalNotifier {
 		return alreadyNotified;
 	}
 
-	notifyCompletion(id: string, runtime: TerminalRuntimeSession): void {
-		if (this.notified.has(id)) return;
+	notifyCompletion(id: string, runtime: TerminalRuntimeSession): boolean {
+		if (this.notified.has(id)) return false;
 		if (runtime.killedByAgent) {
 			this.notified.add(id);
-			return;
+			return false;
 		}
 		const delivery = getTerminalNotificationDelivery(this.deps);
-		if (!delivery) return;
+		if (!delivery) return false;
 
 		this.notified.add(id);
 		// A wait set while the agent's own background session ran: that completion already woke it.
@@ -146,5 +146,6 @@ export class TerminalNotifier {
 			backgroundNoticeKey: terminalBackgroundNoticeKey(id),
 		};
 		delivery.send(content, decision === "quiet" ? { quiet: true, details } : { details });
+		return decision !== "quiet";
 	}
 }

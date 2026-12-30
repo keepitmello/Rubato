@@ -366,6 +366,8 @@ test("a one-shot json run is woken by a background completion and holds only whi
 	assert.equal(sent.length, 1, "the completion reaches the agent in json mode");
 	assert.match(sent[0].message.content, /RESULT-X 7/);
 	assert.equal(sent[0].options.triggerTurn, true);
+	assert.deepEqual(pending(), { active: 0, undelivered: 1, watching: 0, runningBackgrounds: 0 }, "exited completion stays undelivered until message_start");
+	await handlers.get("message_start")?.({ type: "message_start", message: { role: "custom", ...sent[0].message } }, ctx);
 	assert.deepEqual(pending(), { active: 0, undelivered: 0, watching: 0, runningBackgrounds: 0 });
 });
 
@@ -476,6 +478,7 @@ test("a wait (bash sleep or monitor) set while a background session runs ends wi
 	writeFileSync(flag("tests"), "");
 	const testsNotice = await waitForNotice(/TESTS-DONE/);
 	assert.equal(testsNotice.options.triggerTurn, true, "the session the agent waited on wakes it");
+	await handlers.get("message_start")?.({ type: "message_start", message: { role: "custom", ...testsNotice.message } }, ctx);
 	assert.deepEqual(pending(), { active: 0, undelivered: 0, watching: 0, runningBackgrounds: 0 }, "the overtaken wait no longer holds the run");
 	writeFileSync(flag("wait"), "");
 	const waitNotice = await waitForNotice(/WAIT-DONE/);
@@ -488,6 +491,7 @@ test("a wait (bash sleep or monitor) set while a background session runs ends wi
 	writeFileSync(flag("alone"), "");
 	const aloneNotice = await waitForNotice(/ALONE-DONE/);
 	assert.equal(aloneNotice.options.triggerTurn, true, "a wait with nothing else running still wakes the agent");
+	await handlers.get("message_start")?.({ type: "message_start", message: { role: "custom", ...aloneNotice.message } }, ctx);
 
 	const build = await tools.get("bash").execute("call-4", {
 		command: `while [ ! -f ${flag("build")} ]; do sleep 0.1; done; echo BUILD-DONE`,
@@ -500,7 +504,9 @@ test("a wait (bash sleep or monitor) set while a background session runs ends wi
 	});
 	assert.match(textOf(watch), new RegExp(`while ${buildId} still running`));
 	writeFileSync(flag("build"), "");
-	assert.equal((await waitForNotice(/BUILD-DONE/)).options.triggerTurn, true);
+	const buildNotice = await waitForNotice(/BUILD-DONE/);
+	assert.equal(buildNotice.options.triggerTurn, true);
+	await handlers.get("message_start")?.({ type: "message_start", message: { role: "custom", ...buildNotice.message } }, ctx);
 	assert.deepEqual(pending(), { active: 0, undelivered: 0, watching: 0, runningBackgrounds: 0 }, "the overtaken watch no longer holds the run");
 	writeFileSync(flag("watch"), "");
 	await waitForNotice(/wait for the build\): [\s\S]*watcher/);
@@ -517,6 +523,89 @@ test("a wait (bash sleep or monitor) set while a background session runs ends wi
 	writeFileSync(flag("lonely"), "");
 	const lonely = await waitForNotice(/lonely watch/);
 	assert.equal(lonely.options.triggerTurn, true, "a watch with nothing else running still wakes the agent");
+});
+
+test("an exited background completion keeps pending-work undelivered and awaited wakes populated until message_start, consumption, or abort", async (t) => {
+	const { default: registerTerminal } = await import("./src/extension.ts");
+	const { SettingsManager } = await import("./src/host-sdk.ts");
+	const { TERMINAL_AWAITED_WAKES_REQUEST } = await import("./src/pending-work.ts");
+	const scratch = mkdtempSync(join(tmpdir(), "rubato-terminal-pending-delivery-"));
+	const handlers = new Map();
+	const rpc = new Map();
+	const sent = [];
+	const tools = new Map();
+	const pi = {
+		registerTool: (tool) => tools.set(tool.name, tool),
+		on: (event, handler) => handlers.set(event, handler),
+		rpc: { handle: (name, handler) => rpc.set(name, handler), emit() {} },
+		events: { emit() {} },
+		sendMessage: (message, options) => sent.push({ message, options }),
+		getActiveTools: () => ["bash", "bash_output"],
+		setActiveTools() {},
+	};
+	registerTerminal(pi, {
+		createSettingsManager: () => SettingsManager.inMemory({ terminal: { notify: "wake" } }),
+	});
+	const ctx = {
+		mode: "interactive",
+		cwd: scratch,
+		model: { provider: "fixture", id: "fake", api: "openai-completions" },
+		ui: { notify() {}, setStatus() {} },
+	};
+	t.after(async () => {
+		await handlers.get("session_shutdown")?.({ type: "session_shutdown", reason: "quit" }, ctx);
+		rmSync(scratch, { recursive: true, force: true });
+	});
+	await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
+	const pending = () => rpc.get("rubato.terminal.pending-work")();
+	const awaited = () => rpc.get(TERMINAL_AWAITED_WAKES_REQUEST)();
+
+	const waitForNotice = async (pattern) => {
+		const deadline = Date.now() + 5_000;
+		while (Date.now() < deadline) {
+			const found = sent.find((entry) => pattern.test(entry.message.content));
+			if (found) return found;
+			await delay(25);
+		}
+		assert.fail(`no notice matched ${pattern}`);
+	};
+
+	// 1. Cleared by message_start.
+	const first = await tools.get("bash").execute("call-1", {
+		command: "sleep 0.6; printf 'FIRST-DONE\\n'",
+		description: "first probe",
+		run_in_background: true,
+	});
+	const firstNotice = await waitForNotice(/FIRST-DONE/);
+	assert.equal(pending().undelivered, 1);
+	assert.deepEqual(awaited().items, [{ id: first.details.bash_id, description: "first probe" }]);
+	await handlers.get("message_start")?.({ type: "message_start", message: { role: "custom", ...firstNotice.message } }, ctx);
+	assert.equal(pending().undelivered, 0);
+	assert.deepEqual(awaited().items, []);
+
+	// 2. Cleared by bash_output consumption.
+	const second = await tools.get("bash").execute("call-2", {
+		command: "sleep 0.6; printf 'SECOND-DONE\\n'",
+		description: "second probe",
+		run_in_background: true,
+	});
+	await waitForNotice(/SECOND-DONE/);
+	assert.equal(pending().undelivered, 1);
+	await tools.get("bash_output").execute("call-2b", { bash_id: second.details.bash_id });
+	assert.equal(pending().undelivered, 0);
+	assert.deepEqual(awaited().items, []);
+
+	// 3. Cleared by session_abort.
+	await tools.get("bash").execute("call-3", {
+		command: "sleep 0.6; printf 'THIRD-DONE\\n'",
+		description: "third probe",
+		run_in_background: true,
+	});
+	await waitForNotice(/THIRD-DONE/);
+	assert.equal(pending().undelivered, 1);
+	await handlers.get("session_abort")?.({}, ctx);
+	assert.equal(pending().undelivered, 0);
+	assert.deepEqual(awaited().items, []);
 });
 
 test("a monitor the agent stops with kill_bash sends no watcher-killed event", async (t) => {

@@ -18,12 +18,23 @@ export const UNBOUNDED_BACKGROUND_HOLD_MS = 1_800_000;
  * as a default monitor would live. Its events still arrive while anything else holds the run.
  */
 export const PERSISTENT_MONITOR_HOLD_MS = DEFAULT_MONITOR_TIMEOUT_MS;
+/**
+ * Bound how long an exited background completion notice holds `undelivered` / awaited wakes
+ * if its target session never starts the turn (matching `holdForPendingWork`'s stuckDeliveryMs).
+ */
+export const PENDING_DELIVERY_TTL_MS = 90_000;
 
 export interface HeldBackground {
 	readonly id: string;
 	readonly startedAtMs: number;
 	/** The session is killed at its own deadline, so its exit notification always comes. */
 	readonly bounded: boolean;
+	readonly description?: string;
+}
+
+export interface HeldPendingDelivery {
+	readonly id: string;
+	readonly startedAtMs: number;
 	readonly description?: string;
 }
 
@@ -70,6 +81,7 @@ export function terminalPendingWork(input: {
 	readonly backgrounds: readonly HeldBackground[];
 	readonly monitors: readonly HeldMonitor[];
 	readonly queuedMonitorEvents: boolean;
+	readonly pendingDeliveries?: number;
 	readonly nowMs: number;
 }): TerminalPendingWork {
 	const watching = input.monitors.length;
@@ -82,9 +94,10 @@ export function terminalPendingWork(input: {
 		(entry) =>
 			!entry.reported && (!entry.persistent || input.nowMs < entry.startedAtMs + PERSISTENT_MONITOR_HOLD_MS),
 	).length;
+	const pendingDeliveries = Math.max(0, Math.floor(input.pendingDeliveries ?? 0));
 	return {
 		active: backgrounds + monitors,
-		undelivered: input.queuedMonitorEvents ? 1 : 0,
+		undelivered: (input.queuedMonitorEvents ? 1 : 0) + pendingDeliveries,
 		watching,
 		runningBackgrounds,
 	};
@@ -115,6 +128,7 @@ export function terminalAwaitedWakes(input: {
 	readonly delivers: boolean;
 	readonly backgrounds: readonly HeldBackground[];
 	readonly monitors: readonly HeldMonitor[];
+	readonly pendingDeliveries?: readonly HeldPendingDelivery[];
 	/** The person's latest message; waits started before it are not awaited. */
 	readonly setSinceMs?: number;
 }): AwaitedWake[] {
@@ -124,6 +138,8 @@ export function terminalAwaitedWakes(input: {
 		// A monitor's description is written for a reader; a session's is often its command.
 		...input.monitors.filter((entry) => !entry.persistent && !entry.reported),
 		...input.backgrounds.filter((entry) => entry.bounded),
+		// An exited job whose completion notice has not entered the turn yet is actively waking it.
+		...(input.pendingDeliveries ?? []),
 	]
 		.filter((entry) => entry.startedAtMs >= since)
 		.map((entry) => ({ id: entry.id, description: awaitedLabel(entry.id, entry.description) }));

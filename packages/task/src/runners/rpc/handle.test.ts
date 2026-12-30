@@ -132,6 +132,7 @@ describe("createRpcChildHandle turns the child starts on its own", () => {
     await harness.handle.followUp("start")
     expect(harness.handle.isRunActive?.()).toBe(true)
     turn(harness, "First pass done; waiting for the verifier.")
+    await harness.handle.waitForIdle()
     expect(harness.handle.isRunActive?.()).toBe(false)
 
     // when
@@ -150,6 +151,100 @@ describe("createRpcChildHandle turns the child starts on its own", () => {
     const harness = createHarness()
     expect(harness.handle.isRunActive?.()).toBe(false)
     await harness.handle.dispose()
+  })
+
+  test("#given an RPC child with pending background work #when agent_end arrives #then it stays open until the wake's turn finishes", async () => {
+    const child = Object.assign(new EventEmitter(), { pid: 4343 }) as unknown as ChildProcess
+    const listeners = new Set<(event: AgentSessionEvent) => void>()
+    let terminalPending = { active: 1, undelivered: 0 }
+    const client = {
+      stderrTail: "",
+      exited: false,
+      send: (command: { readonly type?: string; readonly name?: string }) => {
+        if (command.type === "extension_request" && command.name === "rubato.terminal.pending-work") {
+          return Promise.resolve({ success: true, data: terminalPending })
+        }
+        return Promise.resolve({ success: true, data: { active: 0, undelivered: 0 } })
+      },
+      onEvent: (listener: (event: AgentSessionEvent) => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      detach: () => listeners.clear(),
+    } as unknown as RpcProtocolClient
+    const handle = createRpcChildHandle({
+      client,
+      child,
+      taskId: "st_00000099",
+      heartbeatIntervalMs: 60_000,
+      now: () => Date.now(),
+      hold: { pollMs: 5, settleMs: 30, stuckDeliveryMs: 500 },
+    }) as RpcHandleWithTerminalFacts
+    const emit = (ev: unknown) => {
+      for (const listener of listeners) listener(ev as AgentSessionEvent)
+    }
+
+    await handle.followUp("run probe")
+    const outcome = handle.waitForOutcome()
+    emit({ type: "agent_start" })
+    emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Waiting on bash_1." }], stopReason: "stop" } })
+    emit({ type: "agent_end", willRetry: false, messages: [] })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(handle.isRunActive?.()).toBe(true)
+
+    // Job exits and wakes the child with the real answer before the hold expires.
+    terminalPending = { active: 0, undelivered: 0 }
+    emit({ type: "agent_start" })
+    emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Probe finished: OK." }], stopReason: "stop" } })
+    emit({ type: "agent_end", willRetry: false, messages: [] })
+    await expect(outcome).resolves.toMatchObject({ status: "completed", finalResponse: "Probe finished: OK." })
+    expect(handle.isRunActive?.()).toBe(false)
+    await handle.dispose()
+  })
+
+  test("#given an RPC child whose pending work clears without a wake #when settle grace expires #then it settles", async () => {
+    const child = Object.assign(new EventEmitter(), { pid: 4344 }) as unknown as ChildProcess
+    const listeners = new Set<(event: AgentSessionEvent) => void>()
+    let terminalPending = { active: 0, undelivered: 1 }
+    const client = {
+      stderrTail: "",
+      exited: false,
+      send: (command: { readonly type?: string; readonly name?: string }) => {
+        if (command.type === "extension_request" && command.name === "rubato.terminal.pending-work") {
+          return Promise.resolve({ success: true, data: terminalPending })
+        }
+        return Promise.resolve({ success: true, data: { active: 0, undelivered: 0 } })
+      },
+      onEvent: (listener: (event: AgentSessionEvent) => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      detach: () => listeners.clear(),
+    } as unknown as RpcProtocolClient
+    const handle = createRpcChildHandle({
+      client,
+      child,
+      taskId: "st_00000100",
+      heartbeatIntervalMs: 60_000,
+      now: () => Date.now(),
+      hold: { pollMs: 5, settleMs: 40, stuckDeliveryMs: 500 },
+    }) as RpcHandleWithTerminalFacts
+    const emit = (ev: unknown) => {
+      for (const listener of listeners) listener(ev as AgentSessionEvent)
+    }
+
+    await handle.followUp("run check")
+    const outcome = handle.waitForOutcome()
+    emit({ type: "agent_start" })
+    emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Waiting on bash_2." }], stopReason: "stop" } })
+    emit({ type: "agent_end", willRetry: false, messages: [] })
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    expect(handle.isRunActive?.()).toBe(true)
+    terminalPending = { active: 0, undelivered: 0 }
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    expect(handle.isRunActive?.()).toBe(true)
+    await expect(outcome).resolves.toMatchObject({ status: "completed", finalResponse: "Waiting on bash_2." })
+    await handle.dispose()
   })
 
   test("#given a tracked turn #when adoption is asked again #then the turn already tracked is kept", async () => {

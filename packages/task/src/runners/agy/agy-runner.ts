@@ -55,6 +55,7 @@ const RESUME_RPC_TIMEOUT_MS = 60_000
 const MCP_READY_TIMEOUT_MS = 20_000
 const MCP_SETTLE_MS = 300
 const DEFAULT_TERMINATE_GRACE_MS = 3_000
+const DEFAULT_PENDING_WORK_SETTLE_MS = 3_000
 const AGENT_LIST_CACHE_TTL_MS = 5 * 60_000
 const AGENT_VERIFY_TIMEOUT_MS = 15_000
 const AGENT_VERIFY_RETRY_DELAYS_MS: readonly number[] = [250, 750]
@@ -87,6 +88,7 @@ export type AgyRunnerOptions = {
   readonly agentVerifyTimeoutMs?: number
   readonly agentVerifyRetryDelaysMs?: readonly number[]
   readonly terminateGraceMs?: number
+  readonly pendingWorkSettleMs?: number
 }
 
 const AVAILABLE_COMMANDS_WAIT_MS = 50
@@ -573,6 +575,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #disposed = false
   #released = false
   readonly #terminateGraceMs: number
+  readonly #pendingWorkSettleMs: number
   #terminatePromise: Promise<void> | undefined
   #currentOutcome: Promise<RunnerOutcome> | undefined
   readonly #resolveModelGuide: AgyRunnerOptions["resolveModelGuide"]
@@ -597,6 +600,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #watchingCount = 0
   #holdingPendingWork = false
   #pendingWaiter: ((resolution: PendingWorkResolution) => void) | undefined
+  #pendingClearTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(
     taskId: string,
@@ -604,6 +608,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     onRelease: () => void,
     resolveModelGuide: AgyRunnerOptions["resolveModelGuide"],
     terminateGraceMs = DEFAULT_TERMINATE_GRACE_MS,
+    pendingWorkSettleMs = DEFAULT_PENDING_WORK_SETTLE_MS,
   ) {
     this.#resolveModelGuide = resolveModelGuide
     this.task_id = taskId
@@ -611,6 +616,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     this.#child = child
     this.#onRelease = onRelease
     this.#terminateGraceMs = Math.max(0, terminateGraceMs)
+    this.#pendingWorkSettleMs = Math.max(0, pendingWorkSettleMs)
 
     child.stdout.on("data", (chunk: Buffer | string) => {
       this.#buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8")
@@ -1128,7 +1134,15 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     }
   }
 
+  #clearPendingSettleTimer(): void {
+    if (this.#pendingClearTimer !== undefined) {
+      clearTimeout(this.#pendingClearTimer)
+      this.#pendingClearTimer = undefined
+    }
+  }
+
   #resolvePendingWaiter(resolution: PendingWorkResolution): boolean {
+    this.#clearPendingSettleTimer()
     const waiter = this.#pendingWaiter
     if (waiter === undefined) return false
     this.#pendingWaiter = undefined
@@ -1341,8 +1355,24 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     this.#pendingWorkCount = Math.max(items.length, Number.isFinite(pendingCount) ? Math.max(0, Math.floor(pendingCount)) : 0)
     this.#watchingCount = Number.isFinite(watchingCount) ? Math.max(0, Math.floor(watchingCount)) : 0
     this.#emit({ type: "awaited_wakes_updated", awaiting: items })
-    if (this.#pendingWorkCount === 0 && this.#holdingPendingWork) {
-      this.#resolvePendingWaiter({ kind: "cleared" })
+    if (this.#pendingWorkCount > 0) {
+      this.#clearPendingSettleTimer()
+      return
+    }
+    if (this.#holdingPendingWork) {
+      if (this.#pendingWorkSettleMs === 0) {
+        this.#resolvePendingWaiter({ kind: "cleared" })
+        return
+      }
+      if (this.#pendingClearTimer === undefined) {
+        this.#pendingClearTimer = setTimeout(() => {
+          this.#pendingClearTimer = undefined
+          if (this.#pendingWorkCount === 0 && this.#holdingPendingWork) {
+            this.#resolvePendingWaiter({ kind: "cleared" })
+          }
+        }, this.#pendingWorkSettleMs)
+        this.#pendingClearTimer.unref?.()
+      }
     }
   }
 
@@ -1749,6 +1779,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       releaseSlot,
       options.resolveModelGuide,
       options.terminateGraceMs ?? DEFAULT_TERMINATE_GRACE_MS,
+      options.pendingWorkSettleMs ?? DEFAULT_PENDING_WORK_SETTLE_MS,
     )
     liveHandle = handle
     if (controlServer) handle.attachControlClose(controlServer.close)

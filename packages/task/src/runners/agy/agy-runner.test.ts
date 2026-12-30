@@ -1571,6 +1571,64 @@ describe("createAgyManagedRunner", () => {
     await handle.dispose()
   })
 
+  test("keeps a held AGY turn open across the settle grace when /awaiting clears before /wake arrives", async () => {
+    const fake = makeFakeAgy({ delayPromptMs: 120, mcpReadyDelayMs: 0 })
+    const geminiConfigDir = path.join(fake.home, ".gemini", "config")
+    mkdirSync(geminiConfigDir, { recursive: true })
+    writeFileSync(
+      path.join(geminiConfigDir, "mcp_config.json"),
+      JSON.stringify({
+        mcpServers: {
+          "rubato-tools": { command: process.execPath, args: ["/tmp/agy-mcp-server.mjs"] },
+        },
+      }),
+    )
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH },
+      findBinary: () => fake.binPath,
+      mcpReadyTimeoutMs: 50,
+      mcpSettleMs: 0,
+      pendingWorkSettleMs: 150,
+    })
+    const handle = await runner.start(makeSpec(fake.cwd, { taskId: "st_00000044" }))
+    const envInfo = fake.readEnv()
+    await fetch(envInfo.CHILD_AWAITING_URL, {
+      method: "POST",
+      headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify({ items: [{ id: "bash_probe", description: "probe" }], active: 1, undelivered: 0 }),
+    })
+    let settled = false
+    const outcomePromise = handle.waitForOutcome().then((res) => {
+      settled = true
+      return res
+    })
+    await new Promise((resolve) => setTimeout(resolve, 220))
+    expect(settled).toBe(false)
+
+    // Clear /awaiting BEFORE /wake arrives (the race when a job exits just before wake POST).
+    await fetch(envInfo.CHILD_AWAITING_URL, {
+      method: "POST",
+      headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify({ items: [], active: 0, undelivered: 0 }),
+    })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(settled).toBe(false)
+    expect(handle.isRunActive?.()).toBe(true)
+
+    const wakeRes = await fetch(envInfo.CHILD_WAKE_URL, {
+      method: "POST",
+      headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify({ id: "wake-grace-1", customType: "senpi-terminal:notification", text: "Probe result ready!" }),
+    })
+    expect(wakeRes.status).toBe(204)
+    const outcome = await outcomePromise
+    expect(outcome.status).toBe("completed")
+    const prompts = fake.readLogs().filter((entry) => entry.method === "session/prompt")
+    expect(prompts.length).toBe(2)
+    expect(prompts[1].params.prompt[0].text).toContain("Probe result ready!")
+    await handle.dispose()
+  })
+
   test("TaskManager adopts self-woken AGY turns and updates run_epoch + final_response", async () => {
     const fake = makeFakeAgy({ mcpReadyDelayMs: 0, textAroundTool: true })
     const geminiConfigDir = path.join(fake.home, ".gemini", "config")

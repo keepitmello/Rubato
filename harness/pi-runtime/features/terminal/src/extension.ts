@@ -17,6 +17,7 @@ import {
 	TerminalNotifier,
 } from "./notify.ts";
 import {
+	PENDING_DELIVERY_TTL_MS,
 	TERMINAL_AWAITED_WAKES_REQUEST,
 	TERMINAL_CLEAR_PERSISTED_REQUEST,
 	TERMINAL_PENDING_WORK_REQUEST,
@@ -65,8 +66,32 @@ interface TerminalExtensionState {
 	/** Manifest recorder; present only while this process owns the session's lease. */
 	manifestWriter: TerminalManifestWriter | null;
 	recordedBackgroundIds: Set<string>;
+	backgroundMeta: Map<string, { id: string; description: string; startedAtMs: number; bounded: boolean }>;
+	pendingDeliveries: Map<string, { id: string; key: string; description: string; startedAtMs: number; queuedAtMs: number }>;
 	/** When the person last sent a message; a wait set before it no longer holds their turn open. */
 	lastPersonInputAtMs: number;
+}
+
+function activePendingDeliveries(state: TerminalExtensionState, nowMs: number) {
+	for (const [key, entry] of state.pendingDeliveries) {
+		if (nowMs - entry.queuedAtMs >= PENDING_DELIVERY_TTL_MS) {
+			state.pendingDeliveries.delete(key);
+		}
+	}
+	return [...state.pendingDeliveries.values()];
+}
+
+function terminalNoticeKeyFromMessage(message: unknown): string | undefined {
+	if (!message || typeof message !== "object") return undefined;
+	const record = message as { customType?: unknown; details?: { backgroundNoticeKey?: unknown; terminalSessionId?: unknown } };
+	if (record.customType !== TERMINAL_NOTIFICATION_CUSTOM_TYPE) return undefined;
+	if (typeof record.details?.backgroundNoticeKey === "string" && record.details.backgroundNoticeKey.trim()) {
+		return record.details.backgroundNoticeKey.trim();
+	}
+	if (typeof record.details?.terminalSessionId === "string" && record.details.terminalSessionId.trim()) {
+		return terminalBackgroundNoticeKey(record.details.terminalSessionId.trim());
+	}
+	return undefined;
 }
 
 export interface TerminalExtensionHost {
@@ -150,7 +175,22 @@ function bundleSinks(pi: ExtensionAPI, state: TerminalExtensionState): TerminalE
 		onBackgroundExit: (id, runtime) => {
 			state.recordedBackgroundIds.delete(id);
 			if (state.manifestWriter) void state.manifestWriter.recordBackgroundExit(id);
-			state.notifier?.notifyCompletion(id, runtime);
+			const meta = state.backgroundMeta.get(id);
+			state.backgroundMeta.delete(id);
+			const sent = state.notifier?.notifyCompletion(id, runtime) ?? false;
+			// Track waking completions in real Pi sessions until `message_start` commits them into a turn.
+			// Model-less external MCP bridge sessions (`RUBATO_EXTERNAL_WAKE=1`) never emit `message_start`.
+			if (sent && state.ctx?.model) {
+				const nowMs = Date.now();
+				const key = terminalBackgroundNoticeKey(id);
+				state.pendingDeliveries.set(key, {
+					id,
+					key,
+					description: meta?.description ?? id,
+					startedAtMs: meta?.startedAtMs ?? nowMs,
+					queuedAtMs: nowMs,
+				});
+			}
 		},
 	};
 }
@@ -196,6 +236,7 @@ function buildToolContext(pi: ExtensionAPI, state: TerminalExtensionState, host:
 		// Exit listeners registered before a reload reach the post-reload owner through the
 		// shared bundle, so this must dispatch via the bundle, never the instance notifier.
 		onBackgroundStart: (id: string, description: string, startedAtMs: number, bounded?: boolean) => {
+			state.backgroundMeta.set(id, { id, description, startedAtMs, bounded: bounded === true });
 			pi.events?.emit("rubato.background.started", { key: terminalBackgroundNoticeKey(id) });
 			state.bundle?.notifyBackgroundStart(id, description, startedAtMs, bounded);
 		},
@@ -203,6 +244,8 @@ function buildToolContext(pi: ExtensionAPI, state: TerminalExtensionState, host:
 			state.bundle?.notifyBackgroundExit(id, runtime);
 		},
 		onBackgroundConsumed: (id: string) => {
+			state.backgroundMeta.delete(id);
+			state.pendingDeliveries.delete(terminalBackgroundNoticeKey(id));
 			state.notifier?.acknowledge(id);
 			pi.events?.emit(BACKGROUND_NOTICE_CONSUMED_EVENT, {
 				key: terminalBackgroundNoticeKey(id),
@@ -396,6 +439,8 @@ export function registerTerminalExtension(pi: ExtensionAPI, host: TerminalExtens
 		lease: null,
 		manifestWriter: null,
 		recordedBackgroundIds: new Set(),
+		backgroundMeta: new Map(),
+		pendingDeliveries: new Map(),
 		lastPersonInputAtMs: 0,
 	};
 	const toolCtx = buildToolContext(pi, state, host);
@@ -432,15 +477,21 @@ export function registerTerminalExtension(pi: ExtensionAPI, host: TerminalExtens
 				})),
 		};
 	};
-	pi.rpc?.handle(TERMINAL_PENDING_WORK_REQUEST, () =>
-		terminalPendingWork({
+	pi.rpc?.handle(TERMINAL_PENDING_WORK_REQUEST, () => {
+		const nowMs = Date.now();
+		return terminalPendingWork({
 			...heldWork(),
 			queuedMonitorEvents: state.monitorNotifier?.hasQueuedEvents() ?? false,
-			nowMs: Date.now(),
-		}),
-	);
+			pendingDeliveries: activePendingDeliveries(state, nowMs).length,
+			nowMs,
+		});
+	});
 	pi.rpc?.handle(TERMINAL_AWAITED_WAKES_REQUEST, () => ({
-		items: terminalAwaitedWakes({ ...heldWork(), setSinceMs: state.lastPersonInputAtMs }),
+		items: terminalAwaitedWakes({
+			...heldWork(),
+			pendingDeliveries: activePendingDeliveries(state, Date.now()),
+			setSinceMs: state.lastPersonInputAtMs,
+		}),
 	}));
 	pi.rpc?.handle(TERMINAL_CLEAR_PERSISTED_REQUEST, async () => {
 		const writer = state.manifestWriter;
@@ -520,6 +571,15 @@ export function registerTerminalExtension(pi: ExtensionAPI, host: TerminalExtens
 		if (resumed.length > 0) state.monitorNotifier?.resume(resumed.map((monitor) => monitor.id));
 	});
 
+	pi.on("message_start", (event) => {
+		const key = terminalNoticeKeyFromMessage(event?.message);
+		if (key !== undefined) state.pendingDeliveries.delete(key);
+	});
+
+	pi.on("session_abort", () => {
+		state.pendingDeliveries.clear();
+	});
+
 	// The terminal tools describe themselves in their schemas; no prompt section is added.
 
 	pi.on("session_shutdown", async (event, ctx) => {
@@ -527,6 +587,7 @@ export function registerTerminalExtension(pi: ExtensionAPI, host: TerminalExtens
 		state.monitorNotifier = null;
 		state.notifier = null;
 		state.statusTicker.stop();
+		state.pendingDeliveries.clear();
 		const sessionKey = sessionKeyOf(ctx) ?? sessionKeyOf(state.ctx);
 		if (event.reason === "reload" && state.bundle && sessionKey !== undefined) {
 			// Keep state.bundle referenced: exit listeners captured by this instance's tool
@@ -537,6 +598,7 @@ export function registerTerminalExtension(pi: ExtensionAPI, host: TerminalExtens
 			await parkBundle(sessionKey, state.bundle);
 			return;
 		}
+		state.backgroundMeta.clear();
 		if (sessionKey !== undefined) await suspendAndFlushManifest(state, sessionKey);
 		const lease = state.lease;
 		state.lease = null;

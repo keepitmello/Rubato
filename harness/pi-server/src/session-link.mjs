@@ -18,7 +18,18 @@ import { remoteLeads } from './remote-leads.mjs';
 import { defaultAgyThinkingLevel, scheduledAgy } from './scheduled-agy.mjs';
 import { launchProductModel, productCatalogAliases } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { readSessionMetadata } from './session-metadata.mjs';
-import { AWAITED_WAKES_REQUEST, GOAL_PENDING_REQUEST, GOAL_RESUME_REQUEST, GOAL_START_REQUEST, PENDING_WORK_REQUEST, UI_METHODS } from './contracts.mjs';
+import {
+  AUTO_COMPACT_PENDING_WORK_REQUEST,
+  AWAITED_WAKES_REQUEST,
+  CODEMODE_PENDING_WORK_REQUEST,
+  GOAL_PENDING_REQUEST,
+  GOAL_RESUME_REQUEST,
+  GOAL_START_REQUEST,
+  PENDING_WORK_REQUEST,
+  RESEARCH_PENDING_WORK_REQUEST,
+  TERMINAL_PENDING_WORK_REQUEST,
+  UI_METHODS,
+} from './contracts.mjs';
 import { sideChatEntries } from '../../pi-runtime/features/session-link/side-chat.mjs';
 import { LEAD_ACK, TEXT_CHARS, WAKES } from '../../pi-runtime/features/session-link/message.mjs';
 import { EFFORT_LEVELS } from '../../pi-runtime/features/session-link/tools.mjs';
@@ -1146,24 +1157,47 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
 
   /**
    * The waits a lead's last turn left that will wake it again: the terminal's awaited wakes (the
-   * ones the app keeps a turn open for), subagents still running or owing their completion, and an
-   * active goal that continues the lead by itself.
+   * ones the app keeps a turn open for), background bash/monitor/research/eval/auto-compact work
+   * and undelivered wakes, subagents still running or owing their completion, and an active goal
+   * that continues the lead by itself.
    * null when no runtime holds the conversation; a source that cannot answer holds nothing.
    */
   async function awaitedWork(id) {
     const worker = need().host.getSessionWorker(id);
     if (!worker) return null;
-    const ask = (name) => {
+    let taskStatusUnknown = false;
+    const ask = (name, onError) => {
       let timer;
-      return Promise.race([worker.request({ type: 'extension_request', name }).catch(() => undefined),
+      return Promise.race([worker.request({ type: 'extension_request', name }).catch((error) => {
+        onError?.(error);
+        return undefined;
+      }),
         new Promise((done) => { timer = setTimeout(done, WARMING_ASK_MS); })]).finally(() => clearTimeout(timer));
     };
-    const [wakes, tasks, goal] = await Promise.all([ask(AWAITED_WAKES_REQUEST), ask(PENDING_WORK_REQUEST), ask(GOAL_PENDING_REQUEST)]);
+    const [wakes, tasks, terminal, research, codemode, autoCompact, goal] = await Promise.all([
+      ask(AWAITED_WAKES_REQUEST),
+      ask(PENDING_WORK_REQUEST, (error) => {
+        taskStatusUnknown = !/Unknown extension RPC request/.test(error?.message);
+      }),
+      ask(TERMINAL_PENDING_WORK_REQUEST),
+      ask(RESEARCH_PENDING_WORK_REQUEST),
+      ask(CODEMODE_PENDING_WORK_REQUEST),
+      ask(AUTO_COMPACT_PENDING_WORK_REQUEST),
+      ask(GOAL_PENDING_REQUEST),
+    ]);
     const count = (value) => { const number = Number(value); return Number.isFinite(number) && number > 0 ? number : 0; };
+    const pendingCount = (entry) => count(entry?.active) + count(entry?.undelivered);
     // An active goal starts the lead's next turn itself, so the end of this one is not the end of the work.
     // A runtime that did not answer (slow, or without the goal extension) is no "nothing is coming": the stored goal decides.
     const goalComing = goal === undefined ? (await goalOf(id))?.status === 'active' : goal.pending === true;
-    return (Array.isArray(wakes?.items) ? wakes.items.length : 0) + count(tasks?.active) + count(tasks?.undelivered) + (goalComing ? 1 : 0);
+    const total = (Array.isArray(wakes?.items) ? wakes.items.length : 0)
+      + pendingCount(tasks)
+      + pendingCount(terminal)
+      + pendingCount(research)
+      + pendingCount(codemode)
+      + count(autoCompact?.active)
+      + (goalComing ? 1 : 0);
+    return total > 0 ? total : taskStatusUnknown ? 1 : 0;
   }
   /**
    * The lead's goal as its goal extension stores it beside the transcript (pi-runtime
