@@ -1,6 +1,7 @@
 import { workTarget, type WorkLookup } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import { useGT } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useFocusEffect } from "@react-navigation/native";
+import { useCallback, useRef, useState } from "react";
 import { Alert, Pressable, View } from "react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
 
@@ -14,24 +15,32 @@ export function useOpenRoomLead(environmentId: EnvironmentId) {
   const gt = useGT();
   const selectDetail = useSelectWorkspaceDetail();
   const [opening, setOpening] = useState(false);
-  const busy = useRef(false);
+  // A response belongs to the room visit that started the lookup.
+  const pending = useRef<symbol | null>(null);
+  useFocusEffect(useCallback(() => {
+    setOpening(false);
+    return () => { pending.current = null; };
+  }, [environmentId]));
   async function open(sessionId: string | null, onReady?: () => void) {
-    if (busy.current || !sessionId) return;
-    busy.current = true;
+    if (pending.current || !sessionId) return;
+    const request = Symbol();
+    pending.current = request;
     setOpening(true);
     try {
       const answer = await postRubato<WorkLookup<EnvironmentId>>(
         environmentId, "/rubato/companion", "thread", { sessionId },
       );
+      if (pending.current !== request) return;
       const params = workTarget(environmentId, answer);
       if (params) {
         onReady?.();
         selectDetail({ name: "Thread", params });
       } else Alert.alert(gt`Thread isn’t ready yet`, gt`Try opening it again in a moment.`);
     } catch {
+      if (pending.current !== request) return;
       Alert.alert(gt`Couldn’t open the thread`, gt`Check the connection to your Mac and try again.`);
     }
-    busy.current = false;
+    pending.current = null;
     setOpening(false);
   }
   return { opening, open };
