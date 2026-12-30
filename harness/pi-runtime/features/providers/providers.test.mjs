@@ -232,6 +232,12 @@ async function drain(stream) {
   return { events, result: await stream.result() };
 }
 
+test("the installed runtime can load the default Cursor SDK without a session", async () => {
+  const route = await import(pathToFileURL(join(piAiRoot, "dist/rubato-features/providers/src/cursor-sdk-route.mjs")).href);
+  const cursorSdk = await route.loadCursorSdk({ engineRoot: staged.root });
+  assert.equal(typeof cursorSdk.Agent.create, "function");
+});
+
 test("feature stages one stock-bound closure and its default factory builds the admitted nine", async () => {
   assert.equal(providersFeature.id, "providers");
   assert.ok(providersFeature.files.every((entry) =>
