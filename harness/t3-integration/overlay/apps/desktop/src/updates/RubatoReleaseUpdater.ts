@@ -423,10 +423,12 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
    * Installs the downloaded release and reopens into it. Never checks or downloads first.
    * Refused while another install runs, with nothing downloaded, or while a call is on.
    */
-  async function install(source: string): Promise<RubatoReleaseInstallResult> {
+  async function install(source: string, target = state.downloadedVersion): Promise<RubatoReleaseInstallResult> {
     if (!enabled) return { accepted: false, reason: state.message ?? "Updates are off.", state };
     if (installing) return { accepted: false, reason: "The update is already installing.", state };
-    const target = state.downloadedVersion;
+    if (target !== state.downloadedVersion) {
+      return { accepted: false, reason: "The ready release changed. Review it before installing.", state };
+    }
     if (state.phase !== "downloaded" || target === null) {
       return {
         accepted: false,
@@ -438,10 +440,7 @@ export function createRubatoReleaseUpdater(deps: RubatoReleaseUpdaterDeps) {
       // The cached release stays clickable during a feed check. Let its events settle before
       // draining the engine: a feed error is not an installer error.
       await checking;
-      if (state.downloadedVersion !== target) {
-        return { accepted: false, reason: "The ready release changed. Review it before installing.", state };
-      }
-      return install(source);
+      return install(source, target);
     }
     // The poll keeps running: a check while installing returns at once, and after a refused or
     // failed install the next poll finds the release again.

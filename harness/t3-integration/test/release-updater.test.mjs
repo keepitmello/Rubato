@@ -531,3 +531,22 @@ test('a click on the cached release never silently installs a different release 
     { accepted: false, ready: '0.1.49', events: [], quits: 0 });
   assert.equal((await updater.install('manual')).accepted, true, 'the newly displayed release installs on the next click');
 });
+
+test('confirming an open menu prompt installs only the version named in that prompt', async () => {
+  const { updater, fake, calls, events, record } = makeUpdater();
+  updater.start();
+  const shown = await updater.check('menu');
+  fake.latest = '0.1.49';
+  await updater.check('poll');
+  assert.equal(shown.downloadedVersion, '0.1.48');
+  assert.equal(updater.getState().downloadedVersion, '0.1.49');
+  const stale = await updater.install('menu', shown.downloadedVersion);
+  assert.equal(stale.accepted, false);
+  assert.match(stale.reason, /ready release changed/i);
+  assert.deepEqual(events, [], 'declining a stale confirmation must not drain the engine');
+  assert.deepEqual(calls.quitAndInstall, []);
+  const current = await updater.check('menu');
+  assert.equal((await updater.install('menu', current.downloadedVersion)).accepted, true);
+  assert.equal(record().targetVersion, '0.1.49');
+  assert.equal(calls.quitAndInstall.length, 1);
+});

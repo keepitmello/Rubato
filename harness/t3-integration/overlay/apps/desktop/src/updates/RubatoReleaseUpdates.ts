@@ -482,7 +482,7 @@ export async function checkRubatoReleaseFromMenu(
         cancelId: 1,
       });
       if (response === 0) {
-        const result = await updater.install("menu");
+        const result = await updater.install("menu", state.downloadedVersion);
         if (!result.accepted)
           await show({ type: "warning", title: "Could not install the update", message: result.reason ?? "Try again.", buttons: ["OK"] });
       }
