@@ -1,5 +1,10 @@
 name: Prepare Android release compiler caches and toolchain
 description: Use the same checkout paths, SDK and build caches for warming and APK assembly.
+inputs:
+  warm-only:
+    description: Skip downloads and toolchain setup if the cache to warm already exists.
+    required: false
+    default: 'false'
 outputs:
   cache-hit:
     description: Exact compiler cache hit
@@ -31,8 +36,18 @@ runs:
         path: ${{ steps.paths.outputs.files }}
         key: android-arm64-v2-${{ steps.paths.outputs.pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-lock.json', 'harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/rubato-android.gradle') }}
         restore-keys: android-arm64-v2-
+        lookup-only: ${{ inputs.warm-only == 'true' }}
+
+    # On a partial hit the warmer still needs the old compiler outputs as its seed.
+    - id: warm-fallback
+      if: ${{ inputs.warm-only == 'true' && steps.restore.outputs.cache-matched-key != '' && steps.restore.outputs.cache-hit == 'false' }}
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.paths.outputs.files }}
+        key: ${{ steps.restore.outputs.cache-matched-key }}
 
     - name: Setup ccache for Android NDK C/C++ builds
+      if: ${{ inputs.warm-only != 'true' || steps.restore.outputs.cache-hit != 'true' }}
       shell: bash
       run: |
         command -v ccache >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ccache)
@@ -45,6 +60,7 @@ runs:
         ccache -z || true
 
     - name: Install missing Android SDK components
+      if: ${{ inputs.warm-only != 'true' || steps.restore.outputs.cache-hit != 'true' }}
       shell: bash
       run: |
         SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -71,6 +87,7 @@ runs:
         yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
 
     - name: Checkout pinned T3 source for mobile worktree
+      if: ${{ inputs.warm-only != 'true' || steps.restore.outputs.cache-hit != 'true' }}
       shell: bash
       env:
         T3_PIN: ${{ steps.paths.outputs.pin }}
