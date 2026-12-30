@@ -3,10 +3,14 @@ import { isEditorLaunch, openWithCode } from "../open-in-editor.mjs";
 
 function parseGitStatus(stdout) {
   const files = [];
-  for (const line of stdout.split("\n")) {
+  const entries = stdout.split("\0");
+  for (let i = 0; i < entries.length; i++) {
+    const line = entries[i];
     if (line.length < 4) continue;
     const status = line.slice(0, 2);
-    const file = line.slice(2).trimStart();
+    const file = line.slice(3);
+    // Porcelain -z gives the destination first and the source in the next entry.
+    const from = /[RC]/.test(status) ? entries[++i] : undefined;
     let statusLabel;
     if (status.includes("M")) statusLabel = "M";
     else if (status.includes("A")) statusLabel = "A";
@@ -15,7 +19,7 @@ function parseGitStatus(stdout) {
     else if (status.includes("R")) statusLabel = "R";
     else if (status.includes("C")) statusLabel = "C";
     else statusLabel = status.trim() || "~";
-    files.push({ status: statusLabel, statusLabel, file, stagedOnly: status[1] === " " });
+    files.push({ status: statusLabel, statusLabel, file, from, stagedOnly: status[1] === " " });
   }
   return files;
 }
@@ -40,7 +44,7 @@ export function createDiffExtension({ exec } = {}) {
           ctx.ui.notify("No UI available", "error");
           return;
         }
-        const result = await run("git", ["status", "--porcelain"], { cwd: ctx.cwd });
+        const result = await run("git", ["status", "--porcelain", "-z"], { cwd: ctx.cwd });
         if (result.code !== 0) {
           ctx.ui.notify("git status failed: " + result.stderr, "error");
           return;
@@ -66,7 +70,7 @@ export function createDiffExtension({ exec } = {}) {
               }
               return;
             }
-            const diffResult = await run("git", ["difftool", "-y", "--tool=vscode", ...(fileInfo.stagedOnly ? ["--cached"] : []), "--", fileInfo.file], { cwd: ctx.cwd });
+            const diffResult = await run("git", ["difftool", "-y", "--tool=vscode", ...(fileInfo.stagedOnly ? ["--cached"] : []), "--", ...(fileInfo.stagedOnly && fileInfo.from ? [fileInfo.from] : []), fileInfo.file], { cwd: ctx.cwd });
             if (diffResult.code !== 0) {
               const diffStderr = diffResult.stderr.trim();
               ctx.ui.notify("Failed to show diff with vscode for " + fileInfo.file + " (exit " + diffResult.code + ")" + (diffStderr ? ": " + diffStderr : ""), "error");
@@ -92,7 +96,8 @@ export function createDiffExtension({ exec } = {}) {
           const items = files.map((fileInfo, i) => {
             const key = String(i);
             filesByValue.set(key, fileInfo);
-            return { value: key, label: statusColor(theme, fileInfo.status) + " " + fileInfo.file };
+            const pathLabel = [fileInfo.from, fileInfo.file].filter(Boolean).map((p) => JSON.stringify(p).slice(1, -1)).join(" → ");
+            return { value: key, label: statusColor(theme, fileInfo.status) + " " + pathLabel };
           });
           const visibleRows = Math.min(files.length, 15);
           let currentIndex = 0;
