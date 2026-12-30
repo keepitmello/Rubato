@@ -284,6 +284,20 @@ test('the default branch warms the same narrow Android cache tags restore', asyn
   assert.deepEqual(save(job).with, save(release).with);
   assert.match(save(release).if, /github.ref == 'refs\/heads\/rubato\/base'/);
   const action = load('actions/android-release-setup/action.yml');
+  const warmSetup = job.steps.find(step => step.id === 'android-setup');
+  const apkSetup = release.steps.find(step => step.id === 'android-setup');
+  assert.equal(warmSetup.with?.['warm-only'], 'true');
+  assert.equal(apkSetup.with?.['warm-only'] ?? action.inputs['warm-only'].default, 'false');
+  const probe = action.runs.steps.find(step => step.id === 'restore');
+  assert.equal(probe.with['lookup-only'], "${{ inputs.warm-only == 'true' }}");
+  const fallback = action.runs.steps.find(step => step.id === 'warm-fallback');
+  assert.equal(fallback.if, "${{ inputs.warm-only == 'true' && steps.restore.outputs.cache-matched-key != '' && steps.restore.outputs.cache-hit == 'false' }}");
+  assert.equal(fallback.with.key, '${{ steps.restore.outputs.cache-matched-key }}');
+  assert.equal(fallback.with.path, probe.with.path);
+  for (const step of action.runs.steps.filter(step => step.run && step.id !== 'paths')) {
+    assert.equal(step.if, "${{ inputs.warm-only != 'true' || steps.restore.outputs.cache-hit != 'true' }}",
+      `APK builds and cold warmers need ${step.name}; an exact warm hit does not`);
+  }
   const paths = action.runs.steps.find(step => step.id === 'paths').run;
   assert.deepEqual(paths.match(/\$HOME\/[^"\n]+/g), ['$HOME/.gradle/caches/build-cache-1', '$HOME/.cache/ccache']);
   const key = action.runs.steps.find(step => step.id === 'restore').with.key;
