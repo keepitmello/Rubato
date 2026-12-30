@@ -74,6 +74,7 @@ export const mobileSettingsRedesignOverlays = [
   'apps/mobile/src/features/rubato-memory/memoryApi.ts',
   'apps/mobile/src/features/rubato-memory/MemoryDetailSheet.tsx',
   'apps/mobile/src/features/rubato-memory/SettingsRubatoMemoryRouteScreen.tsx',
+  'apps/mobile/src/features/rubato-memory/SettingsRubatoMemoryRouteScreen.test.tsx',
   'apps/mobile/src/features/rubato-memory/memoryLogic.test.ts',
 ];
 
