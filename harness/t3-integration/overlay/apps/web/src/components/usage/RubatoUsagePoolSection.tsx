@@ -98,9 +98,12 @@ export function RubatoPoolSection<TLink extends { readonly driver: string; reado
     details: ReturnType<typeof cursorUsageWindowDetails>,
   ) => ReactNode;
 }) {
-  // Rubato rows can name a driver T3 does not ship (a Gemini API key → "gemini").
+  // Upstream T3 renamed `cursor` to "Grok Build"; keep Cursor's name here.
+  // Rubato rows can also name a driver T3 does not ship (a Gemini API key → "gemini").
   const label =
-    providerClients.get(pool.driver)?.label ?? (pool.driver === "gemini" ? "Gemini API" : String(pool.driver));
+    pool.driver === "cursor"
+      ? "Cursor"
+      : (providerClients.get(pool.driver)?.label ?? (pool.driver === "gemini" ? "Gemini API" : String(pool.driver)));
   const windows = layout.windowsOf(pool);
   const m = useMessages();
   return (
