@@ -200,10 +200,14 @@ export function SettingsRubatoMemoryRouteScreen() {
     }
   }, [environmentId, projectTitlesByRoot, lang, copy.loadFailed]);
 
+  // Refreshing project labels must not dismiss a memory someone is editing.
+  useEffect(() => {
+    setSelectedItem(null);
+  }, [environmentId]);
+
   useEffect(() => {
     setLoaded(null);
     setLoadError(null);
-    setSelectedItem(null);
     setDeletedKeys([]);
     resetRemoteSearch({ rerun: false });
     if (environmentId) void load();
