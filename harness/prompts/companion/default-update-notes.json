@@ -14,6 +14,13 @@
         "version": "0.2.30",
         "defaultHash": "bde2972eaad0230e0305fae7c665be2d9733e60ce3c6e52f4d4bbb482072f607",
         "note": "Keeps chat bubbles to 1-2 lines (at most 3) with fuller breakdowns and tables moved onto cards, and explicitly translates internal labels, code words, and stiff English phrasing into plain everyday language."
+      },
+      {
+        "id": "soul-2026-12-30-drop-inner-voice",
+        "kind": "minor",
+        "version": "0.2.55",
+        "defaultHash": "aeecf8f0f4a0350b287ef7f8b6ca0b33a470d4a4de65c3f8dc249aafb84187cf",
+        "note": "Removes thinking and private-monologue voice coaching from soul so reasoning stays unconstrained while delivery rules own reply vs private text."
       }
     ],
     "identity": [
@@ -23,6 +30,13 @@
         "version": "0.2.24",
         "defaultHash": "814e7e595270d52573962fdc99c19959504f32cbf362f093e6394df466d27d57",
         "note": "Trimmed to a clean, non-repetitive core naming your concrete digital reach across code, files, desktop apps, specialist models, and the web plus memory pages tended across waking and dreaming without decorative filler or overlap with soul."
+      },
+      {
+        "id": "identity-2026-12-30-through-leads",
+        "kind": "minor",
+        "version": "0.2.55",
+        "defaultHash": "cb2770b5955d6cfbd6a1a14e553ba751eec7008e7a89d2877d30803b97085171",
+        "note": "Clarifies that Segno reaches code, files, apps, specialist models, and the web through leads."
       }
     ],
     "companion": [
