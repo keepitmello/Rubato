@@ -416,6 +416,7 @@ export function FileViewer({
           aria-label={`Edit ${path}`}
           className="font-mono text-xs"
           value={draft}
+          readOnly={saving}
           onChange={(event) => setDraft(event.currentTarget.value)}
           rows={18}
         />
@@ -424,6 +425,7 @@ export function FileViewer({
             size="sm"
             className="flex-1"
             value={message}
+            readOnly={saving}
             onChange={(event) => setMessage(event.currentTarget.value)}
             placeholder="What you changed (optional, kept in the history)"
             aria-label="Change note"

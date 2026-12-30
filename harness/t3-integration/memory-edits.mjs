@@ -36,6 +36,7 @@ export const memoryOverlays = [
   'apps/web/src/components/settings/RubatoSkillProposals.test.tsx',
   'apps/web/src/components/settings/RubatoUserMemory.tsx',
   'apps/web/src/components/settings/RubatoMemoryMe.test.tsx',
+  'apps/web/src/components/settings/RubatoMemoryFileViewer.test.tsx',
   'apps/web/src/components/settings/RubatoUserMemory.logic.ts',
   'apps/web/src/components/settings/RubatoUserMemory.logic.test.ts',
   'apps/web/src/routes/_chat.settings.memory.tsx',
