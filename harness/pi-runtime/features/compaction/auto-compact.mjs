@@ -759,7 +759,7 @@ export function attachAutoCompact(pi, {
     if (wrapUpPending !== null) {
       wrapUpPending = null;
       const branch = readBranch(ctx);
-      if (isCompanion(ctx, branch) || !isEnabled(branch) || !hasUserInputSinceLastCompaction(branch)) return;
+      if (isCompanion(ctx, branch) || !isEnabled(branch) || !hasActivitySinceLastCompaction(branch)) return;
       compactInFlight = true;
       try {
         ctx.compact({
