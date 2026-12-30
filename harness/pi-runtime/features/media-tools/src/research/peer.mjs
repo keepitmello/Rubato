@@ -180,7 +180,7 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"peer_delegate",
 		"delegate",
 		"Peer Delegate Task",
-		"Delegate from this active Rubato conversation to a linked machine. peer_links lists targets, projects and models. Returns taskId for peer_task_status / peer_task_cancel and remoteChild.threadId as remoteThreadId for peer_thread_read / peer_thread_send. Completion wakes this conversation.",
+		"Delegate from this active Rubato conversation to a linked machine. Follow Skill(dispatching) and Skill(model-guide) before choosing a model and writing the brief. peer_links lists targets, projects and models. Returns taskId for peer_task_status / peer_task_cancel and remoteChild.threadId as remoteThreadId for peer_thread_read / peer_thread_send. Completion wakes this conversation.",
 		delegateParams,
 		{
 			transformParams: (p) => ({ background: true, ...p }),

@@ -495,10 +495,11 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
   const callHook = event => handlers.tool_call[0](event, {});
   const resultHook = (event) => handlers.tool_result.map((fn) => fn(event, {})).find(Boolean);
 
-  // 1. Agent & team_create blocked before reading dispatching + model-guide.
+  // 1. Agent, team_create, session_create, & peer_delegate blocked before reading dispatching + model-guide.
   assert.equal((await callHook({ toolName: "Agent", toolCallId: "a1", input: {} }))?.block, true);
   assert.equal((await callHook({ toolName: "team_create", toolCallId: "t1", input: {} }))?.reason, AGENT_DISPATCH_BLOCK);
   assert.equal((await callHook({ toolName: "session_create", toolCallId: "s1", input: {} }))?.reason, AGENT_DISPATCH_BLOCK);
+  assert.equal((await callHook({ toolName: "peer_delegate", toolCallId: "p1", input: {} }))?.reason, AGENT_DISPATCH_BLOCK);
   // The desktop and default ego browser workers require model-guide, not dispatching.
   assert.equal((await callHook({ toolName: "computer_use", toolCallId: "c1", input: {} }))?.block, true);
   assert.equal((await callHook({ toolName: "browser_agent", toolCallId: "b1", input: {} }))?.block, true);
@@ -514,10 +515,11 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
   assert.match(injected.content[0].text, /- Browser & Computer Use: agy\/gemini-helium \(medium\), anthropic\/claude-sonnet-5-6 \(high\)/);
   assert.doesNotMatch(injected.content[0].text, /- Team owner:|- Subagent main:/);
 
-  // 3. Agent & team_create now pass.
+  // 3. Agent, team_create, session_create, & peer_delegate now pass.
   assert.equal(await callHook({ toolName: "Agent", toolCallId: "a2", input: {} }), undefined);
   assert.equal(await callHook({ toolName: "team_create", toolCallId: "t2", input: {} }), undefined);
   assert.equal(await callHook({ toolName: "session_create", toolCallId: "s2", input: {} }), undefined);
+  assert.equal(await callHook({ toolName: "peer_delegate", toolCallId: "p2", input: {} }), undefined);
   assert.equal(await callHook({ toolName: "computer_use", toolCallId: "c2", input: {} }), undefined);
   assert.equal(await callHook({ toolName: "browser_agent", toolCallId: "b2", input: {} }), undefined);
 
@@ -530,6 +532,7 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
   const stale = await callHook({ toolName: "Agent", toolCallId: "a3", input: {} });
   assert.equal(stale?.block, true);
   assert.equal(stale?.reason, MODEL_GUIDE_REFRESH_BLOCK);
+  assert.equal((await callHook({ toolName: "peer_delegate", toolCallId: "p3", input: {} }))?.reason, MODEL_GUIDE_REFRESH_BLOCK);
   assert.equal((await callHook({ toolName: "computer_use", toolCallId: "c3", input: {} }))?.block, true);
 
   // 5. Re-reading ONLY model-guide refreshes live content and unblocks Agent.
@@ -537,6 +540,7 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
   const refreshed = resultHook({ toolName: "read", toolCallId: "r3", isError: false, content: [{ type: "text", text: rawSkill }] });
   assert.match(refreshed.content[0].text, /- Note: Live refreshed note\./);
   assert.equal(await callHook({ toolName: "Agent", toolCallId: "a4", input: {} }), undefined);
+  assert.equal(await callHook({ toolName: "peer_delegate", toolCallId: "p4", input: {} }), undefined);
 
   // 6. Deferred agent_allocation_note tool saves standing notes without materializing untouched seats.
   const noteTool = tools.get(ALLOCATION_NOTE_TOOL);
@@ -589,6 +593,7 @@ test("model-guide pre-read gate skips session_create in companion sessions so di
 
   assert.equal(await callHook({ toolName: "session_create", toolCallId: "s1", input: {} }), undefined);
   assert.equal((await callHook({ toolName: "Agent", toolCallId: "a1", input: {} }))?.block, true);
+  assert.equal((await callHook({ toolName: "peer_delegate", toolCallId: "p1", input: {} }))?.reason, AGENT_DISPATCH_BLOCK);
   assert.equal((await callHook({ toolName: "computer_use", toolCallId: "c1", input: {} }))?.block, true);
 });
 

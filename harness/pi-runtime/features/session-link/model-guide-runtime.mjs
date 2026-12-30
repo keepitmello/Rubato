@@ -2,8 +2,8 @@
 // AGY ACP × ordinary / companion):
 // 1. Dynamically injects the user's live resolved allocation when any agent reads model-guide/SKILL.md,
 //    and omits quota-spreading prose when no seat has quota spreading enabled.
-// 2. Enforces the per-context-window pre-read gate (dispatching + model-guide) before Agent and
-//    team_create, and re-requires only model-guide if ~/.rubato/agent-allocation.json changed mid-window.
+// 2. Enforces the per-context-window pre-read gate (dispatching + model-guide) before Agent,
+//    team_create, session_create, and peer_delegate, and re-requires only model-guide if ~/.rubato/agent-allocation.json changed mid-window.
 // 3. Registers the deferred `agent_allocation_note` tool (behind tool_search) to save standing model
 //    preferences into ~/.rubato/agent-allocation.json without materializing untouched default seats.
 import { workers } from "../media-tools/src/research/worker-capabilities.mjs";
@@ -40,7 +40,7 @@ export const WORKER_MODEL_GUIDE_REFRESH_BLOCK =
   `Settings › Models › Agent allocation changed since you last read Skill(${MODEL_GUIDE_SKILL}). ` +
   `Re-read ~/.agents/skills/${MODEL_GUIDE_SKILL}/SKILL.md for the current allocation, then retry.`;
 
-const GATED_SPAWN_TOOLS = new Set(["Agent", "team_create", "session_create"]);
+const GATED_SPAWN_TOOLS = new Set(["Agent", "team_create", "session_create", "peer_delegate"]);
 const WORKER_GUIDE_ONLY_TOOLS = new Set(["browser_agent", "computer_use"]);
 const SHELL_READER = /^\s*(?:cat|head|tail|less|more|nl|bat|sed\s+-n|rg|grep|type|get-content)\b[^|;&<>\r\n]*/i;
 
