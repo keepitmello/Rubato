@@ -39,6 +39,7 @@ import {
   replaceComposerDraftAttachments,
   scheduleUnusedComposerAttachmentCleanup,
   setComposerContextImporting,
+  setComposerDraftContext,
   setComposerDraftText,
 } from "../../state/use-composer-drafts";
 
@@ -53,6 +54,7 @@ export interface SentMessageEdit {
   /** A companion's room: rewound by the message itself, not by a checkpoint. */
   readonly companion: boolean;
   /** The draft the composer held before the edit took it over, given back on cancel. */
+  readonly previousContext: ReturnType<typeof getComposerDraftSnapshot>["context"];
   readonly previousDraft: string;
   readonly previousAttachments: ReadonlyArray<DraftComposerAttachment>;
 }
@@ -132,9 +134,10 @@ export function beginSentMessageEdit(
   const current = getSentMessageEdit(threadKey);
   const snapshot = current ? null : getComposerDraftSnapshot(threadKey);
   const previousDraft = current ? current.previousDraft : (snapshot?.text ?? "");
+  const previousContext = current ? current.previousContext : snapshot?.context;
   const previousAttachments = current ? current.previousAttachments : (snapshot?.attachments ?? []);
   if (!current) holdPreviousAttachments(threadKey, previousAttachments);
-  setEdit(threadKey, { messageId: message.id, companion, previousDraft, previousAttachments });
+  setEdit(threadKey, { messageId: message.id, companion, previousDraft, previousAttachments, previousContext });
   setComposerDraftText(threadKey, editableText(message.text));
   replaceComposerDraftAttachments(threadKey, []);
 
@@ -178,6 +181,7 @@ export function cancelSentMessageEdit(threadKey: string) {
   setEdit(threadKey, null);
   setComposerDraftText(threadKey, edit.previousDraft);
   replaceComposerDraftAttachments(threadKey, edit.previousAttachments);
+  if (edit.previousContext) setComposerDraftContext(threadKey, edit.previousContext);
   releasePreviousAttachmentHolds(threadKey);
 }
 
