@@ -548,12 +548,12 @@ async function loadModelRuntime(root) {
  */
 const RUBATO_OWNED_PROVIDERS = Object.freeze({
   cursor: async (env, engineRoot) => {
-    if (env?.RUBATO_CURSOR_BACKEND === "sdk") {
-      const { cursorSdkDirectProvider } = await import("../rubato-pi/src/cursor-sdk-route.mjs");
-      return cursorSdkDirectProvider({ env, ...(engineRoot ? { engineRoot } : {}) });
+    if (env?.RUBATO_CURSOR_BACKEND === "connect") {
+      const { cursorDirectProvider } = await import("../rubato-pi/src/cursor-route.mjs");
+      return cursorDirectProvider({ env, ...(engineRoot ? { engineRoot } : {}) });
     }
-    const { cursorDirectProvider } = await import("../rubato-pi/src/cursor-route.mjs");
-    return cursorDirectProvider({ env, ...(engineRoot ? { engineRoot } : {}) });
+    const { cursorSdkDirectProvider } = await import("../rubato-pi/src/cursor-sdk-route.mjs");
+    return cursorSdkDirectProvider({ env, ...(engineRoot ? { engineRoot } : {}) });
   },
   kiro: async (env) => {
     const { kiroDirectProvider } = await import("../rubato-pi/src/kiro-route.mjs");

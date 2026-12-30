@@ -752,7 +752,7 @@ export async function directProviders({
 } = {}) {
   const cursorFactory =
     routeFactories.cursor
-    ?? (env?.RUBATO_CURSOR_BACKEND === "sdk" ? cursorSdkDirectProvider : cursorDirectProvider);
+    ?? (env?.RUBATO_CURSOR_BACKEND === "connect" ? cursorDirectProvider : cursorSdkDirectProvider);
   const kiroFactory = routeFactories.kiro ?? kiroDirectProvider;
   const [openaiCodexProvider, xaiProvider, anthropicProvider, kiroNative, cursorProvider, opencodeProvider, vertexProvider] = await Promise.all([
     nativeFactoryLoader("openai-codex.js", "openaiCodexProvider"),
