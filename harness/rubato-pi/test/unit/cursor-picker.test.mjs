@@ -6,8 +6,6 @@ import {
   CURSOR_GROK_ID,
 } from "../../src/cursor-grok-fast.mjs";
 import {
-  CURSOR_GEMINI_38_FLASH_HIGH_ID,
-  CURSOR_GEMINI_38_FLASH_ID,
   CURSOR_PICKER_IDS,
   presentCursorPicker,
 } from "../../src/cursor-picker.mjs";
@@ -39,23 +37,25 @@ function discovered(rawIds) {
     }));
 }
 
-test("discovery 의 fable 변형이 베이스 하나로 묶여 피커에 남는다", () => {
-  // GetUsableModels 캡처의 실제 id 들. 표에 항목이 없던 동안에는
-  // 베이스로 묶이지 않아 `claude-fable-5-2` 행이 조용히 비어 있었다.
-  const presented = presentCursorPicker(discovered([
-    `${CURSOR_FABLE_ID}-high`,
-    `${CURSOR_FABLE_ID}-low`,
-    `${CURSOR_FABLE_ID}-medium`,
-    `${CURSOR_FABLE_ID}-xhigh`,
-    `${CURSOR_FABLE_ID}-max`,
-    `${CURSOR_FABLE_ID}-thinking-high`,
-    "composer-2.5",
-  ]));
-  const fable = presented.find((model) => model.id === CURSOR_FABLE_ID);
-  assert.ok(fable, "fable 행이 피커에 없다");
-  assert.equal(fable.contextWindow, 1_000_000);
-  assert.equal(fable.upstreamModelId, `${CURSOR_FABLE_ID}-medium`);
-  assert.equal(fable.thinkingLevelMap.xhigh, "xhigh");
+test("discovery 의 fable 5.2 변형이 베이스 하나로 접혀 피커에 남는다", () => {
+  const presented = presentCursorPicker([
+    cursor(`${CURSOR_FABLE_ID}-high`),
+    cursor(`${CURSOR_FABLE_ID}-low`),
+    cursor(`${CURSOR_FABLE_ID}-medium`),
+    cursor(`${CURSOR_FABLE_ID}-xhigh`),
+    cursor(`${CURSOR_FABLE_ID}-max`),
+    cursor("claude-fable-5-1"),
+    cursor("composer-2.5"),
+  ]);
+  assert.deepEqual(presented.map((model) => model.id), [CURSOR_FABLE_ID, "composer-2.5"]);
+  assert.equal(presented[0].upstreamModelId, `${CURSOR_FABLE_ID}-medium`);
+  assert.deepEqual(presented[0].thinkingLevelMap, {
+    high: "high",
+    low: "low",
+    medium: "medium",
+    xhigh: "xhigh",
+    max: "max",
+  });
 });
 
 test("discovery 의 grok 변형도 베이스 하나로 묶여 피커에 남는다", () => {
@@ -76,16 +76,21 @@ test("discovery 의 grok 변형도 베이스 하나로 묶여 피커에 남는�
 test("피커에는 지정된 모델만, 목록 순서로 남는다", () => {
   const presented = presentCursorPicker([
     cursor("claude-opus-4-7"),
-    cursor("composer-2.5"),
-    cursor("gpt-5.6-sol-high-fast"),
-    cursor("gpt-5.6-sol"),
-    cursor("claude-opus-5-thinking"),
     cursor("claude-opus-5"),
+    cursor("claude-fable-5-1"),
+    cursor("gpt-5.6-sol"),
+    cursor("gemini-3.8-flash-high"),
+    cursor("composer-2.5"),
+    cursor("gpt-6.3-astra-medium"),
+    cursor("gpt-6.2-sol-medium"),
+    cursor("claude-fable-5-2-medium"),
     cursor("claude-opus-5-5-medium"),
     cursor("claude-opus-5-6-medium"),
-    cursor(CURSOR_GEMINI_38_FLASH_ID),
+    cursor("claude-sonnet-5-6-medium"),
+    cursor("claude-haiku-5-5-thinking-medium"),
+    cursor("gemini-4-hydrogen-medium"),
+    cursor("gemini-helium-medium"),
     cursor("kimi-k3"),
-    cursor(CURSOR_FABLE_ID),
     cursor(CURSOR_GROK_ID),
     cursor("default"),
   ]);
@@ -112,55 +117,36 @@ test("opus 5.5·5.6 변형은 베이스 하나로 접히고 opus 5는 빠진다"
   assert.deepEqual(presented[1].thinkingLevelMap, { medium: "medium", xhigh: "xhigh" });
 });
 
+test("haiku 5.5 는 thinking 변형을 베이스로 접는다", () => {
+  const presented = presentCursorPicker([
+    cursor("claude-haiku-5-5-medium"),
+    cursor("claude-haiku-5-5-thinking-medium"),
+    cursor("claude-haiku-5-5-thinking-high"),
+  ]);
+  assert.deepEqual(presented.map((model) => model.id), ["claude-haiku-5-5"]);
+  assert.equal(presented[0].upstreamModelId, "claude-haiku-5-5-thinking-medium");
+});
+
 test("discovery 에 없는 id 는 만들지 않는다", () => {
   const presented = presentCursorPicker([
     cursor("composer-2.5"),
-    cursor("gpt-5.6-sol"),
+    cursor("gpt-6.2-sol-medium"),
   ]);
-  assert.deepEqual(presented.map((model) => model.id), ["gpt-5.6-sol", "composer-2.5"]);
+  assert.deepEqual(presented.map((model) => model.id), ["gpt-6.2-sol", "composer-2.5"]);
 });
 
-test("gemini 변형은 베이스 하나로 접힌 뒤 남는다", () => {
-  // pinned grouping 이 이 세대를 묶지 못해 discovery 는 variant id 로 온다.
+test("gemini 4 hydrogen·helium 변형이 접혀 남고 3.8 flash 는 빠진다", () => {
   const presented = presentCursorPicker([
-    cursor(`${CURSOR_GEMINI_38_FLASH_ID}-medium`),
-    cursor(`${CURSOR_GEMINI_38_FLASH_ID}-high`),
-    cursor(`${CURSOR_GEMINI_38_FLASH_ID}-low`),
+    cursor("gemini-3.8-flash-high"),
+    cursor("gemini-4-hydrogen-medium"),
+    cursor("gemini-4-hydrogen-high"),
+    cursor("gemini-helium-medium"),
+    cursor("gemini-helium-xhigh"),
     cursor("composer-2.5"),
   ]);
-  assert.deepEqual(presented.map((model) => model.id), [CURSOR_GEMINI_38_FLASH_ID, "composer-2.5"]);
-  // display 는 베이스, wire 는 high 고정 — 베어 id 는 캐시 0%라서.
-  assert.equal(presented[0].upstreamModelId, CURSOR_GEMINI_38_FLASH_HIGH_ID);
-  assert.equal(presented[0].compat?.cursorReasoning?.representativeVariantId, CURSOR_GEMINI_38_FLASH_HIGH_ID);
-  assert.equal(presented[0].contextWindow, 1_048_576);
-  assert.equal(presented[0].maxTokens, 65_536);
-});
-
-test("gemini 베이스가 오면 그대로 남는다", () => {
-  const presented = presentCursorPicker([
-    cursor(CURSOR_GEMINI_38_FLASH_ID),
-    cursor("kimi-k3"),
-  ]);
-  assert.deepEqual(presented.map((model) => model.id), [CURSOR_GEMINI_38_FLASH_ID, "kimi-k3"]);
-  assert.equal(presented[0].upstreamModelId, CURSOR_GEMINI_38_FLASH_HIGH_ID);
-});
-
-test("grouped 3.7 저장분만 있으면 3.8을 만들지 않는다", () => {
-  const presented = presentCursorPicker([
-    cursor("gemini-3.7-flash"),
-    cursor("composer-2.5"),
-  ]);
-  assert.deepEqual(presented.map((model) => model.id), ["composer-2.5"]);
-});
-
-test("grouped 3.7 위에 현재 변형이 있으면 현재 세대로 접힌다", () => {
-  const presented = presentCursorPicker([
-    cursor("gemini-3.7-flash"),
-    cursor(`${CURSOR_GEMINI_38_FLASH_ID}-high`),
-    cursor(`${CURSOR_GEMINI_38_FLASH_ID}-medium`),
-    cursor("composer-2.5"),
-  ]);
-  assert.deepEqual(presented.map((model) => model.id), [CURSOR_GEMINI_38_FLASH_ID, "composer-2.5"]);
+  assert.deepEqual(presented.map((model) => model.id), ["gemini-4-hydrogen", "gemini-helium", "composer-2.5"]);
+  assert.equal(presented[0].upstreamModelId, "gemini-4-hydrogen-medium");
+  assert.equal(presented[1].upstreamModelId, "gemini-helium-medium");
 });
 
 test("Grok Fast 변형은 베이스 하나로 접힌 뒤 남는다", () => {

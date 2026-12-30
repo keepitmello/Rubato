@@ -6,8 +6,6 @@
 import { createHash } from "node:crypto";
 import { CURSOR_GROK_FAST_NAME, CURSOR_GROK_ID } from "./cursor-grok-fast.mjs";
 import {
-  CURSOR_GEMINI_38_FLASH_HIGH_ID,
-  CURSOR_GEMINI_38_FLASH_ID,
   CURSOR_PICKER_IDS,
 } from "./cursor-picker.mjs";
 
@@ -24,7 +22,7 @@ export function asideCursorModelId(raw) {
   if (ASIDE_PREFIX.test(id)) id = id.slice("cursor/".length);
   if (id === `${CURSOR_GROK_ID}-fast`) return CURSOR_GROK_ID;
   if (id === "grok-4.7") return CURSOR_GROK_ID;
-  if (id === "claude-fable-5") return "claude-fable-5-1";
+  if (id === "claude-fable-5") return "claude-fable-5-2";
   return id;
 }
 
@@ -32,12 +30,17 @@ export function asideCursorCatalog() {
   return [
     { id: "cursor/grok-4.7", name: "Grok 4.7 Fast [Cursor]" },
     { id: "cursor/grok-4.7-fast", name: "Grok 4.7 Fast [Cursor]" },
-    { id: "cursor/claude-fable-5-1", name: "Fable 5.1 [Cursor/Claude]" },
-    { id: "cursor/claude-opus-5", name: "Opus 5 [Cursor/Claude]" },
-    { id: "cursor/gemini-3.8-flash", name: "3.8 Flash [Cursor/Gemini]" },
+    { id: "cursor/gpt-6.3-astra", name: "6.3 Astra [Cursor/GPT]" },
+    { id: "cursor/gpt-6.2-sol", name: "6.2 Sol [Cursor/GPT]" },
+    { id: "cursor/claude-fable-5-2", name: "Fable 5.2 [Cursor/Claude]" },
+    { id: "cursor/claude-opus-5-5", name: "Opus 5.5 [Cursor/Claude]" },
+    { id: "cursor/claude-opus-5-6", name: "Opus 5.6 [Cursor/Claude]" },
+    { id: "cursor/claude-sonnet-5-6", name: "Sonnet 5.6 [Cursor/Claude]" },
+    { id: "cursor/claude-haiku-5-5", name: "Haiku 5.5 [Cursor/Claude]" },
+    { id: "cursor/gemini-4-hydrogen", name: "4 Hydrogen [Cursor/Gemini]" },
+    { id: "cursor/gemini-helium", name: "Helium [Cursor/Gemini]" },
     { id: "cursor/kimi-k3", name: "K3 [Cursor/Kimi]" },
     { id: "cursor/composer-2.5", name: "Composer 2.5 [Cursor]" },
-    { id: "cursor/gpt-5.6-sol", name: "5.6 Sol [Cursor/GPT]" },
   ];
 }
 
@@ -106,8 +109,15 @@ export function cursorModelStub(id) {
 // 실측: type error / reason error). 목록에 있는 실 variant 항목을 그대로
 // 쓴다. gemini는 high(캐시 실측), fable은 medium(opus·sol 선례).
 const CURSOR_WIRE_VARIANT = {
-  [CURSOR_GEMINI_38_FLASH_ID]: CURSOR_GEMINI_38_FLASH_HIGH_ID,
-  "claude-fable-5-1": "claude-fable-5-1-medium",
+  "gemini-4-hydrogen": "gemini-4-hydrogen-high",
+  "gemini-helium": "gemini-helium-medium",
+  "gpt-6.3-astra": "gpt-6.3-astra-medium",
+  "gpt-6.2-sol": "gpt-6.2-sol-medium",
+  "claude-fable-5-2": "claude-fable-5-2-medium",
+  "claude-opus-5-5": "claude-opus-5-5-medium",
+  "claude-opus-5-6": "claude-opus-5-6-medium",
+  "claude-sonnet-5-6": "claude-sonnet-5-6-medium",
+  "claude-haiku-5-5": "claude-haiku-5-5-thinking-medium",
 };
 
 function normalizeCursorEntry(found) {

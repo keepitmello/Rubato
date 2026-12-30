@@ -786,7 +786,7 @@ test("저장분 베이스 stream 도 catalog Fast 로 pin 한다", async () => {
   assert.equal(seen?.legacyVariantId, grokFast("high"));
 });
 
-test("피커 filterModels 는 쓰던 일곱만 남긴다", async () => {
+test("피커 filterModels 는 지정된 커서 모델만 남긴다", async () => {
   const provider = await cursorDirectProvider({
     provider: pinnedShapedCursor({ fetchModels: async () => [] }),
     markerStore: memoryMarkerStore(),
@@ -796,9 +796,10 @@ test("피커 filterModels 는 쓰던 일곱만 남긴다", async () => {
     discoveredModel("claude-opus-4-7"),
     discoveredModel("composer-2.5"),
     discoveredModel("gpt-5.6-sol"),
+    discoveredModel("gpt-6.2-sol-medium"),
     discoveredModel("default"),
   ]);
-  assert.deepEqual(filtered.map((model) => model.id), ["gpt-5.6-sol", "composer-2.5"]);
+  assert.deepEqual(filtered.map((model) => model.id), ["gpt-6.2-sol", "composer-2.5"]);
 });
 
 test("loadPinnedCursorProvider는 전달된 engineRoot에서 providers/cursor.js를 읽는다", async () => {

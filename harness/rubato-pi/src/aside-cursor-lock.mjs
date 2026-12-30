@@ -51,7 +51,7 @@ export function asideCursorGrokAllowlist() {
   return [
     structuredClone({ id: "cursor/grok-4.7", name: "Grok 4.7 Fast [Cursor]", ...ASIDE_CURSOR_GROK_ROW }),
     structuredClone({ id: "cursor/grok-4.7-fast", name: "Grok 4.7 Fast [Cursor]", ...ASIDE_CURSOR_GROK_ROW }),
-    structuredClone({ id: "cursor/gemini-3.8-flash", name: "3.8 Flash [Cursor/Gemini]", ...ASIDE_CURSOR_GROK_ROW }),
+    structuredClone({ id: "cursor/gemini-4-hydrogen", name: "4 Hydrogen [Cursor/Gemini]", ...ASIDE_CURSOR_GROK_ROW }),
   ];
 }
 
