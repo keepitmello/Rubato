@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { readFileSync, realpathSync } from "node:fs";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -570,6 +570,12 @@ test("verify-desktop-package: validates macOS .app and Windows win-unpacked and 
     const fakeEngine = path.join(scratch, "fake-engine");
     await makeFakeEngine(fakeEngine);
 
+    // Workspace dependency links become real files in the shipped bundle.
+    if (process.platform !== "win32") {
+      await symlink("index.mjs", path.join(fakeEngine, "linked-entry.mjs"));
+      await symlink("missing-file", path.join(fakeEngine, "broken-entry.mjs"));
+    }
+
     // 1. Valid macOS .app
     const macApp = path.join(scratch, "dist-mac/mac-arm64/Rubato.app");
     const macRes = path.join(macApp, "Contents/Resources");
@@ -593,6 +599,12 @@ test("verify-desktop-package: validates macOS .app and Windows win-unpacked and 
       repoRoot: REPO_ROOT,
       engineDir: fakeEngine,
     });
+    if (process.platform !== "win32") {
+      const pi = path.join(macRes, "rubato", "engine", "pi");
+      assert.ok((await lstat(path.join(pi, "linked-entry.mjs"))).isFile());
+      assert.equal(await readFile(path.join(pi, "linked-entry.mjs"), "utf8"), "export const ok = true;\n");
+      await assert.rejects(lstat(path.join(pi, "broken-entry.mjs")), { code: "ENOENT" });
+    }
     const macArtifacts = path.join(scratch, "dist-mac");
     await writeFile(path.join(macArtifacts, "Rubato-0.2.0-arm64.dmg"), "dmg");
     await writeFile(path.join(macArtifacts, "Rubato-0.2.0-arm64.zip"), "zip");

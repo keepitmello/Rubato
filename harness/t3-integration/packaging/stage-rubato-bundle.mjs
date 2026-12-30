@@ -17,7 +17,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { builtinModules, createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -200,17 +200,20 @@ const IMPORT_SUFFIXES = ["", ".js", ".cjs", ".mjs", ".json", ".node", "/index.js
  */
 export async function findStrippedImportTargets(rootDir, targetPlatform, targetArch, { protectedPaths = null } = {}) {
   const hits = [];
-  const walk = async (absDir, rel) => {
-    const entries = await readdir(absDir, { withFileTypes: true }).catch(() => []);
+  const walk = (absDir, rel) => {
+    let entries;
+    try { entries = readdirSync(absDir, { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
       const childRel = rel ? `${rel}/${entry.name}` : entry.name;
       const full = path.join(absDir, entry.name);
-      if (entry.isDirectory()) { await walk(full, childRel); continue; }
+      if (entry.isDirectory()) { walk(full, childRel); continue; }
       if (!entry.isFile() || !/\.[cm]?js$/.test(entry.name) || !childRel.split("/").includes("node_modules")) continue;
       if (shouldStripPath(childRel, targetPlatform, targetArch)) continue;
-      const info = await stat(full).catch(() => null);
-      if (!info || info.size > 4_000_000) continue;
-      const source = await readFile(full, "utf8").catch(() => "");
+      let source;
+      try {
+        if (statSync(full).size > 4_000_000) continue;
+        source = readFileSync(full, "utf8");
+      } catch { continue; }
       for (const match of source.matchAll(RELATIVE_IMPORT_RE)) {
         const spec = match[1];
         // JSDoc `import('../types/x.d.ts')` is a type reference, not a runtime load.
@@ -227,7 +230,7 @@ export async function findStrippedImportTargets(rootDir, targetPlatform, targetA
       }
     }
   };
-  await walk(rootDir, "");
+  walk(rootDir, "");
   return hits;
 }
 
@@ -496,10 +499,11 @@ export async function readEngineReceiptProtectedPaths(enginePiDir) {
   return { files, withAncestors };
 }
 
-async function copyFilteredTree(srcDir, destDir, { targetPlatform, targetArch, stats, rootPrefix = "", protectedPaths = null }) {
-  await mkdir(destDir, { recursive: true });
-  const entries = await readdir(srcDir, { withFileTypes: true });
-  for (const entry of entries) {
+// Staging runs in a dedicated build process. This copy is inherently serial;
+// synchronous calls avoid a worker-pool round trip for every small file.
+function copyFilteredTree(srcDir, destDir, { targetPlatform, targetArch, stats, rootPrefix = "", protectedPaths = null }) {
+  mkdirSync(destDir, { recursive: true });
+  for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
     const relPosix = rootPrefix ? `${rootPrefix}/${entry.name}` : entry.name;
     if (!protectedPaths?.has(relPosix) && shouldStripPath(relPosix, targetPlatform, targetArch)) {
       stats.filesStripped += 1;
@@ -507,31 +511,19 @@ async function copyFilteredTree(srcDir, destDir, { targetPlatform, targetArch, s
     }
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
-    const info = await lstat(srcPath);
+    let info = lstatSync(srcPath);
     if (info.isSymbolicLink()) {
-      // Dereference symlinks when target exists inside repo; skip broken links.
-      let targetStat;
-      try {
-        targetStat = await stat(srcPath);
-      } catch {
+      // Dereference links exactly as before, skipping broken links.
+      try { info = statSync(srcPath); } catch {
         stats.filesStripped += 1;
         continue;
       }
-      if (targetStat.isDirectory()) {
-        await copyFilteredTree(srcPath, destPath, { targetPlatform, targetArch, stats, rootPrefix: relPosix, protectedPaths });
-      } else if (targetStat.isFile()) {
-        await copyFile(srcPath, destPath);
-        await chmod(destPath, (targetStat.mode & 0o777) | 0o600).catch(() => {});
-        stats.filesCopied += 1;
-        stats.bytes += targetStat.size;
-      }
-      continue;
     }
     if (info.isDirectory()) {
-      await copyFilteredTree(srcPath, destPath, { targetPlatform, targetArch, stats, rootPrefix: relPosix, protectedPaths });
+      copyFilteredTree(srcPath, destPath, { targetPlatform, targetArch, stats, rootPrefix: relPosix, protectedPaths });
     } else if (info.isFile()) {
-      await copyFile(srcPath, destPath);
-      await chmod(destPath, (info.mode & 0o777) | 0o600).catch(() => {});
+      copyFileSync(srcPath, destPath);
+      try { chmodSync(destPath, (info.mode & 0o777) | 0o600); } catch {}
       stats.filesCopied += 1;
       stats.bytes += info.size;
     }
@@ -728,7 +720,7 @@ async function pullTransitiveLocalImports({ resolvedRepo, resolvedOutput, target
         stats.bytes += info.size;
         queue.push(targetInBundle);
       } else if (info.isDirectory()) {
-        await copyFilteredTree(srcCandidate, targetInBundle, {
+        copyFilteredTree(srcCandidate, targetInBundle, {
           targetPlatform,
           targetArch,
           stats,
@@ -820,7 +812,7 @@ async function pullRuntimeNpmPackages({ resolvedRepo, resolvedOutput, targetPlat
     }
     const destPkgDir = path.join(resolvedOutput, "node_modules", pkgName);
     if (!existsSync(destPkgDir)) {
-      await copyFilteredTree(srcPkgDir, destPkgDir, {
+      copyFilteredTree(srcPkgDir, destPkgDir, {
         targetPlatform,
         targetArch,
         stats,
@@ -1012,7 +1004,7 @@ export async function stageRubatoBundle({
     }
     const piDest = path.join(resolvedOutput, "engine", "pi");
     const { withAncestors: engineProtectedPaths } = await readEngineReceiptProtectedPaths(sourceEngineDir);
-    await copyFilteredTree(sourceEngineDir, piDest, {
+    copyFilteredTree(sourceEngineDir, piDest, {
       targetPlatform: parsedTarget.platform,
       targetArch: parsedTarget.arch,
       stats,
@@ -1024,14 +1016,14 @@ export async function stageRubatoBundle({
     const pluginDest = path.join(resolvedOutput, "engine", "plugin");
     const embeddedPluginSrc = path.join(sourceEngineDir, "rubato-features", "rubato-components");
     if (pluginDir) {
-      await copyFilteredTree(path.resolve(pluginDir), pluginDest, {
+      copyFilteredTree(path.resolve(pluginDir), pluginDest, {
         targetPlatform: parsedTarget.platform,
         targetArch: parsedTarget.arch,
         stats,
         rootPrefix: "engine/plugin",
       });
     } else if (existsSync(embeddedPluginSrc)) {
-      await copyFilteredTree(embeddedPluginSrc, pluginDest, {
+      copyFilteredTree(embeddedPluginSrc, pluginDest, {
         targetPlatform: parsedTarget.platform,
         targetArch: parsedTarget.arch,
         stats,
@@ -1074,7 +1066,7 @@ export async function stageRubatoBundle({
   for (const [srcRel, destRel] of harnessDirs) {
     const srcAbs = path.join(resolvedRepo, srcRel);
     const destAbs = path.join(resolvedOutput, destRel);
-    await copyFilteredTree(srcAbs, destAbs, {
+    copyFilteredTree(srcAbs, destAbs, {
       targetPlatform: parsedTarget.platform,
       targetArch: parsedTarget.arch,
       stats,
@@ -1090,7 +1082,7 @@ export async function stageRubatoBundle({
     for (const { binary } of callAssets[parsedTarget.key]) {
       const name = path.dirname(binary);
       const rootPrefix = `${CALL_VENDOR}/${name}`;
-      await copyFilteredTree(path.join(callRuntimeDir, name), path.join(resolvedOutput, rootPrefix), {
+      copyFilteredTree(path.join(callRuntimeDir, name), path.join(resolvedOutput, rootPrefix), {
         targetPlatform: parsedTarget.platform, targetArch: parsedTarget.arch, stats, rootPrefix,
       });
     }
@@ -1112,7 +1104,7 @@ export async function stageRubatoBundle({
         const cSrc = path.join(srcAbs, entry.name);
         const cDest = path.join(destAbs, entry.name);
         if (entry.isDirectory()) {
-          await copyFilteredTree(cSrc, cDest, {
+          copyFilteredTree(cSrc, cDest, {
             targetPlatform: parsedTarget.platform,
             targetArch: parsedTarget.arch,
             stats,
@@ -1128,7 +1120,7 @@ export async function stageRubatoBundle({
       }
       continue;
     }
-    await copyFilteredTree(srcAbs, path.join(resolvedOutput, rel), {
+    copyFilteredTree(srcAbs, path.join(resolvedOutput, rel), {
       targetPlatform: parsedTarget.platform,
       targetArch: parsedTarget.arch,
       stats,
@@ -1174,7 +1166,7 @@ export async function stageRubatoBundle({
   // 3. Prompts: copy runtime prompt pieces (excluding evals/) and synthesize fresh .build/
   const promptsSrc = path.join(resolvedRepo, "harness/prompts");
   const promptsDest = path.join(resolvedOutput, "harness/prompts");
-  await copyFilteredTree(promptsSrc, promptsDest, {
+  copyFilteredTree(promptsSrc, promptsDest, {
     targetPlatform: parsedTarget.platform,
     targetArch: parsedTarget.arch,
     stats,
