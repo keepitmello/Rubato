@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { InputLifecycle } from "../input-lifecycle/state.mjs";
 import { MAX_SESSION_PAGE_SIZE } from "../session-catalog/catalog.mjs";
 import { applyFeatureToggles, readDisabledFeatures } from "../rubato-components/feature-toggles.mjs";
 import { resolvePiRuntime } from "../../resolve-runtime.mjs";
@@ -221,6 +222,41 @@ test("stock AgentSession registers the four commands, renders them, and drops a 
   t.after(() => disabled.close());
   assert.equal(commandNames(disabled.session).includes("help"), false);
   assert.deepEqual(commandNames(disabled.session), ["diff", "files", "history"]);
+});
+
+test("/history restores the person's original app input, not expanded context or restart notices", async (t) => {
+  const sessionDir = join(scratch, "history-original-sessions");
+  mkdirSync(sessionDir);
+  const manager = sdk.SessionManager.create(scratch, sessionDir);
+  const lifecycle = new InputLifecycle();
+  const original = "지난 회의 요약해 줘";
+  const stored = (parts, options) => {
+    const message = { role: "user", content: parts.map(text => ({ type: "text", text })), timestamp: Date.now() };
+    const id = lifecycle.begin({ sessionId: manager.getSessionId(), source: "rpc", text: parts[0], ...options });
+    lifecycle.bindMessage(id, message);
+    manager.appendMessage(message);
+    lifecycle.settle(id, "started");
+  };
+  manager.appendMessage({ role: "user", content: "legacy plain prompt", timestamp: Date.now() });
+  stored(["direct terminal prompt"], {}); // null is also used for actual non-app input
+  stored(["plain app prompt", "extra provider text"], { rubatoAppText: "plain app prompt", rubatoOrigin: "person" });
+  stored([original + "\n\n<t3_context version=\"1\">첨부 문서 내용</t3_context>"], { rubatoAppText: original, rubatoOrigin: "person" });
+  stored(["automatic app continuation"], { rubatoOrigin: "restart" });
+
+  let offered;
+  const fixture = await startSession({
+    name: "history-original", factories: createUserCommandSessionFactories(), sessionDir,
+    async onShow(overlay) {
+      offered = overlay.getFilteredEntries().map(entry => entry.text).sort();
+      overlay.searchInput.setValue(original);
+      overlay.rebuild();
+      overlay.handleInput("\r");
+    },
+  });
+  t.after(() => fixture.close());
+  await fixture.session.prompt("/history");
+  assert.deepEqual({ restored: fixture.editorText, offered }, { restored: original,
+    offered: ["legacy plain prompt", "direct terminal prompt", "plain app prompt", original].sort() });
 });
 
 test("/history pages the session catalog to Senpi recall and finds the oldest prompt", async (t) => {
