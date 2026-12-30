@@ -1,3 +1,4 @@
+import { useIsFocused } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { agenda, agendaTime, chooseMachines, watchSchedules, moveSchedule } from "@t3tools/shared/rubatoAgenda";
 import { useEnvironments } from "../../state/environments";
@@ -79,21 +80,21 @@ export function SettingsRubatoScheduleRouteScreen(props: { readonly initialCreat
       edit({ owner: createOn, target: createOn, task: null });
     }
   }, [createOn]);
+  const focused = useIsFocused();
   const watched = editor ? availableTargets.map((m) => m.environmentId) : ids;
   const watchedKey = JSON.stringify(watched);
-  useEffect(
-    () =>
-      watchSchedules(
-        watched,
-        scheduleApi,
-        (id, list) => {
-          setLists((old) => ({ ...old, [id]: list }));
-          setRefreshing(false);
-        },
-        () => AppState.currentState !== "background",
-      ),
-    [watchedKey, generation],
-  );
+  useEffect(() => {
+    if (!focused) return;
+    return watchSchedules(
+      watched,
+      scheduleApi,
+      (id, list) => {
+        setLists((old) => ({ ...old, [id]: list }));
+        setRefreshing(false);
+      },
+      () => AppState.currentState !== "background",
+    );
+  }, [focused, watchedKey, generation]);
   const reload = () => {
     setFailure(false);
     refresh((n) => n + 1);

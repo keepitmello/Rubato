@@ -65,6 +65,7 @@ export const mobileSettingsRedesignOverlays = [
   'apps/mobile/src/features/rubato-schedule/ScheduleStatusTag.tsx',
   'apps/mobile/src/features/rubato-schedule/TaskDetailSheet.tsx',
   'apps/mobile/src/features/rubato-schedule/TaskDetailSheet.test.tsx',
+  'apps/mobile/src/features/rubato-schedule/SettingsRubatoScheduleRouteScreen.test.tsx',
   'apps/mobile/src/features/rubato-schedule/TaskEditorSheet.tsx',
   'apps/mobile/src/features/rubato-schedule/SettingsRubatoScheduleRouteScreen.tsx',
   'apps/mobile/src/features/rubato-schedule/scheduleLogic.test.ts',
