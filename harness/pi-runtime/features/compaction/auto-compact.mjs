@@ -253,6 +253,24 @@ export function hasUserInputSinceLastCompaction(entries) {
   return false;
 }
 
+function isInternalCompactionCustomMessage(entry) {
+  return entry?.type === "custom_message" && (
+    entry.customType === CONTEXT_NOTES_CHECKPOINT_REQUEST_TYPE
+    || entry.customType === AUTO_COMPACT_NUDGE_CUSTOM_TYPE
+  );
+}
+
+function hasActivitySinceLastCompaction(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return false;
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (isCompactionEntry(entry)) return false;
+    if (entry?.type === "message" && entry.message?.role === "user") return true;
+    if (entry?.type === "custom_message" && !isInternalCompactionCustomMessage(entry)) return true;
+  }
+  return false;
+}
+
 export function shouldTriggerThresholdNudge({
   enabled,
   companion = false,
@@ -366,6 +384,7 @@ export function inspectPreExpiryState(branch) {
   let lastWorkAssistantAt = null;
   let saveRequested = false;
   let sawPostSaveWork = false;
+  let sawWorkTrigger = false;
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
     if (isCompactionEntry(entry)) break;
@@ -394,8 +413,9 @@ export function inspectPreExpiryState(branch) {
         }
         saveRequested = true;
         lastWorkAssistantAt = null;
-      } else {
+      } else if (!isInternalCompactionCustomMessage(entry)) {
         sawPostSaveWork = true;
+        sawWorkTrigger = true;
       }
     } else if (entry.type === "message" && entry.message.role === "assistant"
         && !["error", "aborted"].includes(entry.message.stopReason)) {
@@ -403,6 +423,13 @@ export function inspectPreExpiryState(branch) {
       lastAssistantAt ??= ts;
       lastWorkAssistantAt ??= ts;
     }
+  }
+  if (sawWorkTrigger && lastWorkAssistantAt !== null) {
+    return {
+      lastWorkAssistantAt,
+      saveRequested,
+      lastCacheActivityAt: lastAssistantAt ?? lastWorkAssistantAt,
+    };
   }
   return { lastWorkAssistantAt: null, saveRequested: false, lastCacheActivityAt: null };
 }
@@ -492,8 +519,8 @@ export function attachAutoCompact(pi, {
     if (wrapUpPending !== null || compactInFlight || notesCheckpointPending !== null) return false;
     const branch = readBranch(ctx);
     if (!isEnabled(branch)) return false;
-    if (!hasUserInputSinceLastCompaction(branch)) return false;
     const saveOnly = reason === "pre-expiry";
+    if (!(saveOnly ? hasActivitySinceLastCompaction(branch) : hasUserInputSinceLastCompaction(branch))) return false;
     if (saveOnly && isInactive(ctx, branch)) {
       clearPreExpiryTimer();
       suppressedByInactive = true;
@@ -754,12 +781,13 @@ export function attachAutoCompact(pi, {
     const enabled = isEnabled(branch);
     if (!enabled) return;
     const hasNewInput = hasUserInputSinceLastCompaction(branch);
-    if (!hasNewInput) return;
+    if (!hasNewInput && !hasActivitySinceLastCompaction(branch)) return;
 
     const usage = ctx.getContextUsage?.();
     const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
     const settings = readSettings();
     if (
+      hasNewInput &&
       !isCompanion(ctx, branch) &&
       !hasBuiltInWindowTrigger(ctx.model, env) &&
       shouldTriggerThresholdNudge({

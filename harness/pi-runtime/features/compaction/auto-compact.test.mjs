@@ -1643,3 +1643,66 @@ test("archived/settled mid-turn or at restart never schedules pre-expiry, and co
   assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, codexBase + AGY_PRE_EXPIRY_SAVE_MS);
   await h.emitPi("session_shutdown");
 });
+
+test("wake-only companion window with zero user messages still saves at 25m idle and rolls on cold return once >= 250k", async (t) => {
+  const base = Date.UTC(2026, 11, 30, 0, 0, 0);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const home = mkdtempSync(join(tmpdir(), "rubato-companion-wake-only-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = workerEnv({ companion: true, companionId: "segno" }, undefined, { HOME: home });
+  const h = await createIntegratedNotesHarness(t, {
+    env,
+    model: AGY_COMPANION_MODEL,
+    usageTokens: 260_000,
+    now: () => Date.now(),
+  });
+  h.pi.appendEntry(COMPANION_ENTRY, { id: "segno" });
+  h.appendEntryObject({
+    type: "custom_message",
+    customType: "rubato-session-message",
+    content: "heartbeat wake",
+    details: { kind: "wake", what: "heartbeat" },
+    timestamp: new Date(base).toISOString(),
+  });
+  h.addAssistant("quiet check", { ts: base });
+
+  await h.emitPi("agent_settled");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + AGY_PRE_EXPIRY_SAVE_MS);
+
+  // Step 1 at 25m idle: fires saveOnly checkpoint without rolling over.
+  t.mock.timers.tick(AGY_PRE_EXPIRY_SAVE_MS);
+  await Promise.resolve();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].msg.customType, "rubato-context-checkpoint-request");
+  assert.equal(h.sent[0].msg.details?.saveOnly, true);
+
+  // Model writes now.md and finishes the saveOnly turn.
+  await h.emitPi("agent_start");
+  t.mock.timers.tick(5_000);
+  const saveTs = Date.now();
+  h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "wake-only checkpoint state" }, h.ctx);
+  h.addToolResult("tc-wake-note-1", "notes_write_file", "saved", saveTs);
+  h.addAssistant([
+    { type: "toolCall", id: "tc-wake-note-1", name: "notes_write_file", arguments: { path: CHECKPOINT_NOTE, text: "wake-only checkpoint state" } },
+    { type: "text", text: "Saved now.md." },
+  ], { ts: saveTs });
+  await h.emitPi("turn_end", { message: h.entries.at(-1).message });
+  await h.emitPi("agent_settled");
+  await flushMicrotasks();
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null, "save-only turn must not reschedule itself");
+  assert.deepEqual(inspectPreExpiryState(h.entries), {
+    lastWorkAssistantAt: base,
+    saveRequested: true,
+    lastCacheActivityAt: saveTs,
+  });
+
+  // Step 2 after 90m cold: next wake rolls over in before_agent_start without a model call.
+  t.mock.timers.tick(AGY_CACHE_EXPIRY_MS);
+  const beforeCompactions = h.compactions.length;
+  await h.emitPi("before_agent_start", {
+    messageType: "custom",
+    message: { customType: "rubato-session-message", details: { kind: "wake", what: "heartbeat" } },
+  });
+  assert.equal(h.compactions.length, beforeCompactions + 1, "cold wake should roll into a fresh window");
+  await h.emitPi("session_shutdown");
+});
