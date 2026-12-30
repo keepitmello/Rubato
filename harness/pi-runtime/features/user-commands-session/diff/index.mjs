@@ -15,7 +15,7 @@ function parseGitStatus(stdout) {
     else if (status.includes("R")) statusLabel = "R";
     else if (status.includes("C")) statusLabel = "C";
     else statusLabel = status.trim() || "~";
-    files.push({ status: statusLabel, statusLabel, file });
+    files.push({ status: statusLabel, statusLabel, file, stagedOnly: status[1] === " " });
   }
   return files;
 }
@@ -66,7 +66,7 @@ export function createDiffExtension({ exec } = {}) {
               }
               return;
             }
-            const diffResult = await run("git", ["difftool", "-y", "--tool=vscode", fileInfo.file], { cwd: ctx.cwd });
+            const diffResult = await run("git", ["difftool", "-y", "--tool=vscode", ...(fileInfo.stagedOnly ? ["--cached"] : []), "--", fileInfo.file], { cwd: ctx.cwd });
             if (diffResult.code !== 0) {
               const diffStderr = diffResult.stderr.trim();
               ctx.ui.notify("Failed to show diff with vscode for " + fileInfo.file + " (exit " + diffResult.code + ")" + (diffStderr ? ": " + diffStderr : ""), "error");
