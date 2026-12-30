@@ -1706,3 +1706,34 @@ test("wake-only companion window with zero user messages still saves at 25m idle
   assert.equal(h.compactions.length, beforeCompactions + 1, "cold wake should roll into a fresh window");
   await h.emitPi("session_shutdown");
 });
+
+test("summary mode compacts after a pre-expiry wrap-up triggered by background work", async (t) => {
+  const now = Date.UTC(2026, 11, 30);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+  const handlers = new Map(), nudges = [], compactions = [];
+  const entries = [
+    { type: "compaction", id: "previous-window" },
+    { type: "custom_message", customType: "senpi-terminal:notification", content: "Background build finished" },
+    { type: "message", message: { role: "assistant", content: [], timestamp: now,
+      usage: { input: 10, cacheRead: 300_000, cacheWrite: 0, output: 10 } }, timestamp: new Date(now).toISOString() },
+  ];
+  const ctx = {
+    model: CLAUDE_MODEL,
+    sessionManager: { getBranch: () => entries },
+    getContextUsage: () => ({ tokens: 300_020 }),
+    compact: (opts) => { compactions.push(opts); entries.push({ type: "compaction" }); opts.onComplete(); },
+  };
+  attachAutoCompact({
+    on: (name, fn) => handlers.set(name, fn),
+    sendMessage: (msg) => { nudges.push(msg); entries.push({ type: "custom_message", ...msg }); },
+  }, { env: { RUBATO_CONTEXT_MODE: "summary" } });
+  handlers.get("session_start")({}, ctx);
+  t.after(() => handlers.get("session_shutdown")());
+  t.mock.timers.tick(55 * MIN);
+  assert.equal(nudges.length, 1, "idle background work requested a pre-expiry summary");
+  await handlers.get("agent_start")({}, ctx);
+  entries.push({ type: "message", message: { role: "assistant", content: "Work summary", timestamp: Date.now() } });
+  await handlers.get("agent_settled")({}, ctx);
+  assert.equal(compactions.length, 1, "use the requested summary even with no new user message");
+  assert.match(compactions[0].customInstructions, /Preserve the wrap-up summary/);
+});
