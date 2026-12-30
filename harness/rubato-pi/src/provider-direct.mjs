@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { withClaudeSetupToken, readClaudeSetupToken, setupTokenPresenceReader } from "./anthropic-setup-token.mjs";
 import { defaultTargetAuthPath } from "./credential-import.mjs";
 import { cursorDirectProvider } from "./cursor-route.mjs";
+import { cursorSdkDirectProvider } from "./cursor-sdk-route.mjs";
 import { senpiNested } from "./engine-paths.mjs";
 import { ensureKiroSidecar, kiroDirectProvider, withKiroSidecarEnsure } from "./kiro-route.mjs";
 import {
@@ -749,7 +750,9 @@ export async function directProviders({
   readSetupToken = readClaudeSetupToken,
   setupTokenPresence,
 } = {}) {
-  const cursorFactory = routeFactories.cursor ?? cursorDirectProvider;
+  const cursorFactory =
+    routeFactories.cursor
+    ?? (env?.RUBATO_CURSOR_BACKEND === "sdk" ? cursorSdkDirectProvider : cursorDirectProvider);
   const kiroFactory = routeFactories.kiro ?? kiroDirectProvider;
   const [openaiCodexProvider, xaiProvider, anthropicProvider, kiroNative, cursorProvider, opencodeProvider, vertexProvider] = await Promise.all([
     nativeFactoryLoader("openai-codex.js", "openaiCodexProvider"),
