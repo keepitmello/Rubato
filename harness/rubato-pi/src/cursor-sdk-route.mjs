@@ -46,9 +46,17 @@ export function cursorSdkAuthFromCredential(credential, env = process.env) {
  * Split model ID from SDK parameters so effort/fast/context options are never
  * smuggled through bare-ID guesswork.
  */
-export function cursorSdkModelSelection(model, options = {}) {
+export function cursorSdkModelSelection(model, options = {}, catalogEntry) {
   const rawId = typeof model === "string" ? model.trim() : (typeof model?.id === "string" ? model.id.trim() : "");
   if (!rawId) throw new Error("Cursor SDK requires a model ID");
+  const declared = Array.isArray(catalogEntry?.sdkParameters)
+    ? catalogEntry.sdkParameters
+    : (Array.isArray(model?.sdkParameters) ? model.sdkParameters : null);
+  const findDeclared = (ids) => declared?.find((p) => ids.includes(p?.id));
+  const pickAllowed = (def, value) => {
+    if (!def || !Array.isArray(def.values) || def.values.length === 0) return value;
+    return def.values.some((v) => String(v?.value ?? v) === value) ? value : undefined;
+  };
 
   const params = [];
   const addParam = (id, value) => {
@@ -60,14 +68,27 @@ export function cursorSdkModelSelection(model, options = {}) {
 
   const effort = options?.reasoning ?? options?.reasoningEffort ?? options?.effort;
   if (typeof effort === "string" && effort.trim() !== "") {
-    addParam("effort", effort.trim());
+    const effortDef = findDeclared(["effort", "reasoning_effort", "reasoning"]);
+    const effortId = effortDef?.id ?? "effort";
+    const value = pickAllowed(effortDef, effort.trim());
+    if (value) addParam(effortId, value);
   }
   if (options?.fastMode === true || options?.fast === true) {
-    addParam("fast", "true");
+    const fastDef = findDeclared(["fast"]);
+    if (!declared || fastDef) addParam("fast", "true");
   }
   const contextWindow = options?.contextWindow;
   if (typeof contextWindow === "string" && contextWindow.trim() !== "") {
-    addParam("context", contextWindow.trim());
+    const ctxDef = findDeclared(["context"]);
+    const value = pickAllowed(ctxDef, contextWindow.trim());
+    if (value) addParam("context", value);
+  }
+  if (declared) {
+    const thinkingDef = findDeclared(["thinking"]);
+    if (thinkingDef && typeof options?.thinking === "boolean") {
+      const value = pickAllowed(thinkingDef, String(options.thinking));
+      if (value) addParam("thinking", value);
+    }
   }
   if (Array.isArray(options?.params)) {
     for (const item of options.params) {
@@ -75,7 +96,7 @@ export function cursorSdkModelSelection(model, options = {}) {
     }
   }
 
-  return params.length > 0 ? { model: rawId, params } : { model: rawId };
+  return params.length > 0 ? { id: rawId, params } : { id: rawId };
 }
 
 /**
@@ -136,7 +157,9 @@ export function cursorSdkModelsFromCatalog(items) {
           : params.some((p) => p?.id === "effort" || p?.id === "reasoning" || p?.id === "thinking");
       return {
         id,
-        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : id,
+        name: typeof (item.displayName ?? item.name) === "string" && (item.displayName ?? item.name).trim()
+          ? (item.displayName ?? item.name).trim()
+          : id,
         provider: CURSOR_SDK_PROVIDER_ID,
         api: CURSOR_SDK_API,
         baseUrl: CURSOR_SDK_BASE_URL,
@@ -149,6 +172,7 @@ export function cursorSdkModelsFromCatalog(items) {
           ? item.maxTokens
           : DEFAULT_MAX_TOKENS,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        ...(params.length > 0 ? { sdkParameters: params } : {}),
         ...(Array.isArray(item.variants) ? { sdkVariants: item.variants } : {}),
       };
     });
@@ -204,7 +228,7 @@ function poolKey({ sessionId, cwd, modelSelection, tools }) {
   return JSON.stringify([
     sessionId ?? "",
     cwd ?? "",
-    modelSelection.model,
+    modelSelection.id,
     modelSelection.params ?? [],
     tools,
   ]);
@@ -358,6 +382,7 @@ export function createCursorSdkStream({
   sdk,
   agentPool = createCursorSdkAgentPool(),
   resolveApiKey,
+  getCatalog,
   store,
   cwd = process.cwd(),
   customTools,
@@ -378,7 +403,11 @@ export function createCursorSdkStream({
         );
       }
       const activeSdk = await loadCursorSdk({ sdk });
-      const modelSelection = cursorSdkModelSelection(model, options);
+      const rawId = typeof model === "string" ? model.trim() : (typeof model?.id === "string" ? model.id.trim() : "");
+      const catalogEntry = typeof getCatalog === "function"
+        ? getCatalog().find((entry) => entry.id === rawId)
+        : undefined;
+      const modelSelection = cursorSdkModelSelection(model, options, catalogEntry);
       const sessionId = typeof options?.sessionId === "string" ? options.sessionId : "";
       const runCwd = typeof options?.cwd === "string" && options.cwd.trim() ? options.cwd : cwd;
       const key = poolKey({
@@ -420,7 +449,7 @@ export function createCursorSdkStream({
         content: [],
         api: CURSOR_SDK_API,
         provider: CURSOR_SDK_PROVIDER_ID,
-        model: modelSelection.model,
+        model: modelSelection.id,
         usage: emptyUsage(),
         stopReason: "stop",
         timestamp: Date.now(),
@@ -487,16 +516,17 @@ export async function cursorSdkDirectProvider({
   mcpServers,
 } = {}) {
   const activeSdk = await loadCursorSdk({ sdk, engineRoot });
+  let cachedModels = [];
   const stream = createCursorSdkStream({
     sdk: activeSdk,
     agentPool,
+    getCatalog: () => cachedModels,
     store,
     cwd,
     customTools,
     mcpServers,
     resolveApiKey: async () => cursorSdkAuthFromCredential(null, env)?.apiKey ?? null,
   });
-  let cachedModels = [];
 
   return {
     id: CURSOR_SDK_PROVIDER_ID,

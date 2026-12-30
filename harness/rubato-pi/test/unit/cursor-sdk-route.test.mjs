@@ -93,7 +93,7 @@ test("cursorSdkModelSelection separates model id from effort/fast/context params
   assert.deepEqual(
     cursorSdkModelSelection("claude-opus-5-6", { reasoning: "high", fastMode: true, contextWindow: "1m" }),
     {
-      model: "claude-opus-5-6",
+      id: "claude-opus-5-6",
       params: [
         { id: "effort", value: "high" },
         { id: "fast", value: "true" },
@@ -101,7 +101,21 @@ test("cursorSdkModelSelection separates model id from effort/fast/context params
       ],
     },
   );
-  assert.deepEqual(cursorSdkModelSelection({ id: "gpt-6.3-astra" }), { model: "gpt-6.3-astra" });
+  assert.deepEqual(cursorSdkModelSelection({ id: "gpt-6.3-astra" }), { id: "gpt-6.3-astra" });
+  assert.deepEqual(
+    cursorSdkModelSelection(
+      { id: "claude-opus-5-6", sdkParameters: [{ id: "reasoning_effort", values: [{ value: "low" }, { value: "medium" }] }] },
+      { reasoning: "medium" },
+    ),
+    { id: "claude-opus-5-6", params: [{ id: "reasoning_effort", value: "medium" }] },
+  );
+  assert.deepEqual(
+    cursorSdkModelSelection(
+      { id: "gpt-6.3-astra", sdkParameters: [{ id: "reasoning", values: [{ value: "high" }] }] },
+      { reasoning: "high" },
+    ),
+    { id: "gpt-6.3-astra", params: [{ id: "reasoning", value: "high" }] },
+  );
 });
 
 test("extractCursorSdkUsage subtracts cacheRead and cacheWrite from inputTokens without double counting", () => {
