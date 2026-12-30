@@ -194,3 +194,14 @@ test("rubato-tui-images input hook attaches ImageContent; disable falls back to 
   const stock = await handler({ text: "첨부 " + clipPath, images: undefined });
   assert.deepEqual(stock, { action: "continue" });
 });
+
+test("submitting a clipboard screenshot keeps indentation and spacing in the accompanying code", async () => {
+  resetTuiImagesForTests();
+  const input = loadFactoryHandler();
+  const editor = editorStub();
+  assert.equal(attachClipboardImage(editor, { bytes: PNG, mimeType: "image/png" }), true);
+  const snippet = 'def report(ok):\n    if ok:\n        print("a  b")\n\n\n# next step';
+  const transformed = await input({ text: `Screenshot: ${editor.inserted[0]} attached\n${snippet}` });
+  assert.equal(transformed.text, `Screenshot: attached\n${snippet}`);
+  assert.deepEqual(transformed.images, [{ type: "image", mimeType: "image/png", data: PNG.toString("base64") }]);
+});
