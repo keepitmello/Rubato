@@ -115,7 +115,6 @@ const ROUTE = "/rubato/status-board";
 const WATCH_POLL_MS = 2_000;
 /** Only the sidebar's badge. */
 const BADGE_POLL_MS = 5_000;
-const HIDDEN_POLL_MS = 15_000;
 
 interface Source {
   readonly folders: ReadonlyMap<EnvironmentId, readonly string[]>;
@@ -132,7 +131,12 @@ let refresh = false;
 
 function schedule(delay: number) {
   if (timer !== null) clearTimeout(timer);
-  timer = sources.size === 0 ? null : setTimeout(() => void poll(), delay);
+  const hidden = globalThis.document?.visibilityState === "hidden";
+  timer = sources.size === 0 || hidden ? null : setTimeout(() => void poll(), delay);
+}
+
+function onVisibilityChange() {
+  schedule(0);
 }
 
 async function poll() {
@@ -169,8 +173,7 @@ async function poll() {
     for (const listener of listeners) listener();
   }));
   inFlight = false;
-  const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
-  schedule(refresh ? 0 : hidden ? HIDDEN_POLL_MS : watching ? WATCH_POLL_MS : BADGE_POLL_MS);
+  schedule(refresh ? 0 : watching ? WATCH_POLL_MS : BADGE_POLL_MS);
   refresh = false;
 }
 
@@ -186,11 +189,15 @@ export function useStatusBoards(folders: ReadonlyMap<EnvironmentId, readonly str
   useEffect(() => {
     if (key === "[]") return;
     const id = Symbol("status-board-source");
+    if (sources.size === 0) globalThis.document?.addEventListener("visibilitychange", onVisibilityChange);
     sources.set(id, { folders: new Map(JSON.parse(key)), watching });
     schedule(0);
     return () => {
       sources.delete(id);
-      if (sources.size === 0) schedule(0);
+      if (sources.size === 0) {
+        globalThis.document?.removeEventListener("visibilitychange", onVisibilityChange);
+        schedule(0);
+      }
     };
   }, [key, watching]);
   return useSyncExternalStore(subscribe, read, read);
