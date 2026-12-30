@@ -34,8 +34,9 @@ function fakeSdk({
       auth: {
         login: async (opts) => {
           calls.login.push(opts);
-          await opts.credentialStore.save(loginCredentials);
-          return { credentials: loginCredentials };
+          await opts.store.save(loginCredentials);
+          opts.onLoginUrl?.("https://cursor.com/loginDeepControl?sdk=1");
+          return loginCredentials;
         },
       },
       models: {

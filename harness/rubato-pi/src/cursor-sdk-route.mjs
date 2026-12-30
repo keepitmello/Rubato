@@ -239,28 +239,31 @@ export async function cursorSdkLogin({
     throw new Error("@cursor/sdk is missing Cursor.auth.login");
   }
   let saved;
-  const credentialStore = {
+  const store = {
     load: async () => saved,
     save: async (creds) => { saved = creds; },
     clear: async () => { saved = undefined; },
   };
-  await sdk.Cursor.auth.login({
-    credentialStore,
+  const result = await sdk.Cursor.auth.login({
+    store,
     apiKeyName,
     ...(Number.isFinite(apiKeyTtlMs) ? { apiKeyTtlMs } : {}),
-    ...(openUrl ? { openUrl } : {}),
-    ...(onProgress ? { onStatus: (status) => onProgress(status) } : {}),
+    openBrowser: openUrl ?? false,
+    ...(onProgress ? { onLoginUrl: (url) => onProgress({ type: "auth_url", url }) } : {}),
     ...(signal ? { signal } : {}),
   });
-  if (!saved?.apiKey) {
+  const apiKey = result?.apiKey ?? saved?.apiKey;
+  if (!apiKey) {
     throw new Error("Cursor SDK login did not return an API key");
   }
+  const expires = result?.apiKeyExpiresAtMs ?? saved?.apiKeyExpiresAtMs;
+  const email = result?.email ?? saved?.email;
   return {
     type: "api_key",
-    key: saved.apiKey,
-    backendUrl: saved.backendUrl,
-    ...(saved.apiKeyExpiresAtMs ? { expires: saved.apiKeyExpiresAtMs } : {}),
-    ...(saved.email ? { email: saved.email } : {}),
+    key: apiKey,
+    ...(saved?.backendUrl ? { backendUrl: saved.backendUrl } : {}),
+    ...(expires ? { expires } : {}),
+    ...(email ? { email } : {}),
   };
 }
 
