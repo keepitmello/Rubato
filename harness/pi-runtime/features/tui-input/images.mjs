@@ -108,7 +108,10 @@ function stripToken(text, token) {
   if (first < 0) return text;
   const before = text.slice(0, first);
   const after = text.slice(first + token.length);
-  return (before + after).replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+  // Remove only a separator at the marker. Whitespace elsewhere is prompt content.
+  if (!after && /\S $/.test(before)) return before.slice(0, -1);
+  if ((!before || before.endsWith(" ")) && /^ (?=\S|$)/.test(after)) return before + after.slice(1);
+  return before + after;
 }
 
 /** Convert clipboard temp paths and [Image #N] markers into ImageContent; strip those tokens from text. */
@@ -143,7 +146,7 @@ export function transformSubmittedImages(text, existingImages) {
   }
 
   if (images.length === (existingImages?.length ?? 0)) return undefined;
-  return { text: next, images };
+  return { text: next.trim() ? next : "", images };
 }
 
 export function resetTuiImagesForTests() {
