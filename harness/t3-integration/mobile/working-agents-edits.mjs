@@ -6,6 +6,7 @@
 // folds and that choice are kept in the phone's preferences. The agents come from the Mac's /rubato/status-board and /rubato/board-threads.
 export const mobileWorkingAgentsOverlays = [
   'apps/mobile/src/features/rubato-shell/workingAgents.tsx',
+  'apps/mobile/src/features/rubato-shell/workingAgents.test.tsx',
   'apps/mobile/src/features/rubato-shell/workingAgentsModel.ts',
   'apps/mobile/src/features/rubato-shell/workingAgentsModel.test.ts',
   'apps/mobile/src/features/rubato-shell/unifiedThreads.test.ts',
@@ -84,7 +85,7 @@ export const mobileWorkingAgentsEdits = {
   ],
   'apps/mobile/src/features/home/HomeRouteScreen.tsx': [
     ['        onSelectThread={handleSelectThread}\n',
-      '        rubatoCompanionWork={visibility.hiddenCompanionWork(threads)}\n'],
+      '        rubatoCompanionWork={visibility.hiddenCompanionWork(threads)}\n        rubatoHiddenProjectKeys={visibility.hidden}\n'],
   ],
   'apps/mobile/src/features/home/HomeScreen.tsx': [
     ['import { deriveHomeEmptyState } from "./home-empty-state";\n', workListImports],
@@ -93,10 +94,10 @@ export const mobileWorkingAgentsEdits = {
       '  /** Rubato: the companion work the list leaves out (rubato-shell/workingAgents.tsx). */\n'
         + '  readonly rubatoCompanionWork: ReadonlyArray<\n'
         + '    import("@t3tools/shared/rubatoCompanionWorkThreads").HiddenCompanionWork<EnvironmentThreadShell>\n'
-        + '  >;\n'],
+        + '  >;\n  readonly rubatoHiddenProjectKeys: ReadonlySet<string>;\n'],
     ['  // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole\n', [
       '  const { leads: rubatoCompanionLeads, items: rubatoListItems, workingFilter } = usePhoneWorkList({',
-      '    items: threadListItems, projects: props.projects, work: props.rubatoCompanionWork, visible: props.visible,',
+      '    items: threadListItems, projects: props.projects, work: props.rubatoCompanionWork, hiddenProjectKeys: props.rubatoHiddenProjectKeys, visible: props.visible,',
       '    environmentId: props.selectedEnvironmentId, projectRefs: scopedProjectGroup?.projectRefs ?? null,',
       '    searching: hasSearchQuery, liveCount: threadListLayout.liveCount ?? 0, workingOnly, toggleWorkingFilter,',
       '  });',
@@ -149,7 +150,7 @@ export const mobileWorkingAgentsEdits = {
     workFilter,
     ['  const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(baseListItems);\n',
       `  const { leads, items: withLeads, workingFilter } = usePhoneWorkList({
-    items: baseListItems, projects, work: visibility.hiddenCompanionWork(threads), visible: listActive,
+    items: baseListItems, projects, work: visibility.hiddenCompanionWork(threads), hiddenProjectKeys: visibility.hidden, visible: listActive,
     environmentId: options.selectedEnvironmentId, projectRefs: selectedProjectScope?.projectRefs ?? null,
     searching, liveCount: threadListLayout.liveCount ?? 0, workingOnly, toggleWorkingFilter,
   });
