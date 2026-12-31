@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test, { after } from "node:test";
@@ -528,4 +528,43 @@ test("/diff opens staged-only changes and keeps showing worktree edits when both
   git(cwd, ["commit", "-m", "rename"]);
   writeFileSync(join(cwd, renamed), "working after rename\n");
   assert.deepEqual(await openDiff(), ["committed", "working after rename"]);
+});
+
+test("/diff opened inside a project subdirectory resolves listed files against the repository", async (t) => {
+  const root = join(scratch, "diff-subdir");
+  const cwd = join(root, "app");
+  mkdirSync(cwd, { recursive: true });
+  git(root, ["init", "-b", "main"]);
+  git(root, ["config", "difftool.vscode.cmd", 'cat "$LOCAL" "$REMOTE"']);
+  writeFileSync(join(cwd, "main.txt"), "previous\n");
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "baseline"]);
+  writeFileSync(join(cwd, "main.txt"), "current\n");
+
+  let compared, opened;
+  const exec = async (command, args, options, pi) => {
+    if (command === "code" || command === "cmd") {
+      const path = command === "code" ? args.at(-1) : /^code -g "(.*)"$/.exec(args.at(-1))?.[1];
+      opened = resolve(options.cwd, path);
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    const result = await pi.exec(command, args, options);
+    if (command === "git" && args[0] === "difftool") compared = result.stdout;
+    return result;
+  };
+  const fixture = await startSession({ name: "diff-subdir", cwd, factories: createUserCommandSessionFactories({ exec }) });
+  t.after(() => fixture.close());
+  async function selectOnlyFile(expected) {
+    await fixture.session.prompt("/diff");
+    const { text, component } = fixture.rendered.at(-1);
+    assert.ok(text.includes(expected), text);
+    component.handleInput("\r");
+  }
+  await selectOnlyFile("app/main.txt");
+  await waitUntil(() => compared !== undefined, "selected diff did not finish");
+  git(root, ["restore", "app/main.txt"]);
+  writeFileSync(join(cwd, "draft.txt"), "new file\n");
+  await selectOnlyFile("app/draft.txt");
+  await waitUntil(() => opened !== undefined, "selected new file did not open");
+  assert.deepEqual([compared.trimEnd().split(/\r?\n/), realpathSync(opened)], [["previous", "current"], realpathSync(join(cwd, "draft.txt"))]);
 });
