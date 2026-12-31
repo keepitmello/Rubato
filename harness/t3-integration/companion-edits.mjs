@@ -31,6 +31,8 @@ export const companionOverlays = [
   'apps/web/src/state/rubatoExternalCompanion.ts',
   'apps/web/src/state/rubatoCompanion.ts',
   'apps/web/src/state/rubatoCompanion.test.tsx',
+  'packages/client-runtime/src/state/rubatoCompanionHost.ts',
+  'packages/client-runtime/src/state/rubatoCompanionHost.test.ts',
   'apps/web/src/state/rubatoSidebarCompanionWork.ts',
   'apps/web/src/state/rubatoSidebarCompanionWork.test.tsx',
   // What the companion pages draw, without React: word diff, crop, list line, chips, drafts.
@@ -122,7 +124,8 @@ export const companionEdits = {
   ],
   'packages/contracts/src/settings.ts': [
     ['  sidebarProjectGroupingMode: SidebarProjectGroupingMode.pipe(\n',
-      '  rubatoShowCompanionLeads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n'],
+      '  rubatoShowCompanionLeads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n' +
+      '  rubatoCompanionHostEnvironmentId: Schema.optionalKey(TrimmedNonEmptyString),\n'],
   ],
   'packages/shared/package.json': [
     ['    "./delimitedPreview": "./src/delimitedPreview.ts",\n',

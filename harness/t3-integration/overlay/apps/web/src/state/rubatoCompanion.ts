@@ -15,7 +15,13 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { confirmCompanionModelSwitch } from "../components/chat/RubatoCompanionModelSwitchDialog";
 import { subscribeUiLanguage, uiLanguage, uiText } from "../rubatoI18n";
 
-import { usePrimaryEnvironmentId } from "./environments";
+import {
+  normalizeCompanionHostSetting,
+  resolveCompanionHostEnvironmentId,
+  shouldDisablePreviousCompanionHost,
+} from "@t3tools/client-runtime/state/rubatoCompanionHost";
+import { persistClientSettingsUpdate, useClientSettings } from "../hooks/useSettings";
+import { useEnvironments, usePrimaryEnvironmentId } from "./environments";
 import { postRubato } from "./rubatoHttp";
 import { usePreparedConnection } from "./session";
 
@@ -503,11 +509,68 @@ export const rubatoCompanion = {
     }, signal),
 };
 
-/** The primary environment's id once its HTTP connection is ready; null until then. */
+/**
+ * The selected companion host environment id once its HTTP connection is ready; null when
+ * connecting or when a configured remote host is offline (never silently falls back to local).
+ */
 export function useReadyEnvironmentId(): EnvironmentId | null {
-  const environmentId = usePrimaryEnvironmentId();
-  const prepared = usePreparedConnection(environmentId);
-  return Option.isSome(prepared) ? environmentId : null;
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const environments = useEnvironments();
+  const clientSettings = useClientSettings();
+  const connectedIds = useMemo(
+    () => environments.filter((env) => env.connection?.phase === "connected").map((env) => env.id),
+    [environments],
+  );
+  const targetId = resolveCompanionHostEnvironmentId(
+    clientSettings.rubatoCompanionHostEnvironmentId,
+    primaryEnvironmentId,
+    connectedIds,
+  ) as EnvironmentId | null;
+  const prepared = usePreparedConnection(targetId);
+  return targetId !== null && Option.isSome(prepared) ? targetId : null;
+}
+
+/** Exposes configured host vs resolved host for Settings › Companion. */
+export function useCompanionHost(): {
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly configuredHostId: string | null;
+  readonly resolvedHostId: EnvironmentId | null;
+  readonly remoteOffline: boolean;
+} {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const environments = useEnvironments();
+  const clientSettings = useClientSettings();
+  const configured = clientSettings.rubatoCompanionHostEnvironmentId?.trim() || null;
+  const connectedIds = useMemo(
+    () => environments.filter((env) => env.connection?.phase === "connected").map((env) => env.id),
+    [environments],
+  );
+  const resolvedHostId = resolveCompanionHostEnvironmentId(configured, primaryEnvironmentId, connectedIds) as EnvironmentId | null;
+  const remoteOffline = configured !== null && primaryEnvironmentId !== null && configured !== primaryEnvironmentId && resolvedHostId === null;
+  return { primaryEnvironmentId, configuredHostId: configured, resolvedHostId, remoteOffline };
+}
+
+/**
+ * Switches which Rubato environment runs the companion.
+ * Disables the previous active host without deleting its data, persists the client setting,
+ * and enables the target host so only one instance runs at a time.
+ */
+export async function switchCompanionHost(
+  targetEnvironmentId: EnvironmentId,
+  primaryEnvironmentId: EnvironmentId | null,
+  previousEnvironmentId: EnvironmentId | null,
+): Promise<void> {
+  if (shouldDisablePreviousCompanionHost(previousEnvironmentId, targetEnvironmentId) && previousEnvironmentId !== null) {
+    await rubatoCompanion.saveSettings(previousEnvironmentId, { enabled: false }).catch(() => {});
+  }
+  const settingValue = normalizeCompanionHostSetting(targetEnvironmentId, primaryEnvironmentId);
+  await persistClientSettingsUpdate({ rubatoCompanionHostEnvironmentId: settingValue });
+  await rubatoCompanion.saveSettings(targetEnvironmentId, { enabled: true }).catch(() => {});
+  settingsRevision++;
+  refreshing = null;
+  lastEnvironment = targetEnvironmentId;
+  publish({ status: null, threadId: null, selectedId: selectedCompanionId, companions: [] });
+  await refresh(targetEnvironmentId);
 }
 
 export interface CompanionView {
@@ -649,6 +712,11 @@ export function useRubatoCompanion(): CompanionView {
   const waiting = current.companions.some(item => item.settings.enabled && (item.threadId === null || item.onboarding != null));
   useEffect(() => {
     if (environmentId === null) return;
+    if (lastEnvironment !== null && lastEnvironment !== environmentId) {
+      settingsRevision++;
+      refreshing = null;
+      publish({ status: null, threadId: null, selectedId: selectedCompanionId, companions: [] });
+    }
     lastEnvironment = environmentId;
     void refresh(environmentId);
     return watchCompanions(environmentId, waiting ? QUICK_POLL_MS : SLOW_POLL_MS);

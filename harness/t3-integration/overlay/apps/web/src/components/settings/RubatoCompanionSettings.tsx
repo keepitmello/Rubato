@@ -45,6 +45,8 @@ import { agyUnifiedAccountAliases } from "@t3tools/shared/rubatoAgyAccounts";
 import { compareProposal } from "@t3tools/shared/rubatoProposal";
 import { rubatoProviderLabel } from "@t3tools/shared/rubatoProviderLabels";
 import { primaryServerProvidersAtom, primaryServerSettingsAtom } from "../../state/server";
+import { companionHostLabel } from "@t3tools/client-runtime/state/rubatoCompanionHost";
+import { useEnvironments } from "../../state/environments";
 
 import { cn } from "../../lib/utils";
 import { subscribeUiLanguage, uiLanguage, uiText } from "../../rubatoI18n";
@@ -56,7 +58,9 @@ import {
   deleteCompanion,
   rubatoCompanion,
   selectCompanion,
+  switchCompanionHost,
   switchCompanionModelWithPrompt,
+  useCompanionHost,
   useReadyEnvironmentId,
   useRubatoCompanion,
   useUiText,
@@ -1596,6 +1600,63 @@ function ConnectionsSection({ companion, title }: { companion: CompanionChoice; 
 
 // ── The page ──────────────────────────────────────────────────────────────────────────────────
 
+function CompanionHostSection() {
+  const environments = useEnvironments();
+  const { primaryEnvironmentId, configuredHostId, resolvedHostId, remoteOffline } = useCompanionHost();
+  const [switching, setSwitching] = useState(false);
+  const candidates = environments.map((env) => ({
+    id: env.id,
+    label: env.label ?? env.descriptor?.label ?? null,
+    connected: env.connection?.phase === "connected",
+  }));
+  if (candidates.length <= 1 && configuredHostId === null) return null;
+  const selectedValue = configuredHostId ?? primaryEnvironmentId ?? "";
+  const handleChange = async (value: string | null) => {
+    if (!value || value === selectedValue || switching) return;
+    setSwitching(true);
+    try {
+      await switchCompanionHost(value as EnvironmentId, primaryEnvironmentId, resolvedHostId);
+      const label = companionHostLabel(value, primaryEnvironmentId, candidates, uiText("This device"));
+      toastManager.add({
+        type: "success",
+        title: uiText("Companion host updated"),
+        description: label,
+      });
+    } catch (cause) {
+      reportError("Could not switch companion host", cause);
+    } finally {
+      setSwitching(false);
+    }
+  };
+  return (
+    <RubatoGroupedCard data-rubato-companion-host="">
+      <SettingsRow
+        title={uiText("Execution host")}
+        description={
+          remoteOffline
+            ? uiText("Selected remote host is offline. Companion stays paused here until it reconnects.")
+            : uiText("Live companion data stays on the selected host. Switching pauses the previous host without deleting data.")
+        }
+        control={
+          <Select value={selectedValue} onValueChange={(next) => void handleChange(next)} disabled={switching}>
+            <SelectTrigger size="sm" className="min-w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectPopup>
+              {candidates.map((env) => (
+                <SelectItem key={env.id} value={env.id} disabled={!env.connected && env.id !== selectedValue}>
+                  <span>{companionHostLabel(env.id, primaryEnvironmentId, candidates, uiText("This device"))}</span>
+                  {!env.connected ? <span className="ml-2 text-xs text-muted-foreground">{uiText("Offline")}</span> : null}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+    </RubatoGroupedCard>
+  );
+}
+
 export function RubatoCompanionSettingsPanel() {
   const { companions, selectedId } = useRubatoCompanion();
   const { companions: externalCompanions, selectedId: externalSelectedId } =
@@ -1614,6 +1675,7 @@ export function RubatoCompanionSettingsPanel() {
   return (
     // One column across the settings pane: the companions above, the selected one's sections below.
     <div id="rubato-companion" data-rubato-companion-page="" className="flex min-w-0 flex-col gap-5">
+      <CompanionHostSection />
       <CompanionStrip
         companions={companions}
         selected={selected}
