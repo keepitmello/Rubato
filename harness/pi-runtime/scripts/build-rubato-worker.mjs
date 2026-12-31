@@ -112,6 +112,12 @@ for (const [outputPath, entryPath] of Object.entries(config.entries)) {
         if (/^typebox(?:\/|$)/.test(normalized)) { externalImports.add(normalized); return { path: normalized, external: true }; }
         const resolved = await realpath(Bun.resolveSync(normalized, join(config.sourceRoot, "package.json")));
         if (!inside(join(config.sourceRoot, "node_modules"), resolved)) throw new Error(`Build dependency escaped isolated runtime: ${specifier}`);
+        // The installed SDK has separate Bun and Node exports. Let the shipped
+        // Node runtime choose; inlining Bun's entry makes even offline startup import bun:sqlite.
+        if (normalized === "@cursor/sdk") {
+          externalImports.add(normalized);
+          return { path: normalized, external: true };
+        }
         return { path: resolved };
       });
     } }],

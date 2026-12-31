@@ -43,7 +43,9 @@ test("current Rubato builds without Senpi and binds actual task/memory/MCP compo
   const build = await buildRubatoComponents({ outputRoot: join(scratch, "build") });
   assert.equal(build.receipt.bundles.length, 7);
   assert.ok(build.receipt.sources.length > 100);
-  assert.deepEqual(build.receipt.externalImports, ["@earendil-works/pi-coding-agent", "@earendil-works/pi-tui", "typebox"]);
+  assert.ok(!build.receipt.sources.some(({ path }) => path.includes("/node_modules/@cursor/sdk/")),
+    "the installed SDK must use Node's runtime export, not an inlined build-time export");
+  assert.deepEqual(build.receipt.externalImports, ["@cursor/sdk", "@earendil-works/pi-coding-agent", "@earendil-works/pi-tui", "typebox"]);
   assert.equal(build.receipt.fullRubatoParity, false);
   await assert.rejects(buildRubatoComponents({ outputRoot: build.root }), /EEXIST/);
   // bootstrap.mjs imports every candidate feature statically, so the staged subset must mirror the candidate list.

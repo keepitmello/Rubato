@@ -424,6 +424,7 @@ const rubatoSources = Object.freeze([
   "cursor-grok-fast.mjs",
   "cursor-picker.mjs",
   "cursor-route.mjs",
+  "cursor-sdk-route.mjs",
   "gemini-keychain.mjs",
   "gemini-request-count.mjs",
   "keychain-secret.mjs",
