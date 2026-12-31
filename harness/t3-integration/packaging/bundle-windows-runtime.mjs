@@ -99,7 +99,7 @@ export async function bundleWindowsRuntime(source, out) {
     `,
   );
   const loose =
-    /^(?:engine\/plugin\/|engine\/pi\/rubato-features\/rubato-components\/(?!bootstrap\.mjs)|harness\/(?:skills|prompts)\/)|\.bundled\.mjs$|\/node_modules\/(?:jiti|@silvia-odwyer\/photon-node)\/|^node_modules\/(?:jiti|qrcode-terminal|@silvia-odwyer\/photon-node)\//;
+    /^(?:engine\/plugin\/|engine\/pi\/rubato-features\/rubato-components\/(?!bootstrap\.mjs)|harness\/(?:skills|prompts)\/)|\.bundled\.mjs$|\/node_modules\/(?:jiti|@silvia-odwyer\/photon-node|@cursor\/sdk(?:-[^/]+)?|@statsig\/(?:js-client|client-core)|zod)\/|^node_modules\/(?:jiti|qrcode-terminal|@silvia-odwyer\/photon-node|@cursor\/sdk(?:-[^/]+)?|@statsig\/(?:js-client|client-core)|zod)\//;
   for (const f of files) {
     if (!code.test(f) || loose.test(f) || f.endsWith(".d.ts")) continue;
     if (f.includes("node_modules/")) {
@@ -185,6 +185,8 @@ export async function bundleWindowsRuntime(source, out) {
       "@livekit/rtc-ffi-bindings-win32-x64-msvc",
       "jiti",
       "@silvia-odwyer/photon-node",
+      "@cursor/sdk",
+      "@cursor/sdk/*",
     ],
     plugins: [
       {

@@ -86,6 +86,13 @@ test("Windows runtime bundler preserves dynamic rubato-auth entrypoints", () => 
   assert.match(source, /utils\/open-browser\.js/);
 });
 
+test("Windows runtime bundler keeps @cursor/sdk and its runtime deps loose and external", () => {
+  const source = readFileSync(new URL("../packaging/bundle-windows-runtime.mjs", import.meta.url), "utf8");
+  assert.match(source, /"@cursor\/sdk"/);
+  assert.match(source, /@statsig\\\/\(\?:js-client\|client-core\)/);
+  assert.match(source, /\|zod\)/);
+});
+
 test("Windows runtime bundler resolves ws/wrapper.mjs whether local or hoisted by dedupe", () => {
   const local = "harness/companion/call-agent/node_modules/ws/wrapper.mjs";
   const hoisted = "node_modules/ws/wrapper.mjs";
