@@ -1784,7 +1784,8 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       if (model !== undefined && (typeof model !== 'string' || !/^\S+$/.test(model))) throw fail('invalid', 'model must be "provider/model-id"');
       if (local !== undefined && typeof local !== 'boolean') throw fail('invalid', 'local must be a boolean');
       if (thinking !== undefined && !EFFORT_LEVELS.includes(thinking)) throw fail('invalid', `thinking must be one of ${EFFORT_LEVELS.join(', ')}`);
-      if (tier !== undefined && !WORKER_TIERS.includes(tier)) throw fail('invalid', `tier must be one of ${WORKER_TIERS.join(', ')}`);
+      const SESSION_TIERS = ['standard', 'deep', 'light', 'main'];
+      if (tier !== undefined && !SESSION_TIERS.includes(tier)) throw fail('invalid', `tier must be one of standard, deep`);
       if (goal !== undefined && typeof goal !== 'boolean') throw fail('invalid', 'goal must be a boolean');
       if (fresh !== undefined && typeof fresh !== 'boolean') throw fail('invalid', 'fresh must be a boolean');
       const origin = await sender(from);
@@ -1798,7 +1799,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       let models = model === undefined ? [] : [model];
       if (model === undefined && (target || tier !== undefined || origin.companion === true)) {
         try {
-          const seatId = (tier ?? 'main') === 'light' ? 'leadLight' : 'leadMain';
+          const seatId = tier === 'deep' || tier === 'main' ? 'leadMain' : 'leadLight';
           const { allocation } = readAllocation({ env: need().env });
           const usage = readQuota.lastUsage?.() ?? null;
           const pools = usage ? leadPoolStates(usage) : [];

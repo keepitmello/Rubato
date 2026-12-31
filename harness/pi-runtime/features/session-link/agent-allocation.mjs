@@ -30,10 +30,10 @@ export const SEAT_IDS = Object.freeze([
   "workerLight",
 ]);
 /** The four user-facing model pools shown in Settings › Models. */
-export const POOL_SEAT_IDS = Object.freeze(["leadMain", "leadLight", "workerMain", "workerLight"]);
+export const POOL_SEAT_IDS = Object.freeze(["leadLight", "leadMain", "workerMain", "workerLight"]);
 export const POOL_NAMES = Object.freeze({
-  leadMain: "Primary models",
-  leadLight: "Light models",
+  leadLight: "Standard models",
+  leadMain: "Deep models",
   workerMain: "Research",
   workerLight: "Browser & Computer Use",
 });
@@ -48,12 +48,12 @@ export const SEAT_FOLLOWS = Object.freeze({
   workerLight: null,
 });
 export const SEAT_NAMES = Object.freeze({
-  leadMain: "Lead main",
-  leadLight: "Lead light",
+  leadLight: "Lead standard",
+  leadMain: "Lead deep",
   owner: "Team owner",
   verifier: "Team verifier",
-  subagentMain: "Subagent main",
-  subagentLight: "Subagent light",
+  subagentLight: "Subagent standard",
+  subagentMain: "Subagent deep",
   workerMain: POOL_NAMES.workerMain,
   workerLight: POOL_NAMES.workerLight,
 });
@@ -974,12 +974,11 @@ export function formatAllocation(allocation, seatIds, { quotaLine = "" } = {}) {
   const considerQuota = allocation?.considerQuota === true;
   const trimmedQuota = considerQuota && typeof quotaLine === "string" ? quotaLine.trim() : "";
   const guidance = considerQuota
-    ? "Each pool is unordered. For any role (lead, team owner, verifier, subagent, or worker), pick from Primary models or Light models " +
-      "based on the task, rules, notes, and current quota (or run `rubato auth usage` if no recent quota is shown); omit model (pass tier) " +
-      "when any model in the pool fits so Rubato picks by quota headroom and fails over on exhaustion. If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override."
-    : "Each pool is unordered. Quota-aware selection is off in Settings › Models: ignore quota percentages (including 0% limits when using credits) " +
-      "and spread work across the models in Primary models or Light models based on the task, rules, and notes. Omit model (pass tier) " +
-      "when any model in the pool fits so Rubato rotates across the pool and fails over on exhaustion.";
+    ? "Each pool is unordered. Omit model when any model in the chosen pool fits (tier defaults to 'standard') so Rubato picks by quota headroom " +
+      "(or run `rubato auth usage` if no recent quota is shown) and fails over on exhaustion. " +
+      "If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override."
+    : "Each pool is unordered. Quota-aware selection is off in Settings › Models: ignore quota percentages (including 0% limits when using credits). " +
+      "Omit model when any model in the chosen pool fits (tier defaults to 'standard') so Rubato rotates across the pool and fails over on exhaustion.";
   const isAllSeats = seatIds.length === SEAT_IDS.length && SEAT_IDS.every((id, idx) => seatIds[idx] === id);
   let lines;
   if (isAllSeats) {

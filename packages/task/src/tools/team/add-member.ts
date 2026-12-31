@@ -18,7 +18,7 @@ export const TeamAddMemberParams = Type.Object({
     description: "Taskforce role. Owners hold one bounded outcome; verifiers independently judge results and acceptance criteria.",
   }),
   tier: Type.Optional(TaskToolTier),
-  model: Type.Optional(Type.String({ description: "Optional explicit provider/model override from the live Agent catalog. Omit to auto-pick from Settings › Models › Agent allocation (owner/verifier seat, preferring cross-family for verifiers)." })),
+  model: Type.Optional(Type.String({ description: "Optional explicit provider/model override from the live Agent catalog. Omit to auto-pick from Settings › Models › Agent allocation via tier (defaults to 'standard', preferring cross-family for verifiers)." })),
   prompt: Type.String({ minLength: 1, description: "English brief: accepted intent_ref, outcome, write ownership, peers to coordinate with and done evidence." }),
   effort: Type.Optional(TaskToolEffort),
   task_summary: Type.Optional(Type.String({ maxLength: TASK_SUMMARY_MAX_LENGTH, description: "One-line summary of the new member's assignment." })),
@@ -52,11 +52,13 @@ export async function runTeamAddMember(
         // Team status lookup is best-effort for cross-family preference.
       }
     }
+    const rawTier = input.tier as string | undefined
+    const resolvedTier = rawTier === "deep" || rawTier === "main" ? "deep" : "standard"
     const picked = deps.resolveSeatModel({
       seat: input.kind,
       availableModels: deps.models?.list?.() ?? [],
       ...(ownerModels.length > 0 ? { preferDifferentFamilyFrom: ownerModels } : {}),
-      ...(input.tier === undefined ? {} : { tier: input.tier }),
+      tier: resolvedTier,
     })
     if (!picked) {
       const reason = `No eligible model is configured or available for team ${input.kind} seat in Settings › Models (configured models may all be out of quota). Check your model-guide notes/rules or pass an explicit model override.`

@@ -118,7 +118,7 @@ test("normalizing keeps valid models and efforts, migrates legacy usual/reserve 
     { kind: "fixed", work: "video", model: OPUS, effort: "high" },
     { kind: "avoid", seat: "verifier", models: [ASTRA] },
     { kind: "note", text: "use Gemini Task" },
-    { kind: "note", text: "Lead light: Use Neon for quick docs" },
+    { kind: "note", text: "Lead standard: Use Neon for quick docs" },
   ]);
 });
 
@@ -383,9 +383,9 @@ test("formatAllocation renders unordered pools, rules/notes, and optional recent
     "- Only with the user's approval: anthropic/claude-fable-5-2, xai/grok-4.7",
     "- Note: Gemini Task has its own quota.",
     "- Recent quota: Claude 40% | Neon 85% | Recommend: Neon > Claude",
-    "Each pool is unordered. For any role (lead, team owner, verifier, subagent, or worker), pick from Primary models or Light models based on the task, rules, notes, and current quota (or run `rubato auth usage` if no recent quota is shown); omit model (pass tier) when any model in the pool fits so Rubato picks by quota headroom and fails over on exhaustion. If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override.",
+    "Each pool is unordered. Omit model when any model in the chosen pool fits (tier defaults to 'standard') so Rubato picks by quota headroom (or run `rubato auth usage` if no recent quota is shown) and fails over on exhaustion. If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override.",
   ].join("\n"));
-  assert.match(formatAllocation(defaultAllocation(new Set()), ["leadMain"]), /- Lead main: no model set \(use the default model\)/);
+  assert.match(formatAllocation(defaultAllocation(new Set()), ["leadMain"]), /- Lead deep: no model set \(use the default model\)/);
 
   const singleModelOnly = normalizeAllocation({
     seats: {
@@ -436,11 +436,11 @@ test("orderSeat and resolveSeatCandidates order pools by quota headroom, drop ex
   const allocation = normalizeAllocation({ ...PERSONAL, considerQuota: true });
   assert.equal(
     formatSeatPicks(allocation, ["leadMain", "leadLight"], allOut),
-    `Lead main → ${OPUS_SUB} (high) | Lead light → every model is out`,
+    `Lead deep → ${OPUS_SUB} (high) | Lead standard → every model is out`,
   );
-  assert.equal(formatSeatPicks(allocation, ["leadLight"], neonAhead), `Lead light → ${NEON} (low) > ${SONNET} (high)`);
+  assert.equal(formatSeatPicks(allocation, ["leadLight"], neonAhead), `Lead standard → ${NEON} (low) > ${SONNET} (high)`);
   const subOut = [...allOut, { label: "Claude sub", out: true, tier: 3, score: -Infinity }];
-  assert.equal(formatSeatPicks(allocation, ["leadMain"], subOut), "Lead main → every model is out");
+  assert.equal(formatSeatPicks(allocation, ["leadMain"], subOut), "Lead deep → every model is out");
 
   assert.equal(seatUsesQuotaSpread(seat), true);
   assert.equal(seatUsesQuotaSpread({ models: [{ model: OPUS, effort: "high" }] }), false);
@@ -540,8 +540,12 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
   const quotaBlock = quotaMatch[1].trim();
   assert.ok(quotaBlock.length > 0);
   assert.match(renderedSpread, /## Current allocation\n\nModel allocation from Settings › Models/);
-  assert.match(renderedSpread, /- Primary models: anthropic\/claude-opus-5-6 \(high\), agy\/gemini-4-neon \(medium\), anthropic\/claude-opus-5-6-sub \(high\)/);
-  assert.match(renderedSpread, /- Light models: anthropic\/claude-sonnet-5-6 \(high\), agy\/gemini-4-neon \(low\)/);
+  assert.match(renderedSpread, /- Standard models: anthropic\/claude-sonnet-5-6 \(high\), agy\/gemini-4-neon \(low\)/);
+  assert.match(renderedSpread, /- Deep models: anthropic\/claude-opus-5-6 \(high\), agy\/gemini-4-neon \(medium\), anthropic\/claude-opus-5-6-sub \(high\)/);
+  assert.ok(
+    renderedSpread.indexOf("- Standard models:") < renderedSpread.indexOf("- Deep models:"),
+    "Standard models must appear ahead of Deep models in live model-guide injection",
+  );
   // Legacy per-role avoid rule (verifier) still surfaces as an exception line; duplicated non-overridden roles are omitted.
   assert.match(renderedSpread, /- Team verifier: .*; never openai-codex\/gpt-6\.3-astra, openai-codex\/gpt-6\.1-sol/);
   assert.doesNotMatch(renderedSpread, /- Team owner:/);
@@ -559,8 +563,8 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
     rules: [{ kind: "note", text: "Prefer Opus for architecture." }],
   });
   const renderedSingle = injectModelGuideAllocation(rawSkill, singleModelOnly);
-  assert.match(renderedSingle, /- Primary models: anthropic\/claude-opus-5-6 \(high\)/);
-  assert.match(renderedSingle, /- Light models: anthropic\/claude-sonnet-5-6 \(high\)/);
+  assert.match(renderedSingle, /- Standard models: anthropic\/claude-sonnet-5-6 \(high\)/);
+  assert.match(renderedSingle, /- Deep models: anthropic\/claude-opus-5-6 \(high\)/);
   assert.match(renderedSingle, /- Research: anthropic\/claude-sonnet-5-6 \(high\)/);
   assert.match(renderedSingle, /- Browser & Computer Use: no model set/);
   assert.match(renderedSingle, /- Note: Prefer Opus for architecture\./);

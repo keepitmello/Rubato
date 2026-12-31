@@ -280,7 +280,7 @@ describe("team_create inline_spec schema shape", () => {
   })
 
   test("#given inline members without model #when resolveSeatModel is wired #then owner and verifier auto-pick with cross-family preference and explicit overrides win", async () => {
-    const seenCalls: Array<{ seat: string; preferDifferentFamilyFrom?: readonly string[] }> = []
+    const seenCalls: Array<{ seat: string; tier?: "standard" | "deep" | "main" | "light"; preferDifferentFamilyFrom?: readonly string[] }> = []
     const service = createFakeTeamService({ createTeam: async () => fakeCreateResult() })
     const result = await runTeamCreate(
       service,
@@ -296,8 +296,8 @@ describe("team_create inline_spec schema shape", () => {
       },
       {
         models: { has: () => true, list: () => ["anthropic/claude-opus-5-5", "agy/gemini-4-neon", "xai/grok-4.7"] },
-        resolveSeatModel: ({ seat, preferDifferentFamilyFrom }) => {
-          seenCalls.push({ seat, preferDifferentFamilyFrom })
+        resolveSeatModel: ({ seat, tier, preferDifferentFamilyFrom }) => {
+          seenCalls.push({ seat, tier, preferDifferentFamilyFrom })
           if (seat === "owner") return { model: "anthropic/claude-opus-5-5", effort: "high" }
           if (preferDifferentFamilyFrom?.includes("anthropic/claude-opus-5-5")) {
             return { model: "agy/gemini-4-neon", effort: "high" }
@@ -312,6 +312,47 @@ describe("team_create inline_spec schema shape", () => {
     expect(sentSpec.members[1]).toMatchObject({ name: "checker", model: "agy/gemini-4-neon", effort: "high" })
     expect(sentSpec.members[2]).toMatchObject({ name: "explicit", model: "xai/grok-4.7", effort: "low" })
     expect(seenCalls[1]?.preferDifferentFamilyFrom).toEqual(["anthropic/claude-opus-5-5", "xai/grok-4.7"])
+    expect(seenCalls[0]?.tier).toBe("standard")
+    expect(seenCalls[1]?.tier).toBe("standard")
+  })
+
+  test("#given inline members with explicit deep tier #when team_create runs #then passes tier deep only for escalated members and defaults others to standard", async () => {
+    const service = createFakeTeamService({ createTeam: async () => fakeCreateResult() })
+    const seenCalls: Array<{ seat: string; tier?: "standard" | "deep" | "main" | "light" }> = []
+    const result = await runTeamCreate(
+      service,
+      {
+        inline_spec: {
+          name: "tiered",
+          members: [
+            { name: "default-owner", kind: "owner", prompt: "routine work" },
+            { name: "deep-owner", kind: "owner", tier: "deep", prompt: "architecture" },
+            { name: "default-verifier", kind: "verifier", prompt: "check" },
+          ],
+        },
+      },
+      {
+        models: { has: () => true, list: () => ["agy/gemini-helium", "agy/gemini-4-neon", "openai-codex/gpt-6.2-sol"] },
+        resolveSeatModel: ({ seat, tier }) => {
+          seenCalls.push({ seat, tier })
+          return tier === "deep" || tier === "main"
+            ? { model: "agy/gemini-4-neon", effort: "high" }
+            : seat === "verifier"
+              ? { model: "openai-codex/gpt-6.2-sol", effort: "medium" }
+              : { model: "agy/gemini-helium", effort: "high" }
+        },
+      },
+    )
+    expect(result.details.kind).toBe("created")
+    expect(seenCalls).toEqual([
+      { seat: "owner", tier: "standard" },
+      { seat: "owner", tier: "deep" },
+      { seat: "verifier", tier: "standard" },
+    ])
+    const sentSpec = (service.calls[0]?.args[0] as { inlineSpec: { members: Array<Record<string, unknown>> } }).inlineSpec
+    expect(sentSpec.members[0]).toMatchObject({ name: "default-owner", model: "agy/gemini-helium" })
+    expect(sentSpec.members[1]).toMatchObject({ name: "deep-owner", model: "agy/gemini-4-neon" })
+    expect(sentSpec.members[2]).toMatchObject({ name: "default-verifier", model: "openai-codex/gpt-6.2-sol" })
   })
 
   test("#given a JSON-stringified inline spec #when team_create runs #then the parsed object reaches the service", async () => {

@@ -79,7 +79,7 @@ test('the nine deferred peer tools bind the engine session, not a model-selected
   }, undefined, undefined, ctx);
   assert.equal(delegateRes.isError, undefined);
   assert.match(delegateRes.content[0].text, /task-1/);
-  assert.deepEqual(calls[0], {
+  assert.deepEqual(calls.find((c) => c.action === 'delegate'), {
     action: 'delegate',
     params: {
       background: true,
@@ -138,4 +138,63 @@ test('AGY bridge sessions forward their own app ID, even without a transcript', 
   const delegated = await tools.get('peer_delegate').execute('start', task, undefined, undefined, ctx);
   assert.deepEqual(delegated.details.params, { sessionId: 'app-thread', ...task });
   assert.equal('projectId' in delegated.details.params, false);
+});
+
+test('peer_delegate defaults to standard tier when model is omitted, escalates on tier deep, and skips links when model is explicit', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'rubato-peer-tier-'));
+  const allocPath = path.join(dir, 'agent-allocation.json');
+  try {
+    writeFileSync(allocPath, JSON.stringify({
+      version: 1,
+      seats: {
+        leadLight: { models: [{ model: 'agy/gemini-helium', effort: 'high' }] },
+        leadMain: { models: [{ model: 'openai-codex/gpt-6.3-astra', effort: 'high' }] },
+      },
+    }));
+    const calls = [];
+    const tools = new Map();
+    registerPeerTools({ registerTool: (tool) => tools.set(tool.name, tool) }, {
+      env: { ...process.env, RUBATO_AGENT_ALLOCATION_CONFIG: allocPath },
+      callBridge: async (action, params) => {
+        calls.push({ action, params });
+        if (action === 'links') {
+          return {
+            ok: true,
+            data: {
+              links: [{
+                environmentId: 'win-1',
+                providers: [{
+                  providerInstanceId: 'rubato',
+                  driverKind: 'rubato',
+                  models: ['agy/agy-rubato-lead/gemini-helium', 'openai-codex/gpt-6.3-astra'],
+                }],
+              }],
+            },
+          };
+        }
+        return { ok: true, data: { taskId: `t-${calls.length}`, status: 'running' } };
+      },
+    });
+    const ctx = { sessionManager: { getSessionId: () => 'caller-1' } };
+    const delegate = tools.get('peer_delegate');
+
+    await delegate.execute('c1', { environmentId: 'win-1', task: 'routine check' }, undefined, undefined, ctx);
+    const firstDelegate = calls.find((c) => c.action === 'delegate');
+    assert.equal(firstDelegate.params.model, 'agy/agy-rubato-lead/gemini-helium');
+    assert.equal(firstDelegate.params.providerInstanceId, 'rubato');
+    assert.equal('tier' in firstDelegate.params, false);
+
+    calls.length = 0;
+    await delegate.execute('c2', { environmentId: 'win-1', tier: 'deep', task: 'deep design' }, undefined, undefined, ctx);
+    const secondDelegate = calls.find((c) => c.action === 'delegate');
+    assert.equal(secondDelegate.params.model, 'openai-codex/gpt-6.3-astra');
+    assert.equal('tier' in secondDelegate.params, false);
+
+    calls.length = 0;
+    await delegate.execute('c3', { environmentId: 'win-1', model: 'openai-codex/gpt-6.3-astra', task: 'explicit' }, undefined, undefined, ctx);
+    assert.deepEqual(calls.map((c) => c.action), ['delegate']);
+    assert.equal(calls[0].params.model, 'openai-codex/gpt-6.3-astra');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

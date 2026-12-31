@@ -49,6 +49,7 @@ async function setup(t, { now, startDelayMs = 0, readQuota = async () => '', rea
   const allocation = path.join(root, 'agent-allocation.json');
   await writeFile(allocation, JSON.stringify({ version: 1, seats: {
     leadMain: { models: [{ model: 'fixture/deep', effort: 'high' }] },
+    leadLight: { models: [{ model: 'fixture/local', effort: 'off' }] },
   } }));
   link.bind({ host: service.host, sessionsDir, socketPath, serverId: service.serverId,
     env: { ...process.env, RUBATO_T3_BRIDGE_PATH: path.join(root, 'bridge.json'), ...profile, RUBATO_AGENT_ALLOCATION_CONFIG: allocation,
@@ -2177,9 +2178,9 @@ test('the lead seats returned to a companion follow the stored setting and the q
     { provider: 'google-antigravity', account: 'agy', accountLabel: 'main', usageLimits: { windows: [{ label: 'Gemini · Weekly', kind: 'weekly', usedPercent: 40 }] } },
   ] };
   assert.equal(leadAllocationLine({ usage, env }),
-    'Lead main → agy/gemini-4-neon (medium) > anthropic/claude-opus-5-5-sub (high) | Lead light → every model is out | video, design, in any seat: anthropic/claude-opus-5-5 (high)');
+    'Lead deep → agy/gemini-4-neon (medium) > anthropic/claude-opus-5-5-sub (high) | Lead standard → every model is out | video, design, in any seat: anthropic/claude-opus-5-5 (high)');
   assert.equal(leadAllocationLine({ usage: null, env }),
-    'Lead main → anthropic/claude-opus-5-5 (high) > agy/gemini-4-neon (medium) > anthropic/claude-opus-5-5-sub (high) | Lead light → anthropic/claude-sonnet-5-5 (high) | video, design, in any seat: anthropic/claude-opus-5-5 (high)');
+    'Lead deep → anthropic/claude-opus-5-5 (high) > agy/gemini-4-neon (medium) > anthropic/claude-opus-5-5-sub (high) | Lead standard → anthropic/claude-sonnet-5-5 (high) | video, design, in any seat: anthropic/claude-opus-5-5 (high)');
 });
 
 test('session_create accepts fresh: true for companions only and rejects non-boolean fresh', async (t) => {
@@ -2662,4 +2663,18 @@ test('session_send mode queue on a running Pi session routes to T3 queue when ap
   assert.equal(piDeliveries.length, 1);
   assert.equal(piDeliveries[0].messageId, 'q-fallback-1');
   assert.equal(piDeliveries[0].mode, undefined);
+});
+
+test('companion session_create defaults to leadLight (standard) when tier is omitted and escalates to leadMain on tier deep or legacy main', async t => {
+  const { api, root, make } = await setup(t);
+  const companion = await make('Segno', { companion: true });
+
+  const lightLead = await api.create({ from: companion.id, cwd: root, title: 'Default light', text: 'Run routine check.' });
+  assert.equal(lightLead.model, 'fixture/local');
+
+  const deepLead = await api.create({ from: companion.id, cwd: root, title: 'Escalated deep', text: 'Deep work.', tier: 'deep' });
+  assert.equal(deepLead.model, 'fixture/deep');
+
+  const legacyMainLead = await api.create({ from: companion.id, cwd: root, title: 'Legacy main', text: 'Legacy escalation.', tier: 'main' });
+  assert.equal(legacyMainLead.model, 'fixture/deep');
 });

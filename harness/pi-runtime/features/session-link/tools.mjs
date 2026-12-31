@@ -630,11 +630,11 @@ function sessionTools(getLink, { companion, externalBridge }) {
           cwd: { type: "string", minLength: 1, description: "Folder for the new conversation; defaults to this conversation's folder." },
           local: { type: "boolean", description: "Run on this machine instead of the folder's preferred work location. Default false. Peer completion wakes the caller." },
           title: { type: "string", minLength: 1, description: "Optional title for the new conversation." },
-          tier: { type: "string", enum: ["main", "light"], description: "Seat slot in Settings › Models › Agent allocation (Lead main / Lead light). Pick a model from the pool in Skill(model-guide) when the task or notes call for one, or omit model and pass tier ('main' default, or 'light' for well-scoped execution and checks) to let Rubato pick from the pool. Ignored when an explicit model is passed." },
+          tier: { type: "string", enum: ["standard", "deep"], description: "Seat slot in Settings › Models › Agent allocation ('standard' default, or 'deep'). Omit model to auto-pick from the pool per Skill(model-guide). Ignored when an explicit model is passed." },
           model: { type: "string", minLength: 1, description: "Optional explicit model override, as provider/model-id (anthropic/claude-opus-5-6) or just the model id " +
             "(claude-opus-5-6). Official Antigravity uses agy/gemini-4-neon or agy/gemini-helium for the primary account, and agy/sub/gemini-4-neon or agy/sub2/gemini-4-neon for secondary accounts " +
             "(explicit rubato-agy-cli/ and rubato-agy-profile/ routes also work). " +
-            "Omit to auto-pick from Settings › Models via tier (or the user's default). An unavailable model is refused locally; a peer can substitute its own model." },
+            "Omit to auto-pick from Settings › Models via tier (defaults to 'standard'). An unavailable model is refused locally; a peer can substitute its own model." },
           effort: { type: "string", enum: [...EFFORT_LEVELS], description: "Optional local thinking effort override. Peers use their own settings. " +
             "A level the model does not support drops to its nearest one; the result says which took effect." },
         },

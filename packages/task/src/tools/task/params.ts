@@ -23,14 +23,14 @@ export const TaskToolEffort = Type.Union(
 export type TaskToolEffort = (typeof AGENT_EFFORTS)[number]
 
 export const TaskToolTier = Type.Union(
-  [Type.Literal("main"), Type.Literal("light")],
+  [Type.Literal("standard"), Type.Literal("deep")],
   {
     description:
-      "Allocation tier in Settings › Models › Agent allocation when auto-picking a model (defaults to 'main').",
+      "Allocation tier in Settings › Models › Agent allocation when auto-picking a model (defaults to 'standard').",
   },
 )
 
-export type TaskToolTier = "main" | "light"
+export type TaskToolTier = "standard" | "deep"
 
 type AvailableModels = readonly string[] | (() => readonly string[])
 

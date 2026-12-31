@@ -5,6 +5,7 @@
 import { Type } from "typebox";
 import { defineTool } from "../host-sdk.mjs";
 import { importHarnessModule } from "../harness-root.mjs";
+import { readAllocation, resolveSeatCandidates } from "../../../session-link/agent-allocation.mjs";
 
 let cachedCallPeerBridge;
 async function callPeerBridge(...args) {
@@ -44,7 +45,10 @@ const delegateParams = Type.Object({
 		description: "Self-contained task brief for the remote Rubato agent (no parent history is carried).",
 	}),
 	title: optionalString("Short title for the remote child thread."),
-	model: optionalString("Model ID from the chosen provider in peer_links. Defaults to the parent's model for the same provider."),
+	tier: Type.Optional(Type.Union([Type.Literal("standard"), Type.Literal("deep")], {
+		description: "Allocation tier when model is omitted ('standard' default, or 'deep'). Ignored when an explicit model is passed.",
+	})),
+	model: optionalString("Optional model ID from the chosen provider in peer_links. Omit to auto-pick from Settings › Models via tier (defaults to 'standard')."),
 	providerInstanceId: optionalString("Provider instance from peer_links. Specify model when changing providers."),
 	driverKind: optionalString("Driver from peer_links if selecting by driver instead of providerInstanceId."),
 	projectId: optionalString("Exact projectId from that machine in peer_links or peer_projects. Omit only to match the calling project's repository."),
@@ -129,7 +133,67 @@ function formatPeerResult(toolName, result) {
 	};
 }
 
-export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
+function matchPeerProviderModel(providers = [], candidates = [], { providerInstanceId, driverKind } = {}) {
+	const filtered = providers.filter((p) =>
+		(!providerInstanceId || p.providerInstanceId === providerInstanceId) &&
+		(!driverKind || p.driverKind === driverKind),
+	);
+	const choices = filtered.slice().sort((a, b) =>
+		Number(b.providerInstanceId === "rubato") - Number(a.providerInstanceId === "rubato"),
+	).flatMap((p) => (p.models ?? []).map((model) => ({ providerInstanceId: p.providerInstanceId, model })));
+	for (const candidate of candidates) {
+		const raw = String(candidate ?? "").trim();
+		if (!raw) continue;
+		const parts = raw.split("/");
+		const agy = parts[0]?.toLowerCase() === "agy" ? parts : null;
+		let agySlot = null;
+		let agyModel = null;
+		if (agy && agy.length >= 2) {
+			const acct = agy.length === 2 ? "default" : agy[1];
+			agyModel = agy.length === 2 ? agy[1] : agy.slice(2).join("/");
+			agySlot = ["default", "main"].includes(acct)
+				? "agy-rubato-lead"
+				: /^sub\d*$/.test(acct) ? `agy-rubato-lead-${acct}` : acct;
+		}
+		const wanted = agySlot && agyModel ? `agy/${agySlot}/${agyModel}` : raw;
+		const match = choices.find((c) =>
+			c.model.toLowerCase() === wanted.toLowerCase() ||
+			c.model.toLowerCase() === raw.toLowerCase() ||
+			(agySlot && agyModel && c.providerInstanceId === agySlot && c.model.toLowerCase() === agyModel.toLowerCase()) ||
+			(!raw.includes("/") && c.model.toLowerCase().endsWith(`/${raw.toLowerCase()}`)),
+		);
+		if (match) return match;
+	}
+	return null;
+}
+
+async function resolvePeerTierModel(payload, callBridge, { signal, env = process.env } = {}) {
+	const { tier, ...rest } = payload;
+	if (typeof rest.model === "string" && rest.model.trim().length > 0) return rest;
+	const seatId = tier === "deep" || tier === "main" ? "leadMain" : "leadLight";
+	try {
+		const { allocation } = readAllocation({ env });
+		const candidates = resolveSeatCandidates({ seatId, allocation }).map((c) => c.model);
+		if (candidates.length === 0) return rest;
+		const listed = await callBridge("links", rest.sessionId ? { sessionId: rest.sessionId } : {}, { signal });
+		if (!listed?.ok) return rest;
+		const peers = Array.isArray(listed.data?.links) ? listed.data.links : [];
+		const peer = peers.find((p) => p?.environmentId === rest.environmentId);
+		const picked = peer ? matchPeerProviderModel(peer.providers, candidates, rest) : null;
+		if (picked) {
+			return {
+				...rest,
+				model: picked.model,
+				...(rest.providerInstanceId ? {} : { providerInstanceId: picked.providerInstanceId }),
+			};
+		}
+	} catch {
+		// Fall back to server default when local allocation or peer links are unavailable.
+	}
+	return rest;
+}
+
+export function registerPeerTools(pi, { callBridge = callPeerBridge, env = process.env } = {}) {
 	const register = (toolName, action, label, description, parameters, { transformParams, searchKeywords, annotations } = {}) => {
 		pi.registerTool(defineTool({
 			name: toolName,
@@ -147,8 +211,11 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 				const payload = transformParams ? transformParams(input) : input;
 				const caller = ctx?.sessionManager?.getSessionId?.();
 				if (caller) payload.sessionId = caller;
+				const finalPayload = action === "delegate"
+					? await resolvePeerTierModel(payload, callBridge, { signal, env })
+					: payload;
 				try {
-					return formatPeerResult(toolName, await callBridge(action, payload, { signal }));
+					return formatPeerResult(toolName, await callBridge(action, finalPayload, { signal }));
 				} catch (error) {
 					if (signal?.aborted) throw error;
 					return formatPeerResult(toolName, { ok: false, error: error.message ?? String(error) });
@@ -180,7 +247,7 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"peer_delegate",
 		"delegate",
 		"Peer Delegate Task",
-		"Delegate from this active Rubato conversation to a linked machine. Follow Skill(dispatching) and Skill(model-guide) before choosing a model and writing the brief. peer_links lists targets, projects and models. Returns taskId for peer_task_status / peer_task_cancel and remoteChild.threadId as remoteThreadId for peer_thread_read / peer_thread_send. Completion wakes this conversation.",
+		"Delegate from this active Rubato conversation to a linked machine. Follow Skill(dispatching) and Skill(model-guide) before choosing a model and writing the brief. Omit model to auto-pick via tier ('standard' default, or 'deep'), or pass an explicit model from peer_links. peer_links lists targets, projects and models. Returns taskId for peer_task_status / peer_task_cancel and remoteChild.threadId as remoteThreadId for peer_thread_read / peer_thread_send. Completion wakes this conversation.",
 		delegateParams,
 		{
 			transformParams: (p) => ({ background: true, ...p }),

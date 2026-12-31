@@ -18,7 +18,7 @@ and responsibility. These are the Pi edition's surfaces, not Codex role files.
 
 Verifiers keep write tools for authorized test fixtures; tool presence is not permission to make production repairs.
 
-Each `team_create` member declares `kind: owner|verifier`, plus a `model` picked from `Skill(model-guide)` (or omit `model` when any pool model fits so Rubato auto-picks by quota headroom and prefers cross-family for verifiers) and optional `effort`. The current session is the lead and is never declared as a member. A one-off `Agent` takes an explicit `model`/`preset`, or omits both and passes `tier` (`"main"` | `"light"`) for pool auto-pick and failover. Omit `effort` unless an override is warranted; configured defaults apply. Preserve approval-gated model rules and report requested vs actual model/route if they differ.
+Each `team_create` member declares `kind: owner|verifier` and omits `model` when any pool model fits (`tier` defaults to `"standard"`; pass `tier: "deep"` for Deep, preferring cross-family for verifiers), or passes an explicit `model` from `Skill(model-guide)`, plus optional `effort`. The current session is the lead and is never declared as a member. A one-off `Agent` omits `model`/`preset` to auto-pick via `tier` (`"standard"` default, or `"deep"`), or passes an explicit `model`/`preset`. Omit `effort` unless an override is warranted; configured defaults apply. Preserve approval-gated model rules and report requested vs actual model/route if they differ.
 
 A completed resident teammate is waiting, not broken; continue it with `team_send`.
 For a failed/lost execution or a completed session that has been disposed/evicted,

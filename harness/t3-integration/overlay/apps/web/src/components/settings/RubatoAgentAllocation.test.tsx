@@ -98,7 +98,7 @@ describe("AgentAllocationView", () => {
     const seatTriggers = Array.from(container.querySelectorAll("[data-allocation-seat]")).map(
       (el) => el.getAttribute("data-allocation-seat"),
     );
-    expect(seatTriggers).toEqual(["leadMain", "leadLight", "workerMain", "workerLight"]);
+    expect(seatTriggers).toEqual(["leadLight", "leadMain", "workerMain", "workerLight"]);
     expect(container.querySelectorAll('[aria-label="Selection mode"]').length).toBe(0);
     expect(container.querySelectorAll('[aria-label^="Reorder "]').length).toBe(0);
     // Per-pool Rubato recommended bar and Apply button always available.

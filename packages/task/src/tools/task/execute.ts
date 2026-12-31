@@ -40,7 +40,8 @@ export function buildTaskExecute(deps: TaskToolDeps): TaskExecute {
     let effectiveModel = params.model
     let effectiveEffort = params.effort
     if (effectiveModel === undefined && params.preset === undefined && deps.resolveSeatModel !== undefined) {
-      const seat = params.tier === "light" ? "subagentLight" : "subagentMain"
+      const rawTier = params.tier as string | undefined
+      const seat = rawTier === "deep" || rawTier === "main" ? "subagentMain" : "subagentLight"
       const picked = deps.resolveSeatModel({ seat, availableModels: catalogs.models.list?.() ?? [] })
       if (picked !== undefined) {
         effectiveModel = picked.model

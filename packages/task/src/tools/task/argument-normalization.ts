@@ -22,7 +22,9 @@ function effort(value: unknown): AgentEffort | undefined {
 }
 
 function tier(value: unknown): TaskToolTier | undefined {
-  return value === "main" || value === "light" ? value : undefined
+  if (value === "standard" || value === "light") return "standard"
+  if (value === "deep" || value === "main") return "deep"
+  return undefined
 }
 
 function summaryText(value: unknown): string | undefined {

@@ -22,7 +22,7 @@ export const SEAT_IDS = [
 ] as const;
 export type SeatId = (typeof SEAT_IDS)[number];
 
-export const POOL_SEAT_IDS = ["leadMain", "leadLight", "workerMain", "workerLight"] as const;
+export const POOL_SEAT_IDS = ["leadLight", "leadMain", "workerMain", "workerLight"] as const;
 export type PoolSeatId = (typeof POOL_SEAT_IDS)[number];
 
 export const EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -57,30 +57,30 @@ export const SEAT_FOLLOWS: Readonly<Record<SeatId, SeatId | null>> = {
 };
 
 export const SEAT_FULL_NAME: Readonly<Record<SeatId, string>> = {
-  leadMain: "Primary models",
-  leadLight: "Light models",
+  leadLight: "Standard models",
+  leadMain: "Deep models",
   owner: "Team lead",
   verifier: "Reviewer",
-  subagentMain: "Worker (main)",
-  subagentLight: "Worker (light)",
+  subagentLight: "Worker (standard)",
+  subagentMain: "Worker (deep)",
   workerMain: "Research",
   workerLight: "Browser & Computer Use",
 };
 
 export const POOL_DESCRIPTIONS: Readonly<Record<PoolSeatId, string>> = {
-  leadMain: "Design, coding, analysis, and multi-step work.",
-  leadLight: "Lookups, summaries, and simpler checks.",
+  leadLight: "Most work — design, implementation, investigation, and verification.",
+  leadMain: "Unusually hard tasks where peak reasoning is worth the extra cost and latency.",
   workerMain: "Multi-site research and synthesis in the built-in browser.",
   workerLight: "Quick lookups and automation in the built-in browser, plus desktop app control.",
 };
 
 export const NOT_USED_AS: Readonly<Record<SeatId, string>> = {
-  leadMain: "Excluded from Primary models",
-  leadLight: "Excluded from Light models",
+  leadLight: "Excluded from Standard models",
+  leadMain: "Excluded from Deep models",
   owner: "Excluded from Team lead",
   verifier: "Excluded from Reviewer",
-  subagentMain: "Excluded from Worker (main)",
-  subagentLight: "Excluded from Worker (light)",
+  subagentLight: "Excluded from Worker (standard)",
+  subagentMain: "Excluded from Worker (deep)",
   workerMain: "Excluded from Research",
   workerLight: "Excluded from Browser & Computer Use",
 };

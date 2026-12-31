@@ -92,17 +92,17 @@ function useModelLabels() {
   const seatName = (seatId: SeatId): string => {
     switch (seatId) {
       case "leadMain":
-        return gt`Primary models`;
+        return gt`Deep models`;
       case "leadLight":
-        return gt`Light models`;
+        return gt`Standard models`;
       case "owner":
         return gt`Team lead`;
       case "verifier":
         return gt`Reviewer`;
       case "subagentMain":
-        return gt`Worker (main)`;
+        return gt`Worker (deep)`;
       case "subagentLight":
-        return gt`Worker (light)`;
+        return gt`Worker (standard)`;
       case "workerMain":
         return gt`Research`;
       case "workerLight":
@@ -112,9 +112,9 @@ function useModelLabels() {
   const poolDescription = (seatId: PoolSeatId): string => {
     switch (seatId) {
       case "leadMain":
-        return gt`Design, coding, analysis, and multi-step work.`;
+        return gt`Unusually hard tasks where peak reasoning is worth the extra cost and latency.`;
       case "leadLight":
-        return gt`Lookups, summaries, and simpler checks.`;
+        return gt`Most work — design, implementation, investigation, and verification.`;
       case "workerMain":
         return gt`Multi-site research and synthesis in the built-in browser.`;
       case "workerLight":
@@ -124,17 +124,17 @@ function useModelLabels() {
   const excludedFromLabel = (seatId: SeatId): string => {
     switch (seatId) {
       case "leadMain":
-        return gt`Excluded from Primary models`;
+        return gt`Excluded from Deep models`;
       case "leadLight":
-        return gt`Excluded from Light models`;
+        return gt`Excluded from Standard models`;
       case "owner":
         return gt`Excluded from Team lead`;
       case "verifier":
         return gt`Excluded from Reviewer`;
       case "subagentMain":
-        return gt`Excluded from Worker (main)`;
+        return gt`Excluded from Worker (deep)`;
       case "subagentLight":
-        return gt`Excluded from Worker (light)`;
+        return gt`Excluded from Worker (standard)`;
       case "workerMain":
         return gt`Excluded from Research`;
       case "workerLight":

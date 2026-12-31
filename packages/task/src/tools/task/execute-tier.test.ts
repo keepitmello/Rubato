@@ -36,23 +36,27 @@ describe("Agent tier auto-pick", () => {
     })
     const ctx = { cwd: "/tmp", sessionManager: { getSessionId: () => "parent-1" } }
 
-    const rLight = await execute("c1", { prompt: "quick check", tier: "light" }, undefined, undefined, ctx)
+    const rLight = await execute("c1", { prompt: "quick check", tier: "standard" }, undefined, undefined, ctx)
     expect(rLight.details.status).toBe("running")
     expect(spawned[0]).toMatchObject({ model: "anthropic/claude-sonnet-5-5", effort: "high" })
 
-    const rMain = await execute("c2", { prompt: "build feature", tier: "main" }, undefined, undefined, ctx)
+    const rMain = await execute("c2", { prompt: "build feature", tier: "deep" }, undefined, undefined, ctx)
     expect(rMain.details.status).toBe("running")
     expect(spawned[1]).toMatchObject({ model: "anthropic/claude-opus-5-5", effort: "high" })
 
     const rOverride = await execute(
       "c3",
-      { prompt: "explicit", tier: "light", model: "xai/grok-4.7", effort: "low" },
+      { prompt: "explicit", tier: "standard", model: "xai/grok-4.7", effort: "low" },
       undefined,
       undefined,
       ctx,
     )
     expect(rOverride.details.status).toBe("running")
     expect(spawned[2]).toMatchObject({ model: "xai/grok-4.7", effort: "low" })
+
+    const rDefault = await execute("c4", { prompt: "default light task" }, undefined, undefined, ctx)
+    expect(rDefault.details.status).toBe("running")
+    expect(spawned[3]).toMatchObject({ model: "anthropic/claude-sonnet-5-5", effort: "high" })
   })
 
   test("#given prepareArguments normalization #when tier light is passed #then tier survives normalization and routes to subagentLight", async () => {
@@ -86,9 +90,15 @@ describe("Agent tier auto-pick", () => {
     const ctx = { cwd: "/tmp", sessionManager: { getSessionId: () => "parent-norm" } }
 
     const normalized = normalizeTaskToolArguments({ prompt: "quick check", tier: "light", summary: "Quick check" })
-    expect(normalized.tier).toBe("light")
+    expect(normalized.tier).toBe("standard")
     const res = await execute("c-norm", normalized, undefined, undefined, ctx)
     expect(res.details.status).toBe("running")
     expect(spawned[0]).toMatchObject({ model: "anthropic/claude-sonnet-5-5", effort: "high" })
+
+    const normalizedDeep = normalizeTaskToolArguments({ prompt: "deep task", tier: "main", summary: "Deep task" })
+    expect(normalizedDeep.tier).toBe("deep")
+    const resDeep = await execute("c-norm-deep", normalizedDeep, undefined, undefined, ctx)
+    expect(resDeep.details.status).toBe("running")
+    expect(spawned[1]).toMatchObject({ model: "anthropic/claude-opus-5-5", effort: "high" })
   })
 })

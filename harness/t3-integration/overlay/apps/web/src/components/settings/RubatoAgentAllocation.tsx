@@ -69,19 +69,19 @@ export interface AllocationModel {
 }
 
 const POOL_DESCRIPTIONS: Readonly<Record<(typeof POOL_SEAT_IDS)[number], string>> = {
-  leadMain: "Design, coding, analysis, and multi-step work.",
-  leadLight: "Lookups, summaries, and simpler checks.",
+  leadLight: "Most work — design, implementation, investigation, and verification.",
+  leadMain: "Unusually hard tasks where peak reasoning is worth the extra cost and latency.",
   workerMain: "Multi-site research and synthesis in the built-in browser.",
   workerLight: "Quick lookups and automation in the built-in browser, plus desktop app control.",
 };
 
 const NOT_USED_AS: Readonly<Record<SeatId, string>> = {
-  leadMain: "Excluded from Primary models",
-  leadLight: "Excluded from Light models",
+  leadLight: "Excluded from Standard models",
+  leadMain: "Excluded from Deep models",
   owner: "Excluded from Team lead",
   verifier: "Excluded from Reviewer",
-  subagentMain: "Excluded from Worker (main)",
-  subagentLight: "Excluded from Worker (light)",
+  subagentLight: "Excluded from Worker (standard)",
+  subagentMain: "Excluded from Worker (deep)",
   workerMain: "Excluded from Research",
   workerLight: "Excluded from Browser & Computer Use",
 };

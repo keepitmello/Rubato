@@ -4,10 +4,10 @@ import type { AgentDefinition } from "../../agents"
 import { listTaskAgents } from "./agent-list"
 import type { TaskAgentInfo } from "./types"
 
-export const TASK_PROMPT_SNIPPET = "Start one child agent via tier ('main' or 'light') or an explicit model/preset; use AgentSend to continue an existing child."
+export const TASK_PROMPT_SNIPPET = "Start one child agent via tier ('standard' default, or 'deep') or an explicit model/preset; use AgentSend to continue an existing child."
 
 export const TASK_PROMPT_GUIDELINES: readonly string[] = [
-  "Start one child agent by omitting `model`/`preset` and passing `tier` ('light' for well-scoped work, 'main' default) so Rubato picks from Settings › Models, or pass an explicit `model` or `preset` when required. Omit `effort` normally; the configured model default applies.",
+  "Start one child agent by omitting `model`/`preset` and using `tier` ('standard' default, or 'deep') to pick from Settings › Models, or pass an explicit `model` or `preset` per Skill(model-guide). Omit `effort` normally; the configured model default applies.",
   "Spawns are asynchronous and return an agentId immediately; completion arrives as a notification. Do not wait on the child in this turn.",
   "Continue an existing child with AgentSend(agentId=\"st_...\", message=\"...\"); Agent always spawns.",
   "Completion arrives as a status pointer plus a result file path; read that file instead of peeking the child. Use AgentCancel to end a child.",
@@ -22,7 +22,7 @@ type DescriptionInput = {
 export function buildTaskToolDescription(input: DescriptionInput): string {
   const agents = listTaskAgents(input.agents)
   const contract =
-    "Start one child agent by omitting `model`/`preset` and passing `tier` ('main' or 'light') to pick from Settings › Models, or pass an explicit `model` or `preset` when required. Omit `effort` normally; the configured model default applies."
+    "Start one child agent by omitting `model`/`preset` and using `tier` ('standard' default, or 'deep') to pick from Settings › Models, or pass an explicit `model` or `preset` per Skill(model-guide). Omit `effort` normally; the configured model default applies."
   return `${contract}
 
 ${renderTargetSection(agents)}
