@@ -378,7 +378,7 @@ function StripFoot(props: { children: ReactNode }) {
 }
 
 /** Top of Rhythm: the streak and every day since the first one. */
-function StreakRow(props: { stats: StatsReady; days: number | null; tip: ShowTip }) {
+function StreakRow(props: { stats: StatsReady; period: StatsPeriod; tip: ShowTip }) {
   const { stats } = props;
   return (
     <div className="flex items-center gap-8 border-b-[0.5px] border-(--rb-hairline) py-5">
@@ -398,7 +398,7 @@ function StreakRow(props: { stats: StatsReady; days: number | null; tip: ShowTip
         </div>
       </div>
       <div className="min-w-0 overflow-x-auto">
-        <Attendance stats={stats} days={props.days} tip={props.tip} />
+        <Attendance stats={stats} period={props.period} tip={props.tip} />
       </div>
       <div className="ms-auto hidden shrink-0 items-center gap-1 text-[10.5px] text-muted-foreground/70 md:flex">
         Less
@@ -454,17 +454,17 @@ function TokenLead(props: { period: StatsPeriod }) {
 }
 
 /** GitHub-style grid of every day since the first one; the chosen period stays lit. */
-function Attendance(props: { stats: StatsReady; days: number | null; tip: ShowTip }) {
+function Attendance(props: { stats: StatsReady; period: StatsPeriod; tip: ShowTip }) {
   const entered = useEntered();
   const days = useMemo(() => attendanceWeeks(props.stats), [props.stats]);
   const counts = days.map((day) => day.count).filter(Boolean).toSorted((a, b) => a - b);
   const high = counts[Math.floor(counts.length * 0.9)] ?? 1;
-  const today = new Date(`${props.stats.today}T12:00:00`).getTime();
+  const start = props.period.startDay ?? props.period.daily[0]?.[0];
+  const end = props.period.endDay ?? props.period.daily.at(-1)?.[0];
   return (
     <div className="grid grid-flow-col grid-rows-[repeat(7,12px)] gap-[3px]">
       {days.map(({ day, count }, index) => {
-        const age = (today - new Date(`${day}T12:00:00`).getTime()) / 86_400_000;
-        const outside = props.days !== null && age >= props.days;
+        const outside = props.period.days !== null && ((start !== undefined && day < start) || (end !== undefined && day > end));
         const level = Math.min(1, count / Math.max(1, high));
         return (
           <i
@@ -1432,7 +1432,7 @@ export function RubatoStatsPanel() {
                 </ToggleGroup>
               }
             >
-              <StreakRow stats={stats} days={period.days} tip={showTip} />
+              <StreakRow stats={stats} period={period} tip={showTip} />
               <Rhythm period={period} mode={mode} tip={showTip} />
             </Section>
 

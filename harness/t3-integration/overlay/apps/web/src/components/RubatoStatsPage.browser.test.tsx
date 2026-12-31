@@ -3,7 +3,7 @@ import "~/rubatoPolish.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../test/render";
-import type { StatsPeriod, StatsReady } from "../state/rubatoStats";
+import { rubatoStats, type StatsPeriod, type StatsReady } from "../state/rubatoStats";
 import { RubatoStatsPanel } from "./RubatoStatsPage";
 
 vi.mock("./settings/RubatoMemorySettings", () => ({ useReadyEnvironmentId: () => "local" }));
@@ -65,4 +65,30 @@ it("contains a long project readout at the right and bottom edges", async () => 
   expect(bounds.top).toBeGreaterThanOrEqual(8);
   expect(bounds.bottom).toBeLessThanOrEqual(window.innerHeight - 8);
   expect(tooltip.element().scrollWidth).toBeLessThanOrEqual(tooltip.element().clientWidth);
+});
+
+it("moves the attendance highlight with the selected history period", async () => {
+  using summary = vi.spyOn(rubatoStats, "summary").mockImplementation(async (_env, offsets) => {
+    const previous = offsets?.monthOffset === 1;
+    const startDay = previous ? "2026-10-30" : "2026-11-29";
+    const endDay = previous ? "2026-11-28" : "2026-12-28";
+    const daily = Array.from({ length: 30 }, (_, i) => [
+      new Date(Date.parse(startDay) + i * 86_400_000).toISOString().slice(0, 10), 1,
+    ] as const);
+    return {
+      ...stats, firstDay: "2026-11-02",
+      periods: { ...stats.periods, month: { ...period, days: 30, startDay, endDay, daily } },
+    };
+  });
+  await using screen = await render(<RubatoStatsPanel />);
+  await screen.getByText("30d", { exact: true }).click();
+  const cells = () => [...screen.container.querySelectorAll<HTMLElement>(".grid-flow-col > i")];
+  // Nov 2 is a Monday, so cells 26 and 27 are Nov 28 and Nov 29.
+  const boundary = () => [cells()[26]?.style.opacity, cells()[27]?.style.opacity];
+  await expect.poll(boundary).toEqual(["0.22", "1"]);
+  await screen.getByRole("button", { name: "Previous period" }).click();
+  await expect.poll(() => summary.mock.lastCall?.[1]?.monthOffset).toBe(1);
+  await expect.poll(boundary).toEqual(["1", "0.22"]);
+  await screen.getByRole("button", { name: "Next period" }).click();
+  await expect.poll(boundary).toEqual(["0.22", "1"]);
 });
