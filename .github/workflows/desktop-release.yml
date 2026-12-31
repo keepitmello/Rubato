@@ -61,7 +61,7 @@ jobs:
   preflight:
     name: Preflight (overlay, tests & platform plan)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     outputs:
       t3_pin: ${{ steps.meta.outputs.t3_pin }}
       tag: ${{ steps.meta.outputs.tag }}
@@ -185,6 +185,20 @@ jobs:
             git -C "${T3_DIR}" status --short >&2
             exit 1
           fi
+
+      - name: Setup pnpm for full preflight build gate
+        uses: pnpm/action-setup@v4
+        with:
+          version: '12.14.0'
+
+      - name: Full web + server build gate (catches export/import/compile failures before platform builds)
+        shell: bash
+        run: |
+          T3_DIR="${RUNNER_TEMP}/t3-preflight"
+          node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
+          pnpm --dir "${T3_DIR}" install --frozen-lockfile
+          (cd "${T3_DIR}" && ./node_modules/.bin/vp run --filter t3 build)
+          echo "Preflight full web + server build passed."
 
   build-macos:
     name: Build macOS (arm64)
