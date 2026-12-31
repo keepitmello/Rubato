@@ -259,6 +259,48 @@ test("/history restores the person's original app input, not expanded context or
     offered: ["legacy plain prompt", "direct terminal prompt", "plain app prompt", original].sort() });
 });
 
+for (const layout of ["encoded", "custom", "flat"]) {
+  test("/history recalls prompts after archiving a conversation: " + layout, async (t) => {
+    const { archiveSessionFile } = await import("../../../pi-server/src/session-archive.mjs");
+    const name = "long-history-" + layout, agentDir = join(scratch, name + "-agent");
+    const cwd = join(scratch, name + "-project");
+    mkdirSync(cwd, { recursive: true });
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    const dir = layout === "encoded" ? undefined
+      : layout === "flat" ? join(agentDir, "sessions") : join(scratch, name + "-store");
+    const manager = sdk.SessionManager.create(cwd, dir);
+    const prompts = Array.from({ length: 13 }, (_, n) => "question from window " + n);
+    for (const [n, text] of prompts.entries()) {
+      manager.appendMessage({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() });
+      if (n < prompts.length - 1) manager.appendCompaction("window " + n, undefined, 50_000);
+    }
+    const archived = archiveSessionFile(manager.getSessionFile());
+    assert.equal(archived.archived, true);
+    if (layout !== "flat") {
+      // The picker must not start recursively scanning unrelated folders or unnumbered files.
+      const unrelated = join(manager.getSessionDir(), "other-archive");
+      mkdirSync(unrelated);
+      const decoy = sessionJsonl({ id: "other", cwd, text: "not a stored prompt", timestamp: Date.now() });
+      writeFileSync(join(unrelated, "0001.jsonl"), decoy);
+      writeFileSync(join(manager.getSessionFile().slice(0, -6) + "-archive", "note.jsonl"), decoy);
+    }
+    let offered;
+    const fixture = await startSession({
+      name, cwd, factories: createUserCommandSessionFactories(), sessionDir: manager.getSessionDir(),
+      async onShow(overlay) {
+        offered = overlay.getFilteredEntries().map(entry => entry.text).sort();
+        overlay.searchInput.setValue(prompts[0]);
+        overlay.rebuild();
+        overlay.handleInput(overlay.getFilteredEntries().length ? "\r" : "\x1b");
+      },
+    });
+    t.after(() => fixture.close());
+    await fixture.session.prompt("/history");
+    assert.deepEqual(offered, [...prompts].sort(), layout);
+    assert.equal(fixture.editorText, prompts[0], layout);
+  });
+}
+
 test("/history pages the session catalog to Senpi recall and finds the oldest prompt", async (t) => {
   const sessionDir = join(scratch, "history-sessions");
   mkdirSync(sessionDir, { recursive: true });
