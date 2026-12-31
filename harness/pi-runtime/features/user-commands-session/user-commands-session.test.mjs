@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test, { after } from "node:test";
@@ -524,5 +524,5 @@ test("/diff opened inside a project subdirectory resolves listed files against t
   writeFileSync(join(cwd, "draft.txt"), "new file\n");
   await selectOnlyFile("app/draft.txt");
   await waitUntil(() => opened !== undefined, "selected new file did not open");
-  assert.deepEqual([compared.trimEnd().split(/\r?\n/), opened], [["previous", "current"], join(cwd, "draft.txt")]);
+  assert.deepEqual([compared.trimEnd().split(/\r?\n/), realpathSync(opened)], [["previous", "current"], realpathSync(join(cwd, "draft.txt"))]);
 });
