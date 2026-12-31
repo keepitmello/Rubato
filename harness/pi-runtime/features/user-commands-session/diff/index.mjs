@@ -59,10 +59,18 @@ export function createDiffExtension({ exec } = {}) {
           return;
         }
 
+        // Porcelain -z lists repository-relative paths, including when Pi starts in a subdirectory.
+        const root = await run("git", ["rev-parse", "--show-toplevel"], { cwd: ctx.cwd });
+        if (root.code !== 0) {
+          ctx.ui.notify("Could not locate git working tree: " + root.stderr, "error");
+          return;
+        }
+        const cwd = root.stdout.replace(/\r?\n$/, "");
+
         const openSelected = async (fileInfo) => {
           try {
             if (fileInfo.status === "?") {
-              const openResult = await openWithCode({ exec: run, cwd: ctx.cwd, path: fileInfo.file, notify: ctx.ui.notify });
+              const openResult = await openWithCode({ exec: run, cwd, path: fileInfo.file, notify: ctx.ui.notify });
               if (!openResult) return;
               if (openResult.code !== 0) {
                 const openStderr = openResult.stderr.trim();
@@ -70,12 +78,12 @@ export function createDiffExtension({ exec } = {}) {
               }
               return;
             }
-            const diffResult = await run("git", ["difftool", "-y", "--tool=vscode", ...(fileInfo.stagedOnly ? ["--cached"] : []), "--", ...(fileInfo.stagedOnly && fileInfo.from ? [fileInfo.from] : []), fileInfo.file], { cwd: ctx.cwd });
+            const diffResult = await run("git", ["difftool", "-y", "--tool=vscode", ...(fileInfo.stagedOnly ? ["--cached"] : []), "--", ...(fileInfo.stagedOnly && fileInfo.from ? [fileInfo.from] : []), fileInfo.file], { cwd });
             if (diffResult.code !== 0) {
               const diffStderr = diffResult.stderr.trim();
               ctx.ui.notify("Failed to show diff with vscode for " + fileInfo.file + " (exit " + diffResult.code + ")" + (diffStderr ? ": " + diffStderr : ""), "error");
               ctx.ui.notify("Troubleshooting: check git difftool config (e.g. `git config --get difftool.vscode.cmd`).", "info");
-              const openResult = await openWithCode({ exec: run, cwd: ctx.cwd, path: fileInfo.file, notify: ctx.ui.notify });
+              const openResult = await openWithCode({ exec: run, cwd, path: fileInfo.file, notify: ctx.ui.notify });
               if (!openResult) return;
               if (openResult.code !== 0) {
                 const openStderr = openResult.stderr.trim();
