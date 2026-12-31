@@ -54,6 +54,7 @@ import { phoneLocale } from "../companions/copy";
 import { awaitPrepared, postRubato, rubatoFetch } from "../companions/rubatoHttp";
 import { startRoomPoll } from "../companions/roomPoll";
 import { dismissMobileWorkingLeads, useMobileWorkingDismissed } from "./threadListVisibility";
+import { projectKey } from "./threadListVisibilityModel";
 import {
   type PhoneWorkingBoard,
   companionIconSvg,
@@ -539,6 +540,7 @@ export function usePhoneWorkList<I extends { readonly type: string; readonly key
   work: readonly HiddenCompanionWork<EnvironmentThreadShell>[];
   environmentId: string | null;
   projectRefs: readonly { environmentId: string; projectId: string }[] | null;
+  hiddenProjectKeys: ReadonlySet<string>;
   searching: boolean;
   liveCount: number;
   workingOnly: boolean;
@@ -550,6 +552,7 @@ export function usePhoneWorkList<I extends { readonly type: string; readonly key
   const delegated = useMemo(() => delegatedCompanionWork(shells, companions.flatMap(({ id, environmentId, threadId }) =>
     threadId ? [{ companionId: id, environmentId, threadId }] : [])), [shells, companions]);
   const scoped = input.searching ? [] : [...input.work, ...delegated].filter(({ thread }) =>
+    !input.hiddenProjectKeys.has(projectKey(thread)) &&
     (input.environmentId === null || thread.environmentId === input.environmentId) &&
     (input.projectRefs === null || input.projectRefs.some((ref) =>
       ref.environmentId === thread.environmentId && ref.projectId === thread.projectId)),
