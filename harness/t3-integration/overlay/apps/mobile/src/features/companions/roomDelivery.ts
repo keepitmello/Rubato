@@ -5,6 +5,7 @@ import { useLocale } from "gt-react-native";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { RoomItem } from "./roomModel";
+import { useProposals } from "./proposalsStore";
 import { startRoomPoll } from "./roomPoll";
 import { postRubato } from "./rubatoHttp";
 
@@ -83,6 +84,26 @@ export function useRoomDelivery(environmentId: EnvironmentId, companionId: strin
     });
   }, [environmentId, companionId, visible, covered]);
   return { tasks, cards, reading, boundary, chosen };
+}
+
+/** The full-screen review needs live proposal revisions, not the conversation sources behind it. */
+export function useRoomSources(environmentId: EnvironmentId, companionId: string, visible: boolean, covered: boolean) {
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const delivery = useRoomDelivery(environmentId, companionId, visible, covered || reviewId !== null);
+  const [progressOpen, setProgressOpen] = useState(false);
+  useEffect(() => { if (!delivery.tasks.length) setProgressOpen(false); }, [delivery.tasks.length]);
+  const [presentKey, setPresentKey] = useState<string | null>(null);
+  const selected = delivery.cards.find((card) => card.key === presentKey);
+  const front = visible && !covered && !selected && !progressOpen;
+  const proposals = useProposals(environmentId, companionId, front);
+  const candidate = proposals.proposals.find((proposal) => proposal.id === reviewId);
+  const review = candidate?.kind === "piece" && candidate.status !== "superseded" ? candidate : undefined;
+  useEffect(() => {
+    // A different device can supersede an open draft without the person pressing Close.
+    if (reviewId !== null && !review) setReviewId(null);
+  }, [reviewId, review]);
+  return { ...delivery, ...proposals, progressOpen, setProgressOpen, selected, setPresentKey,
+    polling: front && !review, review, setReviewId };
 }
 
 /** Only count the first bubble of a split reply. An updated card keeps its stream position

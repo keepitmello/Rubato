@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
+import type { EnvironmentId } from "@t3tools/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { ProposalCard, ProposalReview } from "./ProposalCard";
 import { reviewCopy, type ProposalDraft } from "@t3tools/shared/rubatoProposal";
+import { useRoomSources } from "./roomDelivery";
 import { copyFor } from "./copy";
+
+const post = vi.hoisted(() => vi.fn());
+vi.mock("./rubatoHttp", () => ({ postRubato: post }));
 
 const copy = copyFor("ko");
 const words = reviewCopy("ko");
@@ -145,4 +150,37 @@ it("renders block diff, migration note, summary, and full text toggle for whole-
   press(words.showFull);
   expect(host.textContent).toContain("같은 줄\n\n새 규칙");
   expect(host.textContent).toContain(words.showDiff);
+});
+
+it.each(["close", "supersede"] as const)("keeps only proposal checks live behind the review until %s", async (end) => {
+  vi.useFakeTimers();
+  let status = "open";
+  post.mockImplementation(async (_env, _route, action) => action === "panel" ? { leads: [], finished: [] }
+    : action === "proposals" ? { proposals: [{ ...proposal, status }] } : { presentations: [], asOf: 1 });
+  function Room() {
+    const room = useRoomSources("mac" as EnvironmentId, "friend", true, false);
+    const item = room.proposals[0];
+    return <main data-polling={room.polling}>
+      {item && <ProposalCard {...actions} proposal={item} onOpen={() => room.setReviewId(item.id)} />}
+      {room.review && <ProposalReview {...actions} proposal={room.review} onClose={() => room.setReviewId(null)} />}
+    </main>;
+  }
+  const counts = () => ["presentations", "panel", "proposals"].map(action =>
+    post.mock.calls.filter(([, , name]) => name === action).length);
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  try {
+    const { host, press } = mount(<Room />);
+    await tick(0);
+    act(() => host.querySelector("button")!.click());
+    expect(host.querySelector("section")).not.toBeNull();
+    post.mockClear();
+    await tick(60_000);
+    expect(counts()).toEqual([0, 0, 4]);
+    expect(host.querySelector("main")?.dataset.polling).toBe("false");
+    if (end === "close") { press(copy.close); await tick(0); }
+    else { status = "superseded"; await tick(15_000); }
+    expect(host.querySelector("section")).toBeNull();
+    expect(host.querySelector("main")?.dataset.polling).toBe("true");
+    expect(counts().slice(0, 2)).toEqual([1, 1]);
+  } finally { vi.useRealTimers(); }
 });

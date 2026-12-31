@@ -55,7 +55,7 @@ import { useRoomLaunches } from "./roomLaunches";
 import { roomTaskHeadline, roomTaskStatus, type RoomTask } from "@t3tools/shared/rubatoRoomDelivery";
 import { RoomLaunchCard, useOpenRoomLead } from "./RoomLaunchCard";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
-import { RoomReadReceipt, unreadRow, useDeliveryCopy, useRoomDelivery } from "./roomDelivery";
+import { RoomReadReceipt, unreadRow, useDeliveryCopy, useRoomSources } from "./roomDelivery";
 import { openSessionActivity } from "./sessionActivityNavigation";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { buildThreadFeed, createThreadFeedCache } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -103,7 +103,7 @@ import { OnboardingChips } from "./OnboardingChips";
 import { reviewCopy, type ProposalDecision, type ProposalDraft } from "@t3tools/shared/rubatoProposal";
 import { ProposalCard, ProposalReview } from "./ProposalCard";
 import type { Proposal } from "./proposalModel";
-import { isClosedProposal, isRevisedProposal, isStaleProposal, proposalActions, useProposals } from "./proposalsStore";
+import { isClosedProposal, isRevisedProposal, isStaleProposal, proposalActions } from "./proposalsStore";
 import { roomPromptText, takeRoomRequest, useRoomRequest } from "./roomRequests";
 import { SENT_FOREGROUND, sentBubbleColor } from "./roomColors";
 import {
@@ -859,17 +859,13 @@ function RoomBody(props: {
   const active = useAppActive();
   const visible = focused && active;
   const [selectedSpan, setSelectedSpan] = useState<{ readonly place: RoomSpanPlace; readonly summary: RoomSpanSummary | null } | null>(null);
-  const { tasks, cards, boundary, reading, chosen } = useRoomDelivery(
+  const { tasks, cards, boundary, reading, chosen, progressOpen, setProgressOpen, selected, setPresentKey,
+    polling, proposals, waking, review, setReviewId } = useRoomSources(
     props.environmentId, props.companionId, visible, previewOpen || selectedSpan !== null,
   );
-  const [progressOpen, setProgressOpen] = useState(false);
-  useEffect(() => { if (!tasks.length) setProgressOpen(false); }, [tasks.length]);
-  const [presentKey, setPresentKey] = useState<string | null>(null);
-  const selected = cards.find((card) => card.key === presentKey);
-  const polling = visible && !previewOpen && !selected && !selectedSpan && !progressOpen;
-  const present = useCallback((key: string) => { Keyboard.dismiss(); setPresentKey(key); }, []);
+  const proposalReviewOpen = review !== undefined;
+  const present = useCallback((key: string) => { Keyboard.dismiss(); setPresentKey(key); }, [setPresentKey]);
   const calls = useRoomCalls(props.environmentId, props.companionId, polling);
-  const { proposals, waking } = useProposals(props.environmentId, props.companionId, polling);
   const [focusRequest, setFocusRequest] = useState(0);
   const [placeholder, setPlaceholder] = useState<string>(copy.placeholder);
   const focusComposer = useCallback((text: string | null, hint: string = copy.placeholder) => {
@@ -891,9 +887,6 @@ function RoomBody(props: {
   const proposalCopy = copyFor(proposalLocale);
   const drafts = useRef(new Map<string, ProposalDraft>());
   const [initialDraft, setInitialDraft] = useState<ProposalDraft>();
-  const [reviewId, setReviewId] = useState<string | null>(null);
-  const review = proposals.find((proposal) => proposal.id === reviewId);
-  const proposalReviewOpen = review?.kind === "piece" && review.status !== "superseded";
   const [busyProposal, setBusyProposal] = useState<string | null>(null);
   const onProposal = useCallback(
     (proposal: Proposal, action: "open" | "apply" | "more" | "decline" | "again" | ProposalDecision, reason?: string) => {
@@ -935,7 +928,7 @@ function RoomBody(props: {
         )
         .finally(() => setBusyProposal(null));
     },
-    [busyProposal, focusComposer, proposalCopy, proposalLocale, props.environmentId, props.companionId],
+    [busyProposal, focusComposer, proposalCopy, proposalLocale, props.environmentId, props.companionId, setReviewId],
   );
   // What the person sent shows the moment they send it, as a thread shows its outbox: a message
   // waits there until the Mac takes it, and a steer into the companion's work until that work
