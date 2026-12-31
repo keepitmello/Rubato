@@ -122,13 +122,13 @@ test('a surviving orphan child fences new launches without killing processes by 
 	assert.ok(existsSync(ledger));
 });
 
-test('macOS starts with fixed cursor motion; unsupported settings retry the same session once', async t => {
-	for (const [platform, override, expected] of [['darwin', undefined, 30], ['darwin', '0', 30], ['darwin', '65', 65], ['win32']]) {
+test('macOS starts with cursor_badge only by default, sends cursor_motion only on valid override, and retries on 0.88+ invalid_arguments', async t => {
+	for (const [platform, override, rejectFirst] of [['darwin', undefined, false], ['darwin', '0', true], ['darwin', '65', false], ['win32', undefined, false]]) {
 		const starts = [];
 		const call = async (tool, args) => {
 			if (tool === 'start_session') {
 				starts.push(args);
-				if (override === '0' && starts.length === 1) throw new Error('unsupported cursor_motion');
+				if (rejectFirst && starts.length === 1) throw new Error('unsupported cursor_badge');
 			}
 			return {};
 		};
@@ -136,10 +136,39 @@ test('macOS starts with fixed cursor motion; unsupported settings retry the same
 			platform, env: { RUBATO_CUA_GLIDE_MS: override } }, async session => ({ ok: true, session }));
 		const { session } = result;
 		assert.ok(result.ok);
-		assert.deepEqual(starts, expected ? [{ session, cursor_badge: { show_session_label: false },
-			cursor_motion: { timing: 'fixed', glide_duration_ms: expected, dwell_after_click_ms: 0, arc_size: 0, idle_hide_ms: 3000 } },
-			...(override === '0' ? [{ session }] : [])] : [{ session }]);
+		const withBadge = { session, cursor_badge: { show_session_label: false } };
+		const expectedStarts = platform !== 'darwin'
+			? [{ session }]
+			: override === '65'
+				? [{ ...withBadge, cursor_motion: { timing: 'fixed', glide_duration_ms: 65, dwell_after_click_ms: 0, arc_size: 0, idle_hide_ms: 3000 } }]
+				: rejectFirst
+					? [withBadge, { session }]
+					: [withBadge];
+		assert.deepEqual(starts, expectedStarts);
 	}
+
+	// Real cua-driver 0.88.0+ shape: exit 1, empty stderr, { code, detail, tool } on stdout.
+	const starts = [];
+	const call = nativeDriver({}, async (_, [, tool, rawArgs]) => {
+		if (tool !== 'start_session') return { stdout: '{}' };
+		const parsed = JSON.parse(rawArgs);
+		starts.push(parsed);
+		if (parsed.cursor_motion) {
+			const stdout = JSON.stringify({
+				code: 'invalid_arguments',
+				detail: 'unknown field `cursor_motion`, expected `session` or `cursor_badge`',
+				tool: 'start_session',
+			});
+			throw Object.assign(new Error(`Command failed: cua-driver call start_session ${rawArgs}`), { stdout, stderr: '' });
+		}
+		return { stdout: JSON.stringify({ active: true, session: parsed.session, cursor_badge: parsed.cursor_badge }) };
+	});
+	const fallback = await withDesktop({ root: fixture(t), dir: fixture(t), timeoutMs: 3000, call,
+		platform: 'darwin', env: { RUBATO_CUA_GLIDE_MS: '65' } }, async session => ({ ok: true, session }));
+	assert.ok(fallback.ok);
+	assert.equal(starts.length, 2);
+	assert.ok(starts[0].cursor_motion);
+	assert.deepEqual(starts[1], { session: fallback.session, cursor_badge: { show_session_label: false } });
 });
 
 test('a verified result is durable before end_session, even when cleanup fails', async t => {
@@ -204,6 +233,19 @@ test('structured driver refusals preserve causes and never retry unrelated error
 		});
 		assert.equal(starts, 1);
 	}
+	let v88Starts = 0;
+	const v88Call = nativeDriver({}, async (_, [, tool]) => {
+		if (tool !== 'start_session') return { stdout: '{}' };
+		v88Starts++;
+		const stdout = JSON.stringify({ code: 'invalid_arguments', detail: 'bad session API key: confidential', tool: 'start_session' });
+		throw Object.assign(new Error('Command failed: cua-driver call start_session {}'), { stdout, stderr: '' });
+	});
+	await assert.rejects(withDesktop({ root: fixture(t), dir: fixture(t), timeoutMs: 10000, platform: 'darwin', call: v88Call }, assert.fail), error => {
+		assert.match(error.message, /invalid_arguments: bad session/);
+		assert.doesNotMatch(error.message, /confidential/);
+		return true;
+	});
+	assert.equal(v88Starts, 1);
 	const message = workerError('Authorization: Basic dXNlcjpzZWNyZXQ= API key: sk-private password="a long pass phrase" token expired');
 	assert.doesNotMatch(message, /dXNl|private|long|phrase/);
 	assert.match(message, /token expired/);

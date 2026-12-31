@@ -36,19 +36,26 @@ export function nativeDriver(env, run = exec, deadline = Infinity) {
 		// Cleanup has its own bounded grace period even after execution expires.
 		const timeout = tool === "end_session" ? 2500 : Math.min(2500, deadline - Date.now());
 		if (timeout <= 0) throw new Error("Desktop deadline exceeded");
-		let data;
+		let data, refused = false;
 		try {
 			const { stdout } = await run("cua-driver", ["call", tool, JSON.stringify(args)], { env, timeout, windowsHide: true });
 			data = JSON.parse(stdout);
 		} catch (error) {
 			try { data = JSON.parse(error.stdout); }
 			catch { throw new Error(workerError(error.stderr || error)); }
-			if (!data?.error && data?.ok !== false && data?.effect !== "refused") throw new Error(workerError(error));
+			refused = Boolean(data?.error || data?.ok === false || data?.effect === "refused" || data?.code || data?.detail || data?.message || data?.reason);
+			if (!refused) throw new Error(workerError(error));
 		}
-		if (!data || data.error || data.ok === false || data.effect === "refused") {
-			const detail = [data?.error?.code ?? data?.code, data?.error?.message ?? data?.message,
-				typeof data?.error === "string" ? data.error : data?.reason, data?.error?.field ?? data?.field]
-				.filter(value => typeof value === "string" || typeof value === "number").join(": ");
+		if (!data || refused || data.error || data.ok === false || data.effect === "refused") {
+			const message = data?.error?.message ?? data?.message;
+			const extra = data?.error?.detail ?? data?.detail;
+			const detail = [
+				data?.error?.code ?? data?.code,
+				message,
+				extra && extra !== message ? extra : null,
+				typeof data?.error === "string" ? data.error : data?.reason,
+				data?.error?.field ?? data?.field,
+			].filter(value => typeof value === "string" || typeof value === "number").join(": ");
 			throw new Error(workerError("Cua Driver refused " + tool + ": " + detail));
 		}
 		return data;
@@ -117,26 +124,39 @@ async function checkDriverHealth(call, platform, signal, launchDaemon, wait = sl
 	}
 }
 
+const START_OPTION_FIELD_RE = /cursor_(?:motion|badge)|glide_duration_ms|show_session_label|dwell_after_click_ms|arc_size|idle_hide_ms/i;
+const START_OPTION_UNSUPPORTED_RE = /unsupported|not supported|unknown|unexpected|unrecognized|additional propert/i;
+
+function isUnsupportedStartOption(error) {
+	return START_OPTION_FIELD_RE.test(error.message) && START_OPTION_UNSUPPORTED_RE.test(error.message);
+}
+
 async function startSession(call, session, platform, env, signal) {
 	if (platform === "darwin") {
 		const glide = Number(env.RUBATO_CUA_GLIDE_MS);
-		try {
-			return await call("start_session", {
-				session,
-				cursor_badge: { show_session_label: false },
+		const withBadge = { session, cursor_badge: { show_session_label: false } };
+		// cua-driver 0.88.0+ removed cursor_motion from start_session; only send it when explicitly
+		// requested via RUBATO_CUA_GLIDE_MS for older drivers, falling back to cursor_badge then bare session.
+		const attempts = Number.isInteger(glide) && glide > 0 && glide <= 5000
+			? [{
+				...withBadge,
 				cursor_motion: {
 					timing: "fixed",
-					glide_duration_ms: Number.isInteger(glide) && glide > 0 && glide <= 5000 ? glide : 30,
+					glide_duration_ms: glide,
 					dwell_after_click_ms: 0,
 					arc_size: 0,
 					idle_hide_ms: 3000,
 				},
-			});
-		} catch (error) {
-			if (!/cursor_(?:motion|badge)|glide_duration_ms|show_session_label|dwell_after_click_ms|arc_size|idle_hide_ms/i.test(error.message) ||
-				!/unsupported|not supported|unknown|unexpected|unrecognized|additional propert/i.test(error.message)) throw error;
-			// start_session creates or returns the same label. Retry without optional visuals.
-			signal.throwIfAborted();
+			}, withBadge]
+			: [withBadge];
+		for (const args of attempts) {
+			try {
+				return await call("start_session", args);
+			} catch (error) {
+				if (!isUnsupportedStartOption(error)) throw error;
+				// start_session creates or returns the same label. Retry with fewer optional visuals.
+				signal.throwIfAborted();
+			}
 		}
 	}
 	return call("start_session", { session });
