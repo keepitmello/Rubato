@@ -6,7 +6,7 @@ import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
-import { RoomReadReceipt, unreadRow, useDeliveryCopy, useRoomDelivery } from "./roomDelivery";
+import { RoomReadReceipt, unreadRow, useDeliveryCopy, useRoomDelivery, useRoomSources } from "./roomDelivery";
 import { roomItems } from "./roomModel";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
 
@@ -289,4 +289,36 @@ it("omits iOS-only dataDetectorTypes on Android and disables multi-window WebVie
   state.os = "ios";
   await act(async () => root.render(<RoomPresentation card={card} environmentId={env} companionId="segno" onChosen={vi.fn()} onClose={vi.fn()} />));
   expect(state.web.mock.calls[0]![0]).toMatchObject({ dataDetectorTypes: "none", setSupportMultipleWindows: false });
+});
+
+it.each(["close", "removed"])("resumes hidden task polling when the full-screen presentation ends (%s)", async (end) => {
+  vi.useFakeTimers();
+  let cards = [card];
+  const lead = { sessionId: "a", title: "Check", since: 100, state: "running" };
+  state.post.mockImplementation(async (_env, _route, action) => {
+    if (action === "presentations") return { ...snapshot, presentations: cards };
+    if (action === "presentation") return { presentation: { ...cards[0], html: "<p>Report</p>", actions: [] } };
+    if (action === "panel") return { leads: [lead], finished: [] };
+    return { proposals: [] };
+  });
+  function Room() {
+    const room = useRoomSources(env, "friend", true, false);
+    return room.selected ? <RoomPresentation environmentId={env} companionId="friend" card={room.selected}
+      onChosen={room.chosen} onClose={() => room.setPresentKey(null)} />
+      : room.cards.map(item => <PresentationRow key={item.key} card={item} onOpen={room.setPresentKey} />);
+  }
+  const count = (kind: string) => state.post.mock.calls.filter(([, , action]) => action === kind).length;
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await act(async () => root.render(<Room />));
+  const click = () => act(async () => host.querySelector("button")!.click());
+  await click(); // Open the report using its real timeline row.
+  state.post.mockClear();
+  cards = [{ ...card, title: "Revised", updatedAt: card.updatedAt + 1 }];
+  await tick(60_000);
+  expect(host.textContent).toContain("Revised"); // The displayed document still follows remote revisions.
+  expect(count("presentations")).toBeGreaterThan(0);
+  expect(count("panel")).toBe(0);
+  if (end === "close") await click();
+  else { cards = []; await tick(3_000); }
+  expect(count("panel")).toBe(1); // No wait for the next interval on return to the room.
 });
