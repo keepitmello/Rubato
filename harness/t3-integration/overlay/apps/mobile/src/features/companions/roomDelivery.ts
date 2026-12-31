@@ -48,6 +48,9 @@ export function RoomReadReceipt(props: {
 export function useRoomDelivery(environmentId: EnvironmentId, companionId: string, visible: boolean, covered = false) {
   const [tasks, setTasks] = useState<readonly RoomTask[]>([]);
   const [cards, setCards] = useState<readonly PresentationCard[]>([]);
+  const [presentKey, setPresentKey] = useState<string | null>(null);
+  const selected = presentKey === null ? undefined : cards.find((card) => card.key === presentKey);
+  const panelVisible = visible && !covered && !selected;
   const [reading] = useState(createRoomReading);
   const [boundary, setBoundary] = useState<RoomReadState | null>(null);
   const [revision, refresh] = useState(0);
@@ -73,7 +76,7 @@ export function useRoomDelivery(environmentId: EnvironmentId, companionId: strin
     });
   }, [environmentId, companionId, visible, covered, revision, reading]);
   useEffect(() => {
-    if (!visible || covered) return;
+    if (!panelVisible) return;
     return startRoomPoll(10_000, async (signal) => {
       const panel = await postRubato<RoomPanel>(environmentId, "/rubato/companion", "panel",
         { companionId }, { signal, timeoutMs: 4_000 });
@@ -82,8 +85,8 @@ export function useRoomDelivery(environmentId: EnvironmentId, companionId: strin
       setTasks((old) => JSON.stringify(old) === JSON.stringify(rows) ? old : rows);
       return rows.length ? 3_000 : 10_000;
     });
-  }, [environmentId, companionId, visible, covered]);
-  return { tasks, cards, reading, boundary, chosen };
+  }, [environmentId, companionId, panelVisible]);
+  return { tasks, cards, reading, boundary, chosen, selected, setPresentKey };
 }
 
 /** The full-screen review needs live proposal revisions, not the conversation sources behind it. */
@@ -92,9 +95,7 @@ export function useRoomSources(environmentId: EnvironmentId, companionId: string
   const delivery = useRoomDelivery(environmentId, companionId, visible, covered || reviewId !== null);
   const [progressOpen, setProgressOpen] = useState(false);
   useEffect(() => { if (!delivery.tasks.length) setProgressOpen(false); }, [delivery.tasks.length]);
-  const [presentKey, setPresentKey] = useState<string | null>(null);
-  const selected = delivery.cards.find((card) => card.key === presentKey);
-  const front = visible && !covered && !selected && !progressOpen;
+  const front = visible && !covered && !delivery.selected && !progressOpen;
   const proposals = useProposals(environmentId, companionId, front);
   const candidate = proposals.proposals.find((proposal) => proposal.id === reviewId);
   const review = candidate?.kind === "piece" && candidate.status !== "superseded" ? candidate : undefined;
@@ -102,7 +103,7 @@ export function useRoomSources(environmentId: EnvironmentId, companionId: string
     // A different device can supersede an open draft without the person pressing Close.
     if (reviewId !== null && !review) setReviewId(null);
   }, [reviewId, review]);
-  return { ...delivery, ...proposals, progressOpen, setProgressOpen, selected, setPresentKey,
+  return { ...delivery, ...proposals, progressOpen, setProgressOpen,
     polling: front && !review, review, setReviewId };
 }
 
