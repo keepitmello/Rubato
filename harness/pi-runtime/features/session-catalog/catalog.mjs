@@ -20,11 +20,24 @@ function includesQuery(info, query) {
     .some((value) => String(value ?? "").toLowerCase().includes(query));
 }
 
-async function filesIn(directory, signal) {
+async function filesIn(directory, signal, includeSegments = false) {
   try {
-    return (await readdir(directory, { signal }))
-      .filter((name) => name.endsWith(".jsonl"))
-      .map((name) => join(directory, name));
+    const entries = await readdir(directory, { withFileTypes: true, signal });
+    const names = entries.map(entry => entry.name).filter(name => name.endsWith(".jsonl"));
+    const files = names.map(name => join(directory, name));
+    if (!includeSegments) return files;
+    // In a cwd-specific or custom session folder, the writer puts older windows
+    // one level below the live file. Read only its numbered segments, not other subfolders.
+    const archives = new Set(names.map(name => name.slice(0, -6) + "-archive"));
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !archives.has(entry.name)) continue;
+      const dir = join(directory, entry.name);
+      const segments = await readdir(dir, { withFileTypes: true, signal }).catch(() => []);
+      for (const segment of segments) {
+        if (segment.isFile() && /^\d{4,}\.jsonl$/.test(segment.name)) files.push(join(dir, segment.name));
+      }
+    }
+    return files;
   }
   catch {
     return [];
@@ -32,7 +45,7 @@ async function filesIn(directory, signal) {
 }
 
 async function candidatePaths(root, includeSubdirectories, skipArchiveDirectories, signal) {
-  const own = await filesIn(root, signal);
+  const own = await filesIn(root, signal, !includeSubdirectories && !skipArchiveDirectories);
   if (!includeSubdirectories) return own;
   try {
     const entries = await readdir(root, { withFileTypes: true, signal });
@@ -42,9 +55,9 @@ async function candidatePaths(root, includeSubdirectories, skipArchiveDirectorie
       ? entries.filter((entry) => entry.name.endsWith(".jsonl")).map((entry) => entry.name.slice(0, -6) + "-archive")
       : []);
     const directories = entries
-      .filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && !archiveDirs.has(entry.name))
-      .map((entry) => join(root, entry.name));
-    const nested = (await Promise.all(directories.map((directory) => filesIn(directory, signal)))).flat();
+      .filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && !archiveDirs.has(entry.name));
+    const nested = (await Promise.all(directories.map((entry) =>
+      filesIn(join(root, entry.name), signal, entry.isDirectory() && !skipArchiveDirectories)))).flat();
     return [...own, ...nested];
   }
   catch {
