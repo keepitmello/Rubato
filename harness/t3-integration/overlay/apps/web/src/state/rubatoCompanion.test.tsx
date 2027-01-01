@@ -6,8 +6,33 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 const fake = vi.hoisted(() => ({
   calls: [] as Array<{ action: string; body: Record<string, unknown> }>,
   saved: new Map<string, object>(),
+  environments: [
+    {
+      environmentId: "local",
+      label: "This device",
+      connection: { phase: "connected" as "connected" | "offline", error: null, traceId: null },
+    },
+  ],
+  clientSettings: {} as Record<string, unknown>,
 }));
-vi.mock("./environments", () => ({ usePrimaryEnvironmentId: () => "local" }));
+vi.mock("./environments", () => ({
+  usePrimaryEnvironmentId: () => "local",
+  useEnvironments: () => ({
+    isReady: true,
+    environments: fake.environments,
+    presentationById: new Map(fake.environments.map((env) => [env.environmentId, env])),
+  }),
+}));
+vi.mock("../hooks/useSettings", () => ({
+  useClientSettings: <T,>(selector?: (settings: Record<string, unknown>) => T) =>
+    selector ? selector(fake.clientSettings) : (fake.clientSettings as unknown as T),
+  persistClientSettingsUpdate: async (
+    update: (current: Record<string, unknown>) => Record<string, unknown>,
+  ) => {
+    fake.clientSettings = update(fake.clientSettings);
+    return fake.clientSettings;
+  },
+}));
 vi.mock("./session", async () => {
   const Option = await import("effect/Option");
   const { Atom } = await import("effect/reactivity");
@@ -65,10 +90,24 @@ vi.mock("./rubatoHttp", () => ({
 
 import { defaultCompanionAgyEffort, RubatoCompanionSettingsPanel } from "../components/settings/RubatoCompanionSettings";
 import { acceptCompanionStatus, companionComposerSettings, companionForThread, companionModelSelectionForUi,
-  isCompanionThread, rubatoCompanion, selectCompanion, useRubatoCompanion } from "./rubatoCompanion";
+  isCompanionThread, rubatoCompanion, selectCompanion, switchCompanionHost, useCompanionHost,
+  useReadyEnvironmentId, useRubatoCompanion } from "./rubatoCompanion";
 
 let dispose: (() => void) | undefined;
-afterEach(() => { dispose?.(); fake.saved.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => {
+  dispose?.();
+  fake.saved.clear();
+  fake.environments = [
+    {
+      environmentId: "local",
+      label: "This device",
+      connection: { phase: "connected", error: null, traceId: null },
+    },
+  ];
+  fake.clientSettings = {};
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 it("decodes both kinds of Antigravity effort without splitting a native model", () => {
   for (const [model, id] of [
@@ -193,4 +232,69 @@ it("the rendered list switches homes and subsequent settings requests without ch
   expect(current.status?.settings.enabled).toBe(true);
   expect(fake.calls.findLast(item => item.action === "save-settings")?.body.companionId).toBe("other");
   expect(fake.calls.filter(item => item.action === "save-settings" && item.body.companionId === "segno")).toHaveLength(0);
+});
+
+it("routes companion host using the useEnvironments() object contract and updates settings with a function", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  fake.environments = [
+    {
+      environmentId: "local",
+      label: "MacBook Pro",
+      connection: { phase: "connected", error: null, traceId: null },
+    },
+    {
+      environmentId: "env-oci",
+      label: "OCI Server",
+      connection: { phase: "connected", error: null, traceId: null },
+    },
+  ];
+  fake.clientSettings = { theme: "dark" };
+  let ready!: ReturnType<typeof useReadyEnvironmentId>;
+  let host!: ReturnType<typeof useCompanionHost>;
+  function Probe() {
+    ready = useReadyEnvironmentId();
+    host = useCompanionHost();
+    return <RubatoCompanionSettingsPanel />;
+  }
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  dispose = () => { act(() => root.unmount()); container.remove(); };
+
+  await act(async () => root.render(<Probe />));
+  expect(ready).toBe("local");
+  expect(host).toEqual({
+    primaryEnvironmentId: "local",
+    configuredHostId: null,
+    resolvedHostId: "local",
+    remoteOffline: false,
+  });
+  expect(container.querySelector("[data-rubato-companion-host]")).not.toBeNull();
+
+  await act(async () => {
+    await switchCompanionHost("env-oci" as never, "local" as never, "local" as never);
+  });
+  await act(async () => root.render(<Probe />));
+  expect(fake.clientSettings).toEqual({ theme: "dark", rubatoCompanionHostEnvironmentId: "env-oci" });
+  expect(ready).toBe("env-oci");
+
+  fake.environments = [
+    fake.environments[0]!,
+    {
+      environmentId: "env-oci",
+      label: "OCI Server",
+      connection: { phase: "offline", error: null, traceId: null },
+    },
+  ];
+  await act(async () => root.render(<Probe />));
+  expect(ready).toBeNull();
+  expect(host.remoteOffline).toBe(true);
+
+  await act(async () => {
+    await switchCompanionHost("local" as never, "local" as never, "env-oci" as never);
+  });
+  expect(fake.clientSettings).toEqual({ theme: "dark" });
+  expect("rubatoCompanionHostEnvironmentId" in fake.clientSettings).toBe(false);
 });
