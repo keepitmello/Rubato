@@ -65,7 +65,7 @@ export function createPlainReplyExtension(env) {
       pi.sendMessage({
         customType: "rubato-plain-reply",
         display: false,
-        content: `Restate just your previous answer in the user's language. Explain what happens in plain words instead of using internal names like ${JSON.stringify(tokens)}. Keep all facts and qualifications. Do no new work or tool calls.`,
+        content: `Restate just your previous answer in the user's language. Explain what happens in plain words instead of internal file, function, variable, or flag names like ${JSON.stringify(tokens)}. Keep proper nouns, product or package names, and names needed to distinguish options. Keep all facts and qualifications. Do no new work or tool calls.`,
       }, { triggerTurn: true, deliverAs: "followUp" });
     });
   };

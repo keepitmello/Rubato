@@ -263,6 +263,101 @@ describe("rubatoExtensions", () => {
       expect(plans.length).toBe(3); // active, superseded, completed
     }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)))),
   );
+
+  it.effect("does not duplicate subagent final assistant text when transcript arrives after result fallback", () =>
+    Effect.gen(function* () {
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const emitted: Array<any> = [];
+      const now = DateTime.makeUnsafe("2026-01-01T00:00:00Z");
+      const driver = "rubato-pi" as const;
+      const instanceId = ProviderInstanceId.make("rubato");
+      const parentThreadId = ThreadId.make("thread:parent-late");
+      const parentThread = {
+        id: parentThreadId,
+        projectId: ProjectId.make("project:1"),
+        title: "Parent",
+        lineage: { rootThreadId: parentThreadId, parentThreadId: null, relationshipToParent: "root" as const },
+        modelSelection: { instanceId, model: "anthropic/claude-opus-5-5" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        branch: null,
+        worktreePath: null,
+        latestTurn: null,
+        activeProviderThreadId: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+      };
+      const parentProviderThread = {
+        id: ProviderThreadId.make("pthread:parent-late"),
+        threadId: parentThreadId,
+        providerInstanceId: instanceId,
+        providerSessionId: null,
+        nativeThreadRef: { driver, nativeId: "sess-late", strength: "strong" as const },
+        nativeConversationHeadRef: null,
+        status: "active" as const,
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      let ord = 1;
+      const ext = createRubatoAdapterExtensions({
+        driver,
+        instanceId,
+        idAllocator,
+        providerRef: (nativeId, strength = "strong") => ({ driver, nativeId, strength }),
+        emit: (event) => Effect.sync(() => { emitted.push(event); }),
+        getActiveTurnContext: () => ({
+          appThread: parentThread,
+          threadId: parentThreadId,
+          runId: RunId.make("run:late"),
+          rootNodeId: NodeId.make("node:root-late"),
+          providerThread: parentProviderThread,
+          providerTurnId: ProviderTurnId.make("pturn:late"),
+          modelSelection: { instanceId, model: "anthropic/claude-opus-5-5" },
+          nextOrdinal: () => ord++,
+        }),
+      });
+
+      // 1. Completion arrives with result text before transcript
+      yield* ext.handleSubagentRecord({
+        type: "rubato_subagent",
+        taskId: "st_late_transcript",
+        label: "Worker",
+        prompt: "Do work",
+        status: "completed",
+        result: "Done cleanly.",
+      });
+      // 2. Transcript arrives later carrying the exact same assistant text
+      yield* ext.handleSubagentRecord({
+        type: "rubato_subagent",
+        taskId: "st_late_transcript",
+        label: "Worker",
+        prompt: "Do work",
+        status: "completed",
+        result: "Done cleanly.",
+        transcript: [
+          { kind: "user", id: "u1", text: "Do work" },
+          { kind: "assistant", id: "a_early", text: "Done cleanly." },
+          { kind: "assistant", id: "a_mid", text: "Follow-up details." },
+          { kind: "assistant", id: "a_late", text: "Done cleanly." },
+        ],
+      });
+
+      const assistantMessages = emitted.filter(
+        (e) => e.type === "message.updated" && e.message.role === "assistant",
+      );
+      // Fallback + early "Done cleanly." + "Follow-up details." stay; only terminal "a_late" is deduplicated.
+      expect(assistantMessages.map((e) => e.message.text)).toEqual([
+        "Done cleanly.",
+        "Done cleanly.",
+        "Follow-up details.",
+      ]);
+    }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)))),
+  );
 });
 
 describe("classifyPiAssistantMessagePhases", () => {

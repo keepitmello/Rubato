@@ -1121,8 +1121,25 @@ export class RubatoPiBridge {
       starts = false;
       return { ...item, turnStart: true };
     };
-    return messages.flatMap((message) => {
+    return messages.flatMap((message, index) => {
       if (message?.role === 'assistant') {
+        // A plain-reply rewrite follows immediately as a hidden follow-up; drop the superseded final text.
+        const next = messages[index + 1];
+        const rewritten = messages[index + 2];
+        if (next?.role === 'custom' && next.customType === 'rubato-plain-reply'
+          && rewritten?.role === 'assistant' && String(plain(rewritten).text ?? '').trim()) {
+          const content = Array.isArray(message.content) ? message.content : [];
+          const lastTool = content.findLastIndex((part) => part?.type === 'toolCall');
+          if (lastTool < 0) return [];
+          const preToolParts = content.slice(0, lastTool)
+            .filter((part) => part?.type === 'text' && String(part.text ?? '').trim())
+            .map((part) => part.text);
+          if (!preToolParts.length) return [];
+          const item = plain(message);
+          return [marked(preToolParts.length > 1
+            ? { ...item, text: preToolParts.join('\n\n'), parts: preToolParts }
+            : { ...item, text: preToolParts[0] })];
+        }
         const item = plain(message);
         const parts = Array.isArray(message.content)
           ? message.content.filter((part) => part?.type === 'text' && String(part.text ?? '').trim()).map((part) => part.text)
@@ -1130,6 +1147,7 @@ export class RubatoPiBridge {
         ended = message.stopReason !== 'toolUse';
         return [marked(parts.length > 1 ? { ...item, parts } : item)];
       }
+      if (message?.role === 'custom' && message.customType === 'rubato-plain-reply') return [];
       if (message?.role === 'user' || message?.role === 'custom') {
         if (ended) starts = true;
         ended = false;

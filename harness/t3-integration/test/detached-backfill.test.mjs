@@ -516,3 +516,25 @@ test('5,000 unchanged bindings and inventory share one live directory, no synchr
     assert.equal(next.list.mock.callCount(), 1);
   } finally { stats.mock.restore(); asyncStats.mock.restore(); syncBuiltinESMExports(); }
 });
+
+test('importedMessages drops the superseded draft before rubato-plain-reply when a rewritten reply follows', () => {
+  const bridge = new RubatoPiBridge({ instanceId: 'fixture', shows: () => true });
+  const rewrite = { role: 'custom', customType: 'rubato-plain-reply', display: false, content: 'Restate...', timestamp: at(42) };
+  const messages = [
+    user('설명해줘', 40),
+    said('`now.md` 파일을 바꿨어.', 41),
+    rewrite,
+    said('작업 메모 파일을 바꿨어.', 43),
+  ];
+  const projected = bridge.importedMessages('S1', messages, 'T1', { companion: false });
+  assert.deepEqual(projected.map((m) => [m.role, m.text]), [
+    ['user', '설명해줘'],
+    ['assistant', '작업 메모 파일을 바꿨어.'],
+  ]);
+  // If the rewrite failed/aborted without producing a replacement, keep the original draft.
+  const aborted = bridge.importedMessages('S1', messages.slice(0, 3), 'T1', { companion: false });
+  assert.deepEqual(aborted.map((m) => [m.role, m.text]), [
+    ['user', '설명해줘'],
+    ['assistant', '`now.md` 파일을 바꿨어.'],
+  ]);
+});

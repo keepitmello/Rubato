@@ -471,6 +471,7 @@ interface TrackedRubatoSubagent {
   childOrdinal: number;
   promptEmitted: boolean;
   finalResultEmitted: boolean;
+  fallbackResultText: string | null;
   readonly emittedTranscriptIds: Set<string>;
 }
 
@@ -580,7 +581,20 @@ export function createRubatoAdapterExtensions(deps: RubatoAdapterExtensionDeps) 
     items: ReadonlyArray<RubatoSubagentTranscriptItem>,
     now: DateTime.Utc,
   ) {
-    for (const item of items) {
+    let terminalFallbackIndex = -1;
+    if (tracked.fallbackResultText !== null) {
+      for (let i = items.length - 1; i >= 0; i--) {
+        const candidate = items[i];
+        if (candidate?.kind === "assistant" && (candidate.text ?? "").trim().length > 0) {
+          if ((candidate.text ?? "").trim() === tracked.fallbackResultText) {
+            terminalFallbackIndex = i;
+          }
+          break;
+        }
+      }
+    }
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index]!;
       if (tracked.emittedTranscriptIds.has(item.id)) continue;
       tracked.emittedTranscriptIds.add(item.id);
       const itemAt = parseIsoOrFallback(item.timestamp, now);
@@ -590,7 +604,13 @@ export function createRubatoAdapterExtensions(deps: RubatoAdapterExtensionDeps) 
         const text = item.text ?? "";
         if (text.trim().length === 0) continue;
         if (item.kind === "user") tracked.promptEmitted = true;
-        if (item.kind === "assistant") tracked.finalResultEmitted = true;
+        if (item.kind === "assistant") {
+          tracked.finalResultEmitted = true;
+          if (index === terminalFallbackIndex) {
+            tracked.fallbackResultText = null;
+            continue;
+          }
+        }
         const messageId = deps.idAllocator.derive.messageFromProviderItem({
           driver: deps.driver,
           nativeItemId: nativeId,
@@ -776,6 +796,7 @@ export function createRubatoAdapterExtensions(deps: RubatoAdapterExtensionDeps) 
         childOrdinal: 0,
         promptEmitted: false,
         finalResultEmitted: false,
+        fallbackResultText: null,
         emittedTranscriptIds: new Set(),
       };
       subagents.set(update.taskId, tracked);
@@ -945,6 +966,7 @@ export function createRubatoAdapterExtensions(deps: RubatoAdapterExtensionDeps) 
     if (finished) {
       if (!tracked.finalResultEmitted && resultText && resultText.trim().length > 0) {
         tracked.finalResultEmitted = true;
+        tracked.fallbackResultText = resultText.trim();
         const resultNativeId = `rubato:subagent:${update.taskId}:result`;
         const artifacts = makeSubagentConversationArtifacts({
           messageId: deps.idAllocator.derive.messageFromProviderItem({

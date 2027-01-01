@@ -980,6 +980,14 @@ test('a replay leaves out each finished message the thread shows, once per time 
   assert.deepEqual(unshownEvents(events, undefined), events);
 });
 
+test('rubato-plain-reply hidden follow-up emits rubato_replace_last_assistant instead of leaking the custom message', async () => {
+  const client = fakeClient({ get_state: { isStreaming: false } });
+  const { conn, records } = connection(client);
+  await conn.process({ type: 'message_start', message: { role: 'custom', customType: 'rubato-plain-reply', display: false, content: 'Restate...' } });
+  await conn.process({ type: 'message_end', message: { role: 'custom', customType: 'rubato-plain-reply', display: false, content: 'Restate...' } });
+  assert.deepEqual(records, [{ type: 'rubato_replace_last_assistant' }]);
+});
+
 test('RpcConnection tracks live AGY model state across get_state/set_model and queries get_pending_work', async () => {
   let pendingResponse = { active: 1, undelivered: 0, watching: 0, warming: 0, streamBlocking: 1, total: 1 };
   const client = fakeClient({

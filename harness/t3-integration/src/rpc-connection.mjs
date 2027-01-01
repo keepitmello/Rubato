@@ -701,6 +701,10 @@ export class RubatoRpcConnection {
   }
   emit(event) { if (!this.closed) this.onRecord(event); }
   async process(event) {
+    if (event?.type === 'message_end' && event?.message?.customType === 'rubato-plain-reply') {
+      this.emit({ type: 'rubato_replace_last_assistant' });
+      return;
+    }
     if (!isVisibleCustomMessage(event?.message)) return;
     if (event?.type === 'agent_start') {
       this.replyFailed = false;

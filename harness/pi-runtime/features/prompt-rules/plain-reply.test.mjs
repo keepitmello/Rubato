@@ -63,6 +63,7 @@ test("a hidden rewrite cannot rearm itself, but a fresh user turn can", () => {
   const [[message, options]] = sent;
   assert.deepEqual(options, { triggerTurn: true, deliverAs: "followUp" });
   assert.equal(message.display, false);
+  assert.match(message.content, /Keep proper nouns, product or package names/);
   emit("agent_settled");
   run([{ role: "custom", ...message }, answer]);
   run([answer]);
