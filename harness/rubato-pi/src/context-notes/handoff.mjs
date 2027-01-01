@@ -53,6 +53,7 @@ Output contract:
 - Output ONLY the updated markdown content of \`${CHECKPOINT_NOTE}\` with no preamble and no outer code fence.
 - Write in the conversation's primary language (Korean if mostly Korean, English otherwise).
 - Organize naturally to fit the conversation (no forced English headings or empty placeholder sections). Keep it tight, high-signal, and accurate.
+- Avoid stiff bureaucratic/telegraphic report style (e.g. Korean \`~함\`/\`~임\` endings or \`# 작업 체크포인트\` headers) so reading this note does not anchor the next window into a robotic tone; even if \`previous_handoff\` used that tone, rewrite into clean, natural prose.
 - Attach exact item ID references (for example \`[item_id=abc123]\`) ONLY from \`item_id\` fields present in \`closing_window_records\` or already cited in \`previous_handoff\`. Never invent item IDs.`;
 
 const ORDINARY_HANDOFF_FOCUS = `What must survive across the window cut (include only what actually applies; never pad absent topics):
@@ -62,6 +63,7 @@ const ORDINARY_HANDOFF_FOCUS = `What must survive across the window cut (include
 - Open threads, deferred promises, external/live state with last-checked timestamps, any omitted/clipped coverage gaps reported in the input, and the immediate next step.`;
 
 const COMPANION_HANDOFF_FOCUS = `What must survive across the window cut so the companion wakes up with continuity of both relationship and live responsibilities (adapt naturally to casual chat or active work; omit topics that did not come up):
+- Write in the calm, natural voice of a personal note left for yourself when waking up tomorrow—never like an operations log or military checklist—so the companion's warmth and cadence stay intact on Turn 1.
 - Live conversation flow, mood, promises, and delivered commitments/questions across app and messenger channels.
 - Active preferences, boundaries, and decisions — plus anything changed or dropped so the next window does not repeat stale assumptions. Preserve live items from \`previous_handoff\` unless superseded.
 - Newly learned facts, people, schedules, and context not yet stored elsewhere.
