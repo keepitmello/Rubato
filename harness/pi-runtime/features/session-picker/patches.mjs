@@ -77,21 +77,21 @@ function patchSelectorRuntime(source) {
   );
   next = replaceOnce(
     next,
-    `        this.selectionTouched = false;
-        this.pendingSelectedPath = undefined;
+    `        this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.filteredSessions.length - 1));
     }`,
-    `        this.selectionTouched = false;
-        this.pendingSelectedPath = undefined;
-        this.onNeedMore?.(true);
+    `        this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.filteredSessions.length - 1));
+        // Page arrival and scope changes both reapply the current filter.
+        if (this.needsFullCatalog()) this.onNeedMore?.(true);
+    }
+    needsFullCatalog() {
+        return this.nameFilter === "named" || this.searchInput.getValue().trim() !== "";
     }
     maybeRequestMore() {
-        if (this.filteredSessions.length === 0)
-            return;
-        if (this.selectedIndex >= this.filteredSessions.length - 3) {
+        if (this.filteredSessions.length > 0 && this.selectedIndex >= this.filteredSessions.length - 3) {
             this.onNeedMore?.(false);
         }
     }`,
-    "search-load-more",
+    "filtered-catalog",
   );
   next = replaceOnce(
     next,
@@ -217,6 +217,7 @@ function patchSelectorRuntime(source) {
                     this.header.setProgress(sessions.length, pager.total);
                     this.requestRender();
                 }
+                remaining = scope === this.scope && this.sessionList.needsFullCatalog();
             } while (remaining && pager.hasMore);
         }
         catch (err) {
@@ -273,6 +274,7 @@ function patchSelectorTypes(source) {
 }
 type SessionsLoader = (onProgress?: SessionListProgress, signal?: AbortSignal) => Promise<SessionInfo[]>;`,
     `    private handleSearchInput;
+    needsFullCatalog(): boolean;
     private maybeRequestMore;
 }
 type SessionsLoader = (onProgress?: SessionListProgress, page?: SessionListPageOptions, signal?: AbortSignal) => Promise<SessionInfo[] | SessionListPageResult>;`,
