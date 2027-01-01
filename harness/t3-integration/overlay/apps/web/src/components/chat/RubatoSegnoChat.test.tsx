@@ -649,3 +649,24 @@ it("keeps the same row DOM on a same-day prepend and skips zero-gap writes", () 
   expect(row()).toBe(before);
   expect(scroller.scrollTo).not.toHaveBeenCalled();
 });
+
+it("pauses chat delivery and timeline reads behind Room home and refreshes them on return", async () => {
+  const page = { days: [], ticks: [], matches: [], dayKey: null };
+  const http = await import("../../state/rubatoHttp");
+  const post = vi.spyOn(http, "postRubato").mockResolvedValue(page);
+  api.presentations.mockResolvedValue({ presentations: [], asOf: 1, unreadCount: 0, lastReadAt: 0, lastUserMessageAt: 0 });
+  const count = () => [api.presentations.mock.calls.length, post.mock.calls.filter(([, , action]) => action === "timeline").length];
+  const tab = (active: boolean) => act(async () => root.render(
+    <RoomApps.Provider value={{ apps: [], open: vi.fn(), active }}>
+      <RubatoSegnoChat entries={[]} environmentId={EnvironmentId.make("mac")} threadId="segno-thread"
+        working={false} cwd={undefined} bottomInset={80} />
+    </RoomApps.Provider>,
+  ));
+  await tab(false);
+  expect(count()).toEqual([1, 1]);
+  await tab(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(count()).toEqual([1, 1]);
+  await tab(false);
+  expect(count()).toEqual([2, 2]);
+});

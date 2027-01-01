@@ -642,7 +642,7 @@ function RubatoSegnoRoom(props: SegnoRoomProps) {
     threadId: props.threadId,
     environmentId: props.environmentId,
     revision: `${props.entries.at(-1)?.id}:${props.working}`,
-    hidden: use(HiddenThreadContext),
+    hidden: use(HiddenThreadContext) || use(RoomApps)?.active === true,
   });
   return (
     <ThreadFindTimelineContext value={navigation.timeline}>
@@ -657,7 +657,8 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
   const companionChoice = useRubatoCompanion().companions.find((item) => item.threadId === props.threadId);
   const companionId = companionChoice?.id;
   const hidden = !useRubatoRoomVisible(true);
-  const delivery = useRoomDelivery(props.environmentId, companionId, hidden);
+  const roomHome = use(RoomApps)?.active === true;
+  const delivery = useRoomDelivery(props.environmentId, companionId, hidden || roomHome);
   // A call's card replaces the person's call speech the thread kept (rubatoCallRoom.ts).
   const calls = useRoomCalls(props.environmentId ?? null, companionId);
   const items = useMemo(() => segnoChatItems(withoutCallSpeech(messagesOf(props.entries), calls), delivery.cards),
@@ -766,7 +767,7 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
   const lane = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const opened = useRef(false);
-  useReadAtBottom(scroller, environmentId, companionId, use(RoomApps)?.active ? null : delivery.reading, items);
+  useReadAtBottom(scroller, environmentId, companionId, delivery.reading, items);
   const needsSnapOnVisible = useRef(false);
   const lastScrollTop = useRef(0);
   const lastScrollHeight = useRef(0);
