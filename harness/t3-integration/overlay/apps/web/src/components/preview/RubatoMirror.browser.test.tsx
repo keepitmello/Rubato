@@ -12,19 +12,26 @@ const environmentId = EnvironmentId.make("mirror");
 function mirror(threadId: string) {
   return <RubatoBrowserMirrorOverlay threadId={threadId} environmentId={environmentId} />;
 }
+const SAMPLE_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 function serve(owner: string, id = owner, frame: Partial<BrowserMirrorFrame> = {}) {
+  const session = { threadId: owner, id, status: "running", backend: "ego" };
   request.mockReset().mockImplementation(async (_env, _route, action) => action === "status"
-    ? { ok: true, activeSession: { threadId: owner, id, status: "running", backend: "ego" } }
-    : { ok: true, base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", mimeType: "image/png", title: id, ...frame });
+    ? { ok: true, activeSession: session, activeSessions: [session] }
+    : { ok: true, base64: SAMPLE_PNG, mimeType: "image/png", title: id, ...frame });
 }
 
-it("never opens or fetches another thread's frame and stays closed until explicitly reopened", async () => {
+it("starts collapsed by default, never fetches another thread's frame, and stays closed until reopened", async () => {
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
   serve("A", "job-1");
   await using other = await render(mirror("B"));
   expect(other.container.querySelector(".fixed")).toBeNull();
   expect(request.mock.calls.map(args => args[2])).toEqual(["status"]);
   {
     await using owner = await render(mirror("A"));
+    await expect.poll(() => owner.container.querySelector("[data-mirror-chip]")).not.toBeNull();
+    // Collapsed chip must not fetch screenshot frames until expanded.
+    expect(request.mock.calls.some(args => args[2] === "frame")).toBe(false);
+    await page.elementLocator(owner.container.querySelector('[data-mirror-action="restore"]')!).click();
     await expect.poll(() => owner.container.querySelector("img")?.alt).toBe("job-1");
     expect(request.mock.calls.filter(args => args[2] === "frame").every(args =>
       args[3].threadId === "A" && args[3].sessionId === "job-1")).toBe(true);
@@ -52,9 +59,11 @@ it("never opens or fetches another thread's frame and stays closed until explici
 });
 
 it("keeps the browser mirror in reach after expand, minimize, restore and viewport changes", async () => {
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
   await page.viewport(1200, 800);
   serve("layout");
   await using app = await render(mirror("layout"));
+  await page.elementLocator(app.container.querySelector('[data-mirror-action="restore"]')!).click();
   await page.elementLocator(app.container.querySelector('[data-mirror-action="expand"]')!).click();
   await page.elementLocator(app.container.querySelector('[data-mirror-action="minimize"]')!).click();
   await page.elementLocator(app.container.querySelector('[data-mirror-action="restore"]')!).click();
@@ -71,12 +80,15 @@ it("keeps the browser mirror in reach after expand, minimize, restore and viewpo
   }
   await page.elementLocator(app.container.querySelector('[data-mirror-action="close"]')!).click();
   expect(card.isConnected).toBe(false);
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
 });
 
 it.each(["blur", "pointercancel"])("ends mirror resizing on %s", async (event) => {
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
   await page.viewport(1200, 800);
   serve(event);
   await using app = await render(mirror(event));
+  await page.elementLocator(app.container.querySelector('[data-mirror-action="restore"]')!).click();
   const grip = app.container.querySelector('[data-mirror-action="resize"]')!;
   const card = app.container.querySelector(".fixed")!;
   const send = (type: string, clientX: number) => act(() => {
@@ -91,39 +103,58 @@ it.each(["blur", "pointercancel"])("ends mirror resizing on %s", async (event) =
   await send("pointermove", 500);
   await send("pointerup", 500);
   expect(card.getBoundingClientRect().width).toBe(width);
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
 });
 
-it.each([
-  { width: 800, height: 400, inside: [100, 60], expected: [200, 40], padding: [100, 265] },
-  { width: 400, height: 800, inside: [165, 140], expected: [100, 400], padding: [20, 140] },
-] as const)("maps click and wheel to the painted $width × $height viewport, not its padding", async ({
-  width, height, inside, expected, padding,
-}) => {
-  const canvas = document.createElement("canvas");
-  canvas.width = width * 2;
-  canvas.height = height * 2;
-  serve("pointer", "pointer", { width, height, base64: canvas.toDataURL("image/png").slice("data:image/png;base64,".length) });
-  await using app = await render(mirror("pointer"));
-  await expect.poll(() => app.container.querySelector("img")?.naturalWidth).toBe(canvas.width);
+it("is view-only: clicking or scrolling the preview never sends browser input", async () => {
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
+  serve("view-only");
+  await using app = await render(mirror("view-only"));
+  await page.elementLocator(app.container.querySelector('[data-mirror-action="restore"]')!).click();
+  await expect.poll(() => app.container.querySelector("img")?.alt).toBe("view-only");
   const image = app.container.querySelector("img")!;
-  Object.assign(image.style, { width: "400px", height: "280px", maxWidth: "none", maxHeight: "none", flex: "none" });
-  const rect = image.getBoundingClientRect();
-  const inputCalls = () => request.mock.calls.filter(args => args[2] === "input").map(args => args[3]);
-  const dispatch = ([x, y]: readonly [number, number]) => act(() => {
-    const options = { bubbles: true, clientX: rect.left + x, clientY: rect.top + y };
-    image.dispatchEvent(new MouseEvent("click", options));
-    image.dispatchEvent(new WheelEvent("wheel", { ...options, deltaY: 32 }));
+  await act(() => {
+    image.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 50, clientY: 50 }));
+    image.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 40 }));
   });
-  await dispatch(padding);
-  expect(inputCalls()).toEqual([]);
-  await dispatch(inside);
-  expect(inputCalls()).toMatchObject([
-    { action: "click", x: expected[0], y: expected[1] },
-    { action: "scroll", x: expected[0], y: expected[1], deltaY: 32 },
-  ]);
+  expect(request.mock.calls.filter(args => args[2] === "input")).toEqual([]);
+  expect(app.container.querySelector("[data-mirror-toast]")).toBeNull();
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
+});
+
+it("shows a dismissible notice when explicitly opened with no active browser worker", async () => {
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
+  request.mockReset().mockResolvedValue({ ok: true, activeSession: null, activeSessions: [] });
+  await using app = await render(mirror("idle-thread"));
+  expect(app.container.querySelector("[data-mirror-empty-notice]")).toBeNull();
+  await act(() => openBrowserMirrorOverlay(environmentId, "idle-thread"));
+  await expect.poll(() => app.container.querySelector("[data-mirror-empty-notice]")).not.toBeNull();
+  await page.elementLocator(app.container.querySelector('[data-mirror-action="dismiss-notice"]')!).click();
+  expect(app.container.querySelector("[data-mirror-empty-notice]")).toBeNull();
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
+});
+
+it("switches between multiple concurrent browser workers in the same thread", async () => {
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
+  const s1 = { threadId: "multi", id: "job-1", status: "running", backend: "aside" };
+  const s2 = { threadId: "multi", id: "job-2", status: "running", backend: "ego" };
+  request.mockReset().mockImplementation(async (_env, _route, action, body) => {
+    if (action === "status") {
+      const chosen = body?.selectedSessionId === "job-1" ? s1 : s2;
+      return { ok: true, activeSession: chosen, activeSessions: [s1, s2] };
+    }
+    return { ok: true, base64: SAMPLE_PNG, mimeType: "image/png", title: body?.sessionId };
+  });
+  await using app = await render(mirror("multi"));
+  await page.elementLocator(app.container.querySelector('[data-mirror-action="restore"]')!).click();
+  await expect.poll(() => app.container.querySelector("img")?.alt).toBe("job-2");
+  await page.elementLocator(app.container.querySelector('[data-mirror-action="prev-session"]')!).click();
+  await expect.poll(() => app.container.querySelector("img")?.alt).toBe("job-1");
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
 });
 
 it("pauses status and frame requests while the tab is hidden and resumes the same mirror", async () => {
+  localStorage.removeItem("rubato.browserMirrorPreferences.v1");
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const change = (state: DocumentVisibilityState) => act(() => {
     visibility.mockReturnValue(state);
@@ -132,6 +163,7 @@ it("pauses status and frame requests while the tab is hidden and resumes the sam
   serve("visibility");
   try {
     await using app = await render(mirror("visibility"));
+    await page.elementLocator(app.container.querySelector('[data-mirror-action="restore"]')!).click();
     await expect.poll(() => app.container.querySelector("img")?.alt).toBe("visibility");
     const card = app.container.querySelector(".fixed");
     await change("hidden");
@@ -144,5 +176,6 @@ it("pauses status and frame requests while the tab is hidden and resumes the sam
   } finally {
     visibility.mockRestore();
     document.dispatchEvent(new Event("visibilitychange"));
+    localStorage.removeItem("rubato.browserMirrorPreferences.v1");
   }
 });
