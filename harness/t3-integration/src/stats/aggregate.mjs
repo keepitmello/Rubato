@@ -302,7 +302,6 @@ function aggregatePeriod(sessions, speed, { days, now, toMs = now, home, languag
         }
       }
       touched = true;
-      teams += s.teams.filter((at) => at >= fromMs && at <= endMs).length;
     }
     s.turns.forEach((at, index) => {
       if (at < fromMs || at > endMs) return;
@@ -362,8 +361,10 @@ function aggregatePeriod(sessions, speed, { days, now, toMs = now, home, languag
     for (const [day, [failures, start, end, error]] of Object.entries(s.outages ?? {})) {
       if (inDay(day)) offer('outage', failures, start, s, name, { failures, seconds: Math.round((end - start) / 1000), error });
     }
+    const periodTeams = s.teams.filter((at) => at >= fromMs && at <= endMs).length;
+    teams += periodTeams;
     const delegated = s.agents.filter(([at]) => at >= fromMs && at <= endMs);
-    if (delegated.length) offer('swarm', delegated.length, delegated[0][0], s, name, { agents: delegated.length, teams: s.teams.filter((at) => at >= fromMs && at <= endMs).length });
+    if (delegated.length) offer('swarm', delegated.length, delegated[0][0], s, name, { agents: delegated.length, teams: periodTeams });
     const nights = new Map();
     for (const at of s.turns) {
       if (at < fromMs || at > endMs || new Date(at).getHours() >= 6) continue;

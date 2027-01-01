@@ -130,6 +130,21 @@ test('periods count by calendar day, skip scratch folders and score speed like t
   assert.equal(isScratchFolder('/Users/me/tmp'), false);
 });
 
+test('teams formed in a resumed conversation belong to the period of the event', () => {
+  const formed = (daysAgo) => assistant(at(daysAgo, 10), {
+    content: [{ type: 'toolCall', name: 'team_create', arguments: {} }],
+  });
+  const sessions = { 'resumed.jsonl': summarizeSession([
+    header(at(40, 9), '/Users/me/work/app'), formed(32), formed(9), formed(2),
+  ]) };
+  const context = { now: NOW, home: '/Users/me' };
+  const { week, month, all } = aggregateStats(sessions, [], context).periods;
+  assert.equal(week.sessions, 0, 'no new conversation was opened this week');
+  assert.deepEqual([week.delegation.teams, month.delegation.teams, all.delegation.teams], [1, 2, 3]);
+  const previous = aggregateStats(sessions, [], { ...context, offsets: { week: 1, month: 1 } }).periods;
+  assert.deepEqual([previous.week.delegation.teams, previous.month.delegation.teams], [1, 1]);
+});
+
 test('time two sessions worked side by side counts once on the clock and twice for the agents, split at midnight', () => {
   const work = (startDay, startHour, endDay, endHour) => summarizeSession([
     header(at(startDay, startHour), '/Users/me/x'),
