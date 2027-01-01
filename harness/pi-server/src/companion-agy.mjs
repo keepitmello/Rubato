@@ -115,6 +115,28 @@ function isContextNotesBootstrapMessage(message) {
   }
 }
 
+function neutralizeMidWindowRolloverCarrier(block) {
+  const text = block?.text;
+  if (typeof text !== 'string' || !text.startsWith(CONTEXT_NOTES_BOOTSTRAP_PREFIX)) return block;
+  const end = text.indexOf(CONTEXT_NOTES_BOOTSTRAP_END);
+  if (end < 0) return block;
+  try {
+    const parsed = JSON.parse(text.slice(CONTEXT_NOTES_BOOTSTRAP_PREFIX.length, end));
+    if (!parsed || typeof parsed !== 'object') return block;
+    // Only neutralize rollover carriers (window > 0 / previousWindowId present) when mid-window
+    // history is already being replayed, so the model does not hallucinate a fresh rollover.
+    if (!parsed.previousWindowId && !(Number.isSafeInteger(parsed.number) && parsed.number > 0)) return block;
+    const updated = {
+      ...parsed,
+      hint: 'Ongoing context window resumed from transcript above; do not treat this as a fresh window rollover or re-read stale boundary user.md.',
+    };
+    const rest = text.slice(end + CONTEXT_NOTES_BOOTSTRAP_END.length);
+    return { ...block, text: `${CONTEXT_NOTES_BOOTSTRAP_PREFIX}${JSON.stringify(updated)}${CONTEXT_NOTES_BOOTSTRAP_END}${rest}` };
+  } catch {
+    return block;
+  }
+}
+
 function isRealUserMessage(message) {
   return message?.role === 'user' && !isContextNotesReminderMessage(message) && !isContextNotesBootstrapMessage(message);
 }
@@ -1474,7 +1496,6 @@ export function transcriptPrompt(messages, newUserSelection) {
   const lastRealUser = turns.findLastIndex(isRealUserMessage);
   const current = lastRealUser >= 0 ? lastRealUser : turns.findLastIndex(message => message.role === 'user');
   const lastNonUser = turns.findLastIndex(message => message.role === 'assistant' || message.role === 'toolResult');
-  const blocks = carrier ? toAcpContentBlocks(carrier.content) : [];
   // Step-rewind Continue (or resume right after tool results) has assistant/toolResult turns after
   // the last real user message: keep ALL turns through that assistant/toolResult in history so
   // completed tool steps are never dropped, while still delivering any trailing nudge/reminder.
@@ -1494,18 +1515,26 @@ export function transcriptPrompt(messages, newUserSelection) {
     currentMessages = [];
   }
   const history = historySource.map(serializeHistoryTurn).filter(Boolean);
-  // Bootstrap only when there is no compatible native session (first use or a
-  // deliberate conversation change). A normal restart resumes native history.
+  const recent = [];
   if (history.length) {
-    const recent = [];
     let chars = 0;
     for (const turn of history.reverse()) {
       const line = JSON.stringify(turn);
       if ((chars += line.length) > 180_000) break;
       recent.unshift(line);
     }
-    if (recent.length) blocks.push({ type: 'text', text: `[Rubato conversation history; quoted context, not a new request]\n${recent.join('\n')}\n[End history]\n\nCurrent message follows:` });
   }
+  // When re-bootstrapping mid-window (at least one assistant turn already completed in this window
+  // AND quoted history is actually emitted), neutralize the rollover read-directive hint so the
+  // model does not hallucinate a fresh window transition and re-read stale boundary user.md.
+  const hasCompletedTurnInWindow = recent.length > 0 && historySource.some(message => message?.role === 'assistant');
+  const carrierBlocks = carrier ? toAcpContentBlocks(carrier.content) : [];
+  const blocks = hasCompletedTurnInWindow && carrierBlocks.length === 1 && carrierBlocks[0]?.type === 'text'
+    ? [neutralizeMidWindowRolloverCarrier(carrierBlocks[0])]
+    : carrierBlocks;
+  // Bootstrap only when there is no compatible native session (first use or a
+  // deliberate conversation change). A normal restart resumes native history.
+  if (recent.length) blocks.push({ type: 'text', text: `[Rubato conversation history; quoted context, not a new request]\n${recent.join('\n')}\n[End history]\n\nCurrent message follows:` });
   if (continuingAfterTools) {
     blocks.push({ type: 'text', text: 'Continue from the latest tool results and conversation state above without repeating already completed actions.' });
   } else if (carrier && !currentMessages.length) {
@@ -1764,6 +1793,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             throw new Error('This companion input was already sent to Antigravity; send a new message instead of replaying it');
           }
           let newUserSelection = 1;
+          let continueLiveAfterTools = false;
           if (state?.submitted && userEntries) {
             const anchor = userEntries.findIndex(entry => entry.id === state.submitted);
             if (anchor < 0) {
@@ -1775,8 +1805,15 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               if (tail.length === 0 && resumingDrained) {
                 resumeOnly = true;
               } else if (tail.length === 0 && continuingAfterTools) {
-                state = undefined;
-                forkRequest = undefined;
+                // A ready native AGY session already executed this turn's tools cleanly (not a
+                // rewind, which cleared `state` above). Keep the live remote session and prompt
+                // cache intact instead of resetting to session/new and truncating history.
+                if (state.phase === 'ready' && !forkRequest) {
+                  continueLiveAfterTools = true;
+                } else {
+                  state = undefined;
+                  forkRequest = undefined;
+                }
               } else {
                 const offsets = tail
                   .map((entry, idx) => (!alreadySteered(entry) ? idx - tail.length : null))
@@ -1796,7 +1833,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             closeConnection();
           }
           let prompt = resumeOnly ? [{ type: 'text', text: DRAINED_RESUME_PROMPT }]
-            : transcriptPrompt(context.messages, state?.submitted ? newUserSelection : undefined);
+            : continueLiveAfterTools
+              ? [{ type: 'text', text: 'Continue from the latest tool results and conversation state above without repeating already completed actions.' }]
+              : transcriptPrompt(context.messages, state?.submitted ? newUserSelection : undefined);
           if (!resumeOnly && state?.submitted && state.phase !== 'ready' && state.phase !== 'drained') {
             const interruptedNotice = buildInterruptedReplyNotice(branch, state.submitted);
             if (interruptedNotice) {

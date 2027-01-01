@@ -662,3 +662,36 @@ test('transcriptPrompt remains backward-compatible with legacy combined context-
   assert.equal(inputBlock.text, 'Actual follow-up');
   assert.doesNotMatch(inputBlock.text, /Rubato conversation history/);
 });
+
+test('transcriptPrompt neutralizes rollover read-directive on mid-window re-bootstrap after completed assistant turn', () => {
+  const rolloverCarrier = {
+    role: 'user',
+    content: [
+      '<rubato_context_window_v1>',
+      JSON.stringify({
+        firstWindowId: '01first',
+        previousWindowId: '01prev',
+        windowId: '01curr',
+        number: 3,
+        hint: 'Fresh context window of an ongoing conversation (previous window 01prev). Before answering, read "now.md" and "user.md" with notes_read_file.',
+      }),
+      '</rubato_context_window_v1>',
+    ].join('\n'),
+  };
+  // Turn 1 of Window 3 (no assistant turn yet): rollover hint stays intact.
+  const turn1 = transcriptPrompt([rolloverCarrier, { role: 'user', content: 'First message in W3' }]);
+  assert.match(turn1[0].text, /Before answering, read \\"now\.md\\" and \\"user\.md\\"/);
+
+  // Mid-window re-bootstrap (assistant turn already completed in W3): rollover hint is neutralized.
+  const midWindow = transcriptPrompt([
+    rolloverCarrier,
+    { role: 'user', content: 'First message in W3' },
+    { role: 'assistant', content: [{ type: 'text', text: 'Done with turn 1' }] },
+    { role: 'user', content: 'Follow-up 1 hour later' },
+  ]);
+  assert.match(midWindow[0].text, /^<rubato_context_window_v1>/);
+  assert.doesNotMatch(midWindow[0].text, /Before answering, read/);
+  assert.match(midWindow[0].text, /do not treat this as a fresh window rollover/);
+  assert.match(midWindow[1].text, /Done with turn 1/);
+  assert.equal(midWindow[2].text, 'Follow-up 1 hour later');
+});
