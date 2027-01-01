@@ -611,7 +611,13 @@ function ProgressSlot({ environmentId, bottom, locale, onHeight }: {
 }
 
 export function RubatoSegnoChat(props: Parameters<typeof RubatoSegnoRoom>[0]) {
-  return <RubatoSegnoRoom key={props.threadId} {...props} />;
+  const background = use(HiddenThreadContext);
+  const roomHome = use(RoomApps)?.active === true;
+  return (
+    <HiddenThreadContext value={background || roomHome}>
+      <RubatoSegnoRoom key={props.threadId} {...props} />
+    </HiddenThreadContext>
+  );
 }
 
 interface SegnoRoomProps {
@@ -642,7 +648,7 @@ function RubatoSegnoRoom(props: SegnoRoomProps) {
     threadId: props.threadId,
     environmentId: props.environmentId,
     revision: `${props.entries.at(-1)?.id}:${props.working}`,
-    hidden: use(HiddenThreadContext) || use(RoomApps)?.active === true,
+    hidden: use(HiddenThreadContext),
   });
   return (
     <ThreadFindTimelineContext value={navigation.timeline}>
@@ -657,8 +663,7 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
   const companionChoice = useRubatoCompanion().companions.find((item) => item.threadId === props.threadId);
   const companionId = companionChoice?.id;
   const hidden = !useRubatoRoomVisible(true);
-  const roomHome = use(RoomApps)?.active === true;
-  const delivery = useRoomDelivery(props.environmentId, companionId, hidden || roomHome);
+  const delivery = useRoomDelivery(props.environmentId, companionId, hidden);
   // A call's card replaces the person's call speech the thread kept (rubatoCallRoom.ts).
   const calls = useRoomCalls(props.environmentId ?? null, companionId);
   const items = useMemo(() => segnoChatItems(withoutCallSpeech(messagesOf(props.entries), calls), delivery.cards),

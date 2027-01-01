@@ -650,7 +650,7 @@ it("keeps the same row DOM on a same-day prepend and skips zero-gap writes", () 
   expect(scroller.scrollTo).not.toHaveBeenCalled();
 });
 
-it("pauses chat delivery and timeline reads behind Room home and refreshes them on return", async () => {
+it("leaves navigation keys to Room home and refreshes chat-only data on return", async () => {
   const page = { days: [], ticks: [], matches: [], dayKey: null };
   const http = await import("../../state/rubatoHttp");
   const post = vi.spyOn(http, "postRubato").mockResolvedValue(page);
@@ -662,11 +662,22 @@ it("pauses chat delivery and timeline reads behind Room home and refreshes them 
         working={false} cwd={undefined} bottomInset={80} />
     </RoomApps.Provider>,
   ));
+  const pageDownHandled = () => {
+    const key = new KeyboardEvent("keydown", { key: "PageDown", bubbles: true, cancelable: true });
+    act(() => { document.body.dispatchEvent(key); });
+    return key.defaultPrevented;
+  };
   await tab(false);
+  host.querySelector<HTMLElement>("[data-rubato-segno-scroller]")!.scrollBy = vi.fn();
+  expect(pageDownHandled()).toBe(true);
   expect(count()).toEqual([1, 1]);
   await tab(true);
+  expect(pageDownHandled()).toBe(false);
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
   expect(count()).toEqual([1, 1]);
+  expect(api.roomProposals).toHaveBeenCalledTimes(1);
   await tab(false);
+  expect(pageDownHandled()).toBe(true);
   expect(count()).toEqual([2, 2]);
+  expect(api.roomProposals).toHaveBeenCalledTimes(2);
 });
