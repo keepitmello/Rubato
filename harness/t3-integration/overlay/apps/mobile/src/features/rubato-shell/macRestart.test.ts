@@ -72,6 +72,19 @@ describe("a phone's update of a packaged Rubato (macOS or Windows)", () => {
     expect(reconnecting).not.toBe(macRestartLine({ phase: "reconnecting" }, "restart"));
   });
 
+  it("names the active download, not the previous installer still ready on the computer", () => {
+    const view = describeMacRestart("u1", running);
+    const versions = { availableVersion: "0.2.60", downloadedVersion: "0.2.58" };
+    for (const locale of ["ko", "en"]) {
+      for (const phase of ["available", "downloading"]) {
+        expect(macRestartLine(view, "update", { phase, ...versions }, locale)).toContain("0.2.60");
+      }
+      for (const phase of ["downloaded", "installing"]) {
+        expect(macRestartLine(view, "update", { phase, ...versions }, locale)).toContain("0.2.58");
+      }
+    }
+  });
+
   it("reports an update's result in its own words", () => {
     const done = describeMacRestart("u1", { ...running, busy: false, result: { token: "u1", kind: "update", status: "succeeded", message: null } });
     expect(macRestartLine(done, "update")).toBeTruthy();

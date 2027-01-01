@@ -76,7 +76,9 @@ export function describeMacRestart(
 export function macUpdaterLine(updater: MacUpdaterState | null | undefined, locale?: string): string | null {
   if (!updater) return null;
   const ko = typeof locale === "string" && locale.trim().toLowerCase().startsWith("ko");
-  const version = updater.downloadedVersion ?? updater.availableVersion ?? null;
+  const version = updater.phase === "available" || updater.phase === "downloading"
+    ? updater.availableVersion
+    : updater.downloadedVersion ?? updater.availableVersion;
   if (ko) {
     const named = version ? `Rubato ${version}` : "새 버전";
     switch (updater.phase) {
