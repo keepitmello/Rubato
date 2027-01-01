@@ -3,7 +3,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useComposerDraftStore } from "../../composerDraftStore";
-import type { ReactNode } from "react";
+import { Activity, type ReactNode } from "react";
 import "~/index.css";
 import "~/rubatoPolish.css";
 import { applyThemePalette } from "../../themePalette";
@@ -350,24 +350,12 @@ it("keeps an unsent records answer when the room narrows, reopens as an overlay 
   await expect.poll(() => answer()?.value).toBe("Friday at 2");
 });
 
-it("renders the Dynamic Companion OS Tab Shell with uncluttered header, visual icon grid, side-by-side split view, dedicated app tabs, Activity persistence, and apps.open bridge", async () => {
+it("keeps Room widgets, app windows, and a recoverable custom shell independent of chat", async () => {
   const environmentId = EnvironmentId.make("local");
   const threadId = ThreadId.make("segno-thread");
   const ref = scopeThreadRef(environmentId, threadId);
   const draft = useComposerDraftStore.getState();
   draft.setPrompt(ref, "메모");
-  const appsList = [
-    { id: "lunch", name: "점심 지도", version: "1", description: "가 보고 싶은 동네 맛집 3곳", icon: "🗺️", mode: "server", permissions: [], status: "running", pinned: true, lastOpenedAt: null },
-    { id: "desktop", name: "바탕화면", version: "1", description: "오늘 일정과 미니앱 바로가기", icon: "🏠", mode: "static", permissions: [], status: "ready", pinned: false, lastOpenedAt: null },
-    { id: "diary", name: "오늘의 일기", version: "1", description: "컴패니언과 기록하는 하루 일기", icon: "📖", mode: "static", permissions: [], status: "ready", pinned: false, lastOpenedAt: null },
-    { id: "budget", name: "가계부", version: "1", description: "이번 달 식비와 고정 지출 정리", icon: "💰", mode: "static", permissions: [], status: "stopped", pinned: false, lastOpenedAt: null },
-  ];
-  let tabsState = [
-    { id: "chat", kind: "chat", label: "Chat" },
-    { id: "apps", kind: "apps", label: "Mini apps" },
-    { id: "desktop", kind: "app", label: "바탕화면", appId: "desktop", icon: "🏠" },
-  ];
-  let defaultTabState = "chat";
   const themeBridgeScript = `
     parent.postMessage({type:'rubato-app',id:'1',method:'theme',params:{}}, '*');
     onmessage = ({data}) => {
@@ -382,61 +370,124 @@ it("renders the Dynamic Companion OS Tab Shell with uncluttered header, visual i
       }
     };
   `;
-  const lunchHtml = `<!doctype html><html><head><meta charset="utf-8"><style>
-    body{margin:0;padding:20px;font:14px/1.5 system-ui,sans-serif;background:var(--bg,#f8fafc);color:var(--fg,#0f172a)}
-    .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
-    .badge{font-size:12px;padding:2px 8px;border-radius:6px;border:1px solid var(--bd,#e2e8f0);opacity:.8}
-    .card{padding:14px 16px;border-radius:12px;border:1px solid var(--bd,#e2e8f0);background:var(--card,#fff);margin-bottom:10px}
-    h3{margin:0 0 4px;font-size:15px}p{margin:0;opacity:.75;font-size:13px}
-  </style></head><body>
-    <div class="head"><strong>성수 · 을지로 점심 목록</strong><span class="badge">3곳 저장됨</span></div>
-    <div class="card"><h3>성수 칼국수</h3><p>점심 추천 · 도보 6분 · 바지락 칼국수</p></div>
-    <div class="card"><h3>을지로 커피</h3><p>핸드드립 · 조용한 자리 · 콘센트 있음</p></div>
-    <div class="card"><h3>광화문 우동</h3><p>비 오는 날 추천 · 점심 웨이팅 10분</p></div>
-    <script>${themeBridgeScript}</script></body></html>`;
-  const desktopHtml = `<!doctype html><html><head><meta charset="utf-8"><style>
-    body{margin:0;padding:28px 32px;font:14px/1.5 system-ui,sans-serif;background:var(--bg,#f8fafc);color:var(--fg,#0f172a)}
-    .wrap{max-width:860px;margin:0 auto}
-    h1{margin:0 0 6px;font-size:20px;font-weight:600}
-    .sub{margin:0 0 22px;opacity:.7;font-size:13px}
-    .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-    .tile{padding:16px;border-radius:12px;border:1px solid var(--bd,#e2e8f0);background:var(--card,#fff);cursor:pointer;text-align:left;color:inherit}
-    .tile strong{display:block;margin-top:10px;font-size:14px}
-    .tile span{display:block;margin-top:3px;font-size:12px;opacity:.72}
-    .ico{font-size:24px}
-  </style></head><body><div class="wrap">
-    <h1>좋은 아침이에요, 세뇨의 바탕화면</h1>
-    <p class="sub">자주 쓰는 미니앱과 오늘 일정 요약을 한곳에 모아 두었어요.</p>
-    <div class="grid">
-      <button id="open-lunch" class="tile" onclick="parent.postMessage({type:'rubato-app',id:'open-1',method:'apps.open',params:{appId:'lunch',mode:'split'}}, '*')">
-        <div class="ico">🗺️</div><strong>점심 지도</strong><span>저장한 맛집 3곳 · 옆에서 열기</span>
-      </button>
-      <div class="tile"><div class="ico">📖</div><strong>오늘의 일기</strong><span>어제 기록 1건 완료</span></div>
-      <div class="tile"><div class="ico">💰</div><strong>가계부</strong><span>이번 주 식비 64,000원</span></div>
-    </div>
-    <script>${themeBridgeScript}</script></div></body></html>`;
-  tools.mockImplementation(({ action, appId, pinned, tabs, defaultTab }) => {
-    if (action === "open") {
-      const target = appsList.find((item) => item.id === appId) ?? appsList[0]!;
-      const doc = target.id === "desktop" ? desktopHtml : lunchHtml;
-      return { app: { ...target }, url: `data:text/html,${encodeURIComponent(doc)}` };
+  const samples = [
+    ["lunch", "점심 지도", "🗺️"],
+    ["routine", "루틴 체크", "🎯"],
+    ["diary", "오늘의 일기", "📖"],
+    ["budget", "가계부", "📊"],
+    ["music", "음악", "🎧"],
+    ["notes", "메모", "📝"],
+    ["weather", "날씨", "🌤️"],
+    ["desktop", "하루 한눈에", "🌱"],
+  ] as const;
+  const appsList = samples.map(([id, name, icon]) => ({
+    id,
+    name,
+    icon,
+    description: id === "lunch" ? "가 보고 싶은 동네 맛집 3곳" : "",
+    mode: "static",
+    version: "1",
+    permissions: [],
+    status: "ready",
+    pinned: false,
+    lastOpenedAt: null,
+  }));
+  const starter = {
+    dock: appsList.slice(0, 4).map((a) => a.id),
+    shellAppId: null as string | null,
+    defaultView: "chat",
+    canUndo: false,
+    items: [
+      ...appsList
+        .slice(0, 4)
+        .map(({ id }, i) => ({
+          kind: "widget",
+          id: `w-${id}`,
+          appId: id,
+          x: i * 2,
+          y: 0,
+          w: 2,
+          h: 2,
+        })),
+      ...appsList.map(({ id }, x) => ({ kind: "app", id, appId: id, x, y: 2, w: 1, h: 1 })),
+    ],
+  };
+  let room = starter;
+  const cards: Record<string, string> = {
+    lunch: `<svg viewBox="0 0 330 230" preserveAspectRatio="xMidYMid slice" width="100%" height="100%"><rect width="330" height="230" fill="#dce9dd"/><path d="M-10 120 Q100 90 207 142T360 143" fill="none" stroke="#91caea" stroke-width="24"/><path d="M20 50L200 0L266 66L180 98Z M44 189L80 155L130 224Z" fill="#add7ae"/><g stroke="#fff" stroke-width="6" fill="none"><path d="M0 36L330 104 M-8 162L358 73M0 85L250 0M45 -8L85 230M130 -8L269 235M250 -10L171 246M-10 179L345 211 M311 -10L295 245"/></g>${[
+      [83, 91],
+      [202, 70],
+      [245, 160],
+    ]
+      .map(
+        ([x, y]) =>
+          `<g transform="translate(${x} ${y})"><path d="M0 11Q-23 -13 0 -16Q23 -13 0 11" stroke="white" fill="#ef5e45" stroke-width="2"/><circle cy="-5" r="4" fill="white"/></g>`,
+      )
+      .join(
+        "",
+      )}</svg><div class="caption"><b>점심 지도</b>　저장한 곳 3개</div><div class="large"><b>서촌 손국수</b>　도보 6분 · 잔치국수 8,000원<hr>광화문 우동　 ·　 을지로 커피</div>`,
+    routine: `<article><b>루틴 체크</b><div class="ring"><strong>75<small>%</small></strong></div><center>4개 중 3개 완료</center><div class="large">✓　아침 스트레칭<hr>✓　책 20분 읽기<hr>✓　물 여섯 잔 마시기<hr>○　저녁 산책</div></article>`,
+    diary: `<article class="diary"><b>오늘의 일기</b><p>12월 28일 월요일</p><h2>겨울 햇살</h2>창가에 드리운 긴 그림자.<br>커피가 식는 동안 가만히<br>햇살을 따라 앉았다. <span>☕</span></article>`,
+    budget: `<article><b>가계부</b><p>이번 주 지출</p><strong>128,400원</strong><div class="bars">${[29, 53, 32, 77, 45, 66, 92].map((h, i) => `<div style="height:${h}%;opacity:${i === 6 ? 1 : 0.35}"></div>`).join("")}</div><footer>월 화 수 목 금 토 일</footer></article>`,
+  };
+  const doc = (id: string) => `<!DOCTYPE html><meta charset="utf-8"><style>
+  *{box-sizing:border-box}body{margin:0;font:14px/1.55 system-ui;color:var(--fg);background:var(--card)}section{position:relative;height:100vh;overflow:hidden;background:var(--card)}article{padding:20px;height:100%}b{font-size:16px}strong{font-size:25px;letter-spacing:-.7px}small{font-size:13px}p{opacity:.67;font-size:12px;margin:12px 0 3px}h2{margin:13px 0 7px}.diary{background:linear-gradient(145deg,#ffca6d38,#e4965422);line-height:1.75}.diary span{position:absolute;bottom:8px;right:15px;font-size:26px}.ring{display:grid;place-items:center;margin:13px auto 9px;width:112px;height:112px;border-radius:50%;background:conic-gradient(#31b397 75%,#30ae912b 0)}.ring strong{width:90px;height:90px;border-radius:50%;background:var(--card);text-align:center;line-height:90px}.caption,.large{position:absolute;bottom:14px;left:14px;right:14px;background:var(--card);border-radius:14px;padding:11px 14px;font-size:13px}.large{display:none}.bars,footer{display:flex;justify-content:space-between;align-items:end;height:76px}.bars div{width:10%;background:var(--primary);border-radius:5px}footer{height:21px;font-size:11px;word-spacing:1px;opacity:.6;text-align:justify;display:block;text-align-last:justify}hr{border:none;border-top:1px solid var(--bd);margin:12px 0}
+  @media(min-height:360px){.large{display:block;padding:20px;font-size:15px}.caption{bottom:auto;top:16px;width:max-content}.ring{margin-top:32px;width:155px;height:155px}.ring strong{width:124px;height:124px;line-height:124px;font-size:34px}}
+  main{background:linear-gradient(155deg,#47835320,#e6af4820),var(--bg);min-height:100vh;padding:9vh 8vw}main section{height:230px;border-radius:18px;cursor:pointer}main .large{display:none}main .ring{margin:13px auto;width:104px;height:104px}main .ring strong{width:84px;height:84px;line-height:84px;font-size:24px}main h1{font-size:36px;font-weight:500;letter-spacing:-1.4px;margin:4px 0 32px}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}aside{margin-top:32px;font-size:17px}aside b{margin-right:20px}
+  </style>${
+    id === "desktop"
+      ? `<main>12월 28일 월요일<h1>오늘은 어디로 걸어 볼까요?</h1><div class="cards">${Object.entries(
+          cards,
+        )
+          .map(
+            ([key, card]) =>
+              `<section onclick="parent.postMessage({type:'rubato-app',id:'go',method:'apps.open',params:{appId:'${key}'}},'*')">${card}</section>`,
+          )
+          .join(
+            "",
+          )}</div><aside><b>다가오는 일정</b> 18:30　경복궁 돌담길 산책<hr>20:00　독서 모임</aside></main>`
+      : `<section>${cards[id] ?? id}</section>`
+  }<script>${themeBridgeScript}</script>`;
+  tools.mockImplementation(({ action, appId, companionId: _, ...args }) => {
+    if (action === "host" && args.method === "apps.url")
+      return {
+        result: {
+          app: appsList.find((a) => a.id === appId),
+          url: `data:text/html;charset=utf-8,${encodeURIComponent(doc(appId))}`,
+        },
+      };
+    if (action === "open")
+      return {
+        app: appsList.find((a) => a.id === appId),
+        url: `data:text/html;charset=utf-8,${encodeURIComponent(doc(appId))}`,
+      };
+    if (action === "list") return { apps: appsList, room };
+    if (action === "set_room") {
+      room = { ...room, ...args, canUndo: true };
+      return { room };
     }
-    if (action === "pin") {
-      const target = appsList.find((item) => item.id === appId);
-      if (target) target.pinned = pinned;
+    if (action === "undo_shell") {
+      room = starter;
+      return { room };
     }
-    if (action === "set_tabs") {
-      if (Array.isArray(tabs)) tabsState = tabs;
-      if (typeof defaultTab === "string") defaultTabState = defaultTab;
-      return { tabs: tabsState, defaultTab: defaultTabState };
-    }
-    if (action === "list") return { apps: appsList.map((item) => ({ ...item })), tabs: [...tabsState], defaultTab: defaultTabState };
     return { result: true };
   });
-  const entries = sampleEntries.slice(0, 3).map((entry, i) => entry.kind === "message" ? {
-    ...entry, message: { ...entry.message, role: i ? "assistant" as const : "user" as const,
-      text: ["우리 자주 가는 동네 맛집을 지도에 모아 보고 싶어.", "지난번에 이야기한 세 곳을 넣었어요. 갈 때마다 한 곳씩 더해 봐요.", "[[rubato-app:lunch]]"][i]! },
-  } : entry);
+  const entries = sampleEntries.slice(0, 3).map((entry, i) =>
+    entry.kind === "message"
+      ? {
+          ...entry,
+          message: {
+            ...entry.message,
+            role: i ? ("assistant" as const) : ("user" as const),
+            text: [
+              "우리 자주 가는 동네 맛집을 지도에 모아 보고 싶어.",
+              "지난번에 이야기한 세 곳을 넣었어요. 갈 때마다 한 곳씩 더해 봐요.",
+              "[[rubato-app:lunch]]",
+            ][i]!,
+          },
+        }
+      : entry,
+  );
   const root = document.documentElement;
   root.classList.remove("dark");
   localStorage.setItem("rubato:segno-panel", "closed");
@@ -452,12 +503,21 @@ it("renders the Dynamic Companion OS Tab Shell with uncluttered header, visual i
   });
   await page.viewport(1280, 800);
   const view = (hidden: boolean) => (
+    <Activity mode={hidden ? "hidden" : "visible"}>
     <HiddenThreadContext value={hidden}>
       <MockRoomShell>
-        <RubatoSegnoChat entries={entries} working={false} cwd={undefined}
-          environmentId={environmentId} bottomInset={72} threadId={threadId} threadKey={scopedThreadKey(ref)} />
+        <RubatoSegnoChat
+          entries={entries}
+          working={false}
+          cwd={undefined}
+          environmentId={environmentId}
+          bottomInset={72}
+          threadId={threadId}
+          threadKey={scopedThreadKey(ref)}
+        />
       </MockRoomShell>
     </HiddenThreadContext>
+    </Activity>
   );
   await using screen = await render(view(false), { locale: "ko" });
   const one = (selector: string) => document.querySelector<HTMLElement>(selector);
@@ -471,115 +531,135 @@ it("renders the Dynamic Companion OS Tab Shell with uncluttered header, visual i
     await page.screenshot({ path: `mini-apps-${name}.png` });
   };
 
-  const runner = "[data-rubato-app-window]";
   const card = "[data-rubato-app-card]";
   await expect.poll(() => screen.container.querySelector(card)?.textContent).toContain("점심 지도");
   await expect.poll(() => one("[data-rubato-segno-art][data-shown]")).toBeTruthy();
 
-  // 1) Uncluttered header: dynamic tab bar + '+' + single '···' menu (search button moved into '···').
-  expect(one('header button[aria-label="대화 검색"]')).toBeNull();
-  expect(one('[data-rubato-room-tab="chat"]')?.textContent).toContain("대화");
-  expect(one('[data-rubato-room-tab="apps"]')?.textContent).toContain("미니앱");
-  expect(one('[data-rubato-room-tab="desktop"]')?.textContent).toContain("바탕화면");
+  const chat = '[data-room-view="chat"]',
+    home = '[data-room-view="room"]',
+    lunch = '[data-rubato-app-window="lunch"]',
+    routine = '[data-rubato-app-window="routine"]';
+  const pair = async (name: string) => {
+    for (const mode of ["light", "dark"] as const) {
+      root.classList.toggle("dark", mode === "dark");
+      applyThemePalette(mode === "dark" ? "nocturne" : "ocean", mode);
+      if (captureScreenshots) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await capture(`${name}-${mode}-ko`);
+      }
+    }
+  };
+  expect(document.querySelectorAll("[data-room-view]")).toHaveLength(2);
+  expect(one(home)?.textContent).toBe("방");
+  await pair("01-chat");
   await click("[data-rubato-room-more]");
   await expect.poll(() => one("[data-rubato-room-menu-search]")).toBeTruthy();
-  expect(one("[data-rubato-room-menu-timeline]")).toBeTruthy();
   expect(one("[data-rubato-room-menu-illustration]")).toBeTruthy();
-  await capture("01-chat-header-menu-light-ko");
   await userEvent.keyboard("{Escape}");
-  await expect.poll(() => one("[data-rubato-room-menu-search]")).toBeNull();
-
-  // 2) Visual icon grid ('미니앱' tab): spacious tiles, no forced '최근 사용' section, tile menu adds to top tabs.
-  await click('[data-rubato-room-tab="apps"]');
-  await expect.poll(() => one("[data-rubato-app-grid]")).toBeTruthy();
-  expect(one("[data-rubato-apps-canvas]")?.textContent).toContain("점심 지도");
-  expect(one("[data-rubato-apps-canvas]")?.textContent).toContain("오늘의 일기");
-  expect(one("[data-rubato-apps-canvas]")?.textContent).not.toContain("최근 사용");
-  expect(one("[data-rubato-apps-canvas]")?.textContent).not.toContain("최근에 쓴 미니앱");
-  await capture("02-apps-grid-light-ko");
-
-  // Add '점심 지도' to top tabs via tile context menu -> set_tabs updates tab bar.
-  await click('[data-rubato-app-tile-menu="lunch"]');
-  await expect.poll(() => [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent?.includes("상단 탭에 추가"))).toBeTruthy();
-  await page.elementLocator([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes("상단 탭에 추가"))!).click();
-  await expect.poll(() => one('[data-rubato-room-tab="lunch"]')).toBeTruthy();
-
-  // 3) Side-by-side split view from Chat tab Launch Card: live chat + composer on left, mini-app on right.
-  await click('[data-rubato-room-tab="chat"]');
-  await click(card);
-  const delivered = (text: string) => tools.mock.calls.some(([input]) => input.action === "host" && input.params.text === text);
-  await expect.poll(() => one(`${runner}[data-mode="split"] iframe`)).toBeTruthy();
-  await expect.poll(() => delivered("light:ko")).toBe(true);
-  const splitRunner = one(`${runner}[data-mode="split"]`)!;
-  expect(splitRunner.hasAttribute("data-side-by-side")).toBe(true);
-  const composerRect = one('[data-chat-composer-surface]')!.getBoundingClientRect();
-  const splitRect = splitRunner.getBoundingClientRect();
-  expect(composerRect.right).toBeLessThanOrEqual(splitRect.left + 1);
-  const iframeEl = one(`${runner}[data-mode="split"] iframe`) as HTMLIFrameElement;
-  expect(iframeEl.getAttribute("sandbox")).toContain("allow-same-origin");
-  expect(iframeEl.getAttribute("sandbox")).toContain("allow-popups");
-  expect(iframeEl.getAttribute("sandbox")).toContain("allow-popups-to-escape-sandbox");
-  expect(iframeEl.getAttribute("allow")).toContain("clipboard-write");
-  expect(iframeEl.getAttribute("allow")).toContain("geolocation");
-  await capture("03-chat-split-light-ko");
-
-  // Preserve iframe state via Activity across BOTH tab switches AND thread switches!
-  const lunchFrame = iframeEl;
-  await click('[data-rubato-room-tab="apps"]');
-  await click('[data-rubato-room-tab="chat"]');
-  expect(one(`${runner}[data-mode="split"] iframe`)).toBe(lunchFrame);
-  await screen.rerender(view(true));
-  expect(one(`${runner}[data-mode="split"] iframe`)).toBe(lunchFrame);
-  await screen.rerender(view(false));
-  expect(one(`${runner}[data-mode="split"] iframe`)).toBe(lunchFrame);
-  expect(tools.mock.calls.filter(([input]) => input.action === "open").length).toBe(1);
-
-  // Fullscreen expand/exit, reload, restart, tweak draft on left without closing split view.
-  await click(`${runner}[data-mode="split"] [aria-label="전체 화면으로 보기"]`);
-  expect(one(`${runner}[data-full]`)!.getBoundingClientRect().width).toBeGreaterThanOrEqual(1278);
-  await click(`${runner}[data-full] [aria-label="전체 화면 종료"]`);
-  expect(one(`${runner}[data-mode="split"] iframe`)).toBe(lunchFrame);
-  await click(`${runner}[data-mode="split"] [aria-label="새로고침"]`);
-  await expect.poll(() => tools.mock.calls.filter(([input]) => input.action === "open").length).toBe(2);
-  await click(`${runner}[data-mode="split"] [aria-label="다시 시작"]`);
-  await expect.poll(() => tools.mock.calls.some(([input]) => input.action === "restart")).toBe(true);
-  await click(`${runner}[data-mode="split"] [aria-label="변경 요청하기"]`);
-  expect(draft.getComposerDraft(ref)?.prompt).toContain("메모\n\n‘점심 지도’ 미니앱에서 바꾸고 싶은 게 있어요.");
-  expect(one(`${runner}[data-mode="split"]`)).not.toBeNull();
-
-  // 4) Dedicated kind:"app" tab ('🏠 바탕화면') fills main room canvas with slim top strip!
-  await click('[data-rubato-room-tab="desktop"]');
-  await expect.poll(() => one(`${runner}[data-mode="canvas"] iframe`)).toBeTruthy();
-  const canvasRect = one(`${runner}[data-mode="canvas"]`)!.getBoundingClientRect();
-  expect(canvasRect.width).toBeGreaterThanOrEqual(1200);
-  await capture("04-app-tab-canvas-light-ko");
-
-  // Switch to Dark Nocturne and capture all 4 views in dark mode!
-  root.classList.add("dark");
-  applyThemePalette("nocturne", "dark");
-  await expect.poll(() => delivered("dark:ko")).toBe(true);
-  await capture("04-app-tab-canvas-dark-ko");
-
-  await click('[data-rubato-room-tab="apps"]');
-  await expect.poll(() => one("[data-rubato-app-grid]")).toBeTruthy();
-  await capture("02-apps-grid-dark-ko");
-
-  await click('[data-rubato-room-tab="chat"]');
-  await expect.poll(() => one(`${runner}[data-mode="split"]`)?.checkVisibility()).toBe(true);
-  await capture("03-chat-split-dark-ko");
-
-  // Close split view -> back to calm uncluttered Chat tab with Segno + '···' menu.
-  await click(`${runner}[data-mode="split"] [aria-label="닫기"]`);
-  await expect.poll(() => one(`${runner}[data-mode="split"]`)?.checkVisibility() ?? false).toBe(false);
+  await click(home);
+  await expect.poll(() => document.querySelectorAll(".room-widget iframe").length).toBe(4);
+  await pair("02-room");
+  expect(tools.mock.calls.some(([input]) => input.method === "apps.url")).toBe(true);
+  await click("[data-room-edit]");
+  const move = async (selector: string, dx: number, dy: number) => {
+    const el = one(selector)!;
+    const rect = el.getBoundingClientRect();
+    const sourcePosition = { x: Math.floor(rect.width / 2), y: Math.floor(rect.height / 2) };
+    await userEvent.dragAndDrop(el, one("[data-rubato-apps-canvas]")!, {
+      sourcePosition,
+      targetPosition: {
+        x: Math.round(
+          rect.x +
+            sourcePosition.x +
+            dx -
+            one("[data-rubato-apps-canvas]")!.getBoundingClientRect().x,
+        ),
+        y: Math.round(
+          rect.y +
+            sourcePosition.y +
+            dy -
+            one("[data-rubato-apps-canvas]")!.getBoundingClientRect().y,
+        ),
+      },
+    });
+  };
+  const mapWidget = one('[data-item="w-lunch"] iframe') as HTMLIFrameElement;
+  const mapDocument = mapWidget.contentWindow;
+  await move('[data-item="lunch"]', 0, 124);
+  await expect.poll(() => room.items.find((i) => i.id === "lunch")?.y).toBe(3);
+  await move('[data-item="w-lunch"] [aria-label="크기 조절하기"]', 125, 0);
+  await expect.poll(() => room.items.find((i) => i.id === "w-lunch")?.w).toBe(3);
+  expect(mapWidget.contentWindow).toBe(mapDocument);
+  await click("[data-room-edit]");
   await click("[data-rubato-room-more]");
-  await expect.poll(() => one("[data-rubato-room-menu-search]")).toBeTruthy();
-  await capture("01-chat-header-menu-dark-ko");
-  await userEvent.keyboard("{Escape}");
-  await expect.poll(() => one("[data-rubato-room-menu-search]")).toBeNull();
-
-  // Test '+' tab customization popover: remove a custom tab.
-  await click("[data-rubato-tab-customize]");
-  await expect.poll(() => one("[data-rubato-tab-editor]")).toBeTruthy();
-  await click('[data-rubato-tab-editor-row="lunch"] button[aria-label="탭에서 빼기"]');
-  await expect.poll(() => one('[data-rubato-room-tab="lunch"]')).toBeNull();
-});
+  await click("[data-room-undo]");
+  await expect.poll(() => room.canUndo).toBe(false);
+  await click(chat);
+  await click(card);
+  await expect.poll(() => one(`${lunch} iframe`)).toBeTruthy();
+  const frame = one(`${lunch} iframe`)!;
+  expect(frame.getAttribute("sandbox")).toContain("allow-same-origin");
+  expect(frame.getAttribute("sandbox")).toContain("allow-popups");
+  expect(frame.getAttribute("allow")).toContain("clipboard-write");
+  await click('.room-dock [data-launch="routine"]');
+  await expect.poll(() => one(`${routine} iframe`)).toBeTruthy();
+  await pair("03-windows");
+  const before = one(lunch)!.getBoundingClientRect();
+  await move(`${lunch} header`, 24, 26);
+  await expect
+    .poll(() => one(lunch)!.getBoundingClientRect().left)
+    .toBeGreaterThan(before.left + 18);
+  expect(one(lunch)!.hasAttribute("data-front")).toBe(true);
+  await move(`${lunch} [data-edge="se"]`, -46, -34);
+  await expect.poll(() => one(lunch)!.clientWidth).toBeLessThan(before.width - 35);
+  await click(`${routine} [aria-label="최소화"]`);
+  expect(one('.room-dock [data-launch="routine"] [data-running]')).toBeTruthy();
+  await click('.room-dock [data-launch="routine"]');
+  await click(`${routine} [aria-label="닫기"]`);
+  await click(`${lunch} [aria-label="최소화"]`);
+  await click('.room-dock [data-launch="lunch"]');
+  expect(one(`${lunch} iframe`)).toBe(frame);
+  await click(`${lunch} [aria-label="전체 화면으로 보기"]`);
+  expect(one(lunch)!.clientWidth).toBeGreaterThan(1200);
+  await click(`${lunch} [aria-label="전체 화면 종료"]`);
+  await click(`${lunch} [aria-label="변경 요청하기"]`);
+  expect(draft.getComposerDraft(ref)?.prompt).toContain("메모\n\n‘점심 지도’");
+  await click(home);
+  expect(one(`${lunch} iframe`)).toBe(frame);
+  await click(`${lunch} [aria-label="닫기"]`);
+  await page.elementLocator(one('[data-launch="desktop"]')!).click({ button: "right" });
+  await click("[data-use-shell]");
+  const shell = "[data-rubato-apps-canvas] > iframe";
+  await expect.poll(() => one(shell)).toBeTruthy();
+  await pair("04-shell");
+  const kept = one(shell);
+  await click(chat);
+  await click(home);
+  await screen.rerender(view(true));
+  await screen.rerender(view(false));
+  expect(one(shell)).toBe(kept);
+  window.dispatchEvent(
+    new MessageEvent("message", {
+      source: (kept as HTMLIFrameElement).contentWindow,
+      origin: "null",
+      data: { type: "rubato-app", id: "go", method: "apps.open", params: { appId: "lunch" } },
+    }),
+  );
+  await expect.poll(() => one(`${lunch} iframe`)).toBeTruthy();
+  const launched = one(`${lunch} iframe`);
+  await click(chat);
+  await click(home);
+  await screen.rerender(view(true));
+  await screen.rerender(view(false));
+  await expect.poll(() => launched?.checkVisibility()).toBe(true);
+  expect(one(`${lunch} iframe`)).toBe(launched);
+  expect(one(shell)).toBe(kept);
+  await click(`${lunch} [aria-label="닫기"]`);
+  await click("[data-rubato-room-more]");
+  await click("[data-room-reset]");
+  await expect.poll(() => one(".room-grid")).toBeTruthy();
+  expect(room.shellAppId).toBeNull();
+  applyThemePalette("dusk", "dark");
+  await page.viewport(960, 540);
+  await expect.poll(() => one(".room-dock")!.getBoundingClientRect().bottom).toBeLessThan(540);
+}, 40000);

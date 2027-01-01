@@ -1,0 +1,302 @@
+/*
+ * Rubato Companion App Design Kit (/rubato/companion-apps/_kit.css)
+ *
+ * Reads Rubato's 18-palette semantic CSS variables (synced live by app-sdk.js
+ * via RubatoApp.onTheme) with Ocean Light and Nocturne Dark defaults.
+ * Follows DESIGN.md: two layers (opaque content vs. optional glass controls),
+ * 0.5px hairlines, concentric radii (12px cards, 16px widgets, 6px controls,
+ * 5px tags), and native system typography.
+ */
+
+:root {
+  color-scheme: light;
+  /* Ocean Light defaults */
+  --background: oklch(0.974 0.003 242);
+  --foreground: oklch(0.222 0.035 329);
+  --card: oklch(0.992 0.001 242);
+  --muted: oklch(0.948 0.010 242);
+  --muted-foreground: oklch(0.529 0.018 314);
+  --primary: oklch(0.494 0.082 202);
+  --primary-foreground: oklch(0.990 0.008 326);
+  --border: oklch(0.868 0.013 252);
+  --accent: oklch(0.913 0.019 242);
+  --destructive: oklch(0.638 0.237 25);
+  --info: oklch(0.537 0.120 247);
+  --success: oklch(0.520 0.130 155);
+  --warning: oklch(0.772 0.173 65);
+
+  /* Derived Rubato polish tokens (adapt automatically across all 18 palettes) */
+  --rb-hairline: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --rb-hairline-strong: color-mix(in oklab, var(--foreground) 17%, transparent);
+  --rb-fill-quiet: color-mix(in oklab, var(--foreground) 5%, transparent);
+  --rb-fill-control: color-mix(in oklab, var(--foreground) 6.5%, transparent);
+  --rb-rim: rgb(255 255 255 / 70%);
+  --rb-edge: rgb(0 0 0 / 8%);
+  --rb-shadow-card: 0 0.5px 1px rgb(0 0 0 / 5%), 0 1px 4px -1px rgb(0 0 0 / 6%);
+  --rb-shadow-float: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px -8px rgb(0 0 0 / 14%);
+
+  --rb-radius-widget: 16px;
+  --rb-radius-card: 12px;
+  --rb-radius-control: 6px;
+  --rb-radius-tag: 5px;
+  --rb-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Pretendard Variable", "Segoe UI", system-ui, sans-serif;
+  --rb-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    /* Nocturne Dark defaults */
+    --background: oklch(0.242 0.015 280);
+    --foreground: oklch(0.936 0.008 86);
+    --card: oklch(0.286 0.019 280);
+    --muted: oklch(0.278 0.017 280);
+    --muted-foreground: oklch(0.680 0.014 86);
+    --primary: oklch(0.785 0.102 276);
+    --primary-foreground: oklch(0.210 0.018 278);
+    --border: oklch(0.356 0.023 280);
+    --accent: oklch(0.332 0.042 278);
+    --destructive: oklch(0.655 0.221 23);
+    --info: oklch(0.785 0.102 276);
+    --success: oklch(0.720 0.135 155);
+    --warning: oklch(0.772 0.173 65);
+
+    --rb-hairline: color-mix(in oklab, var(--foreground) 9%, transparent);
+    --rb-hairline-strong: color-mix(in oklab, var(--foreground) 15%, transparent);
+    --rb-fill-quiet: color-mix(in oklab, var(--foreground) 6%, transparent);
+    --rb-fill-control: color-mix(in oklab, var(--foreground) 8%, transparent);
+    --rb-rim: rgb(255 255 255 / 9%);
+    --rb-edge: rgb(0 0 0 / 55%);
+    --rb-shadow-card: 0 1px 2px rgb(0 0 0 / 22%), 0 2px 8px -2px rgb(0 0 0 / 26%);
+    --rb-shadow-float: 0 1px 3px rgb(0 0 0 / 24%), 0 10px 30px -10px rgb(0 0 0 / 45%);
+  }
+}
+
+:root.dark,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: oklch(0.242 0.015 280);
+  --foreground: oklch(0.936 0.008 86);
+  --card: oklch(0.286 0.019 280);
+  --muted: oklch(0.278 0.017 280);
+  --muted-foreground: oklch(0.680 0.014 86);
+  --primary: oklch(0.785 0.102 276);
+  --primary-foreground: oklch(0.210 0.018 278);
+  --border: oklch(0.356 0.023 280);
+  --accent: oklch(0.332 0.042 278);
+  --destructive: oklch(0.655 0.221 23);
+  --info: oklch(0.785 0.102 276);
+  --success: oklch(0.720 0.135 155);
+  --warning: oklch(0.772 0.173 65);
+
+  --rb-hairline: color-mix(in oklab, var(--foreground) 9%, transparent);
+  --rb-hairline-strong: color-mix(in oklab, var(--foreground) 15%, transparent);
+  --rb-fill-quiet: color-mix(in oklab, var(--foreground) 6%, transparent);
+  --rb-fill-control: color-mix(in oklab, var(--foreground) 8%, transparent);
+  --rb-rim: rgb(255 255 255 / 9%);
+  --rb-edge: rgb(0 0 0 / 55%);
+  --rb-shadow-card: 0 1px 2px rgb(0 0 0 / 22%), 0 2px 8px -2px rgb(0 0 0 / 26%);
+  --rb-shadow-float: 0 1px 3px rgb(0 0 0 / 24%), 0 10px 30px -10px rgb(0 0 0 / 45%);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--rb-font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Layout helpers */
+.r-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--r-gap, 12px);
+  min-width: 0;
+}
+
+.r-row {
+  display: flex;
+  align-items: center;
+  gap: var(--r-gap, 8px);
+  min-width: 0;
+}
+
+.r-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 10px 16px;
+  background: var(--background);
+  border-bottom: 0.5px solid var(--rb-hairline);
+}
+
+/* Opaque content surfaces */
+.r-card {
+  background: var(--card);
+  color: var(--foreground);
+  border: 0.5px solid var(--rb-hairline);
+  border-radius: var(--rb-radius-card);
+  padding: 16px;
+  box-shadow: var(--rb-shadow-card);
+}
+
+.r-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--card);
+  color: var(--foreground);
+  border: 0.5px solid var(--rb-hairline);
+  border-radius: var(--rb-radius-widget);
+  padding: 14px 16px;
+  box-shadow: var(--rb-shadow-card);
+}
+
+/* Optional floating Liquid Glass surface for custom OS docks and toolbars */
+.r-glass {
+  background: color-mix(in oklab, var(--card) 78%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  backdrop-filter: blur(20px) saturate(1.8);
+  box-shadow:
+    0 0 0 0.5px var(--rb-edge),
+    inset 0 0 0 0.5px var(--rb-hairline-strong),
+    inset 0 0.5px 0 var(--rb-rim),
+    var(--rb-shadow-float);
+}
+
+/* Interactive controls */
+.r-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--rb-radius-control);
+  border: 0.5px solid var(--rb-hairline-strong);
+  background: var(--card);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.r-btn:hover:not(:disabled) {
+  background: var(--rb-fill-control);
+}
+
+.r-btn:active:not(:disabled) {
+  background: var(--accent);
+}
+
+.r-btn:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--primary) 60%, transparent);
+  outline-offset: 1px;
+}
+
+.r-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.r-btn-primary {
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.r-btn-primary:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--primary) 90%, var(--foreground));
+}
+
+.r-btn-primary:active:not(:disabled) {
+  background: color-mix(in oklab, var(--primary) 82%, var(--foreground));
+}
+
+.r-input {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 10px;
+  border-radius: var(--rb-radius-control);
+  border: 0.5px solid var(--rb-hairline-strong);
+  background: var(--background);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.r-input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.r-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 24%, transparent);
+}
+
+/* Tags & typographic helpers */
+.r-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--rb-radius-tag);
+  background: var(--rb-fill-control);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.r-badge-primary {
+  background: color-mix(in oklab, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+
+.r-badge-danger {
+  background: color-mix(in oklab, var(--destructive) 14%, transparent);
+  color: var(--destructive);
+}
+
+.r-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+.r-muted {
+  color: var(--muted-foreground);
+}
+
+.r-nums {
+  font-variant-numeric: tabular-nums;
+}

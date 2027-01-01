@@ -165,6 +165,13 @@ test('discovery, validation, app shape, and manifest repair work cleanly', async
   // Missing apps/ dir returns empty list.
   assert.deepEqual(await rt.run({ action: 'list' }), {
     apps: [],
+    room: {
+      dock: [],
+      items: [],
+      shellAppId: null,
+      defaultView: 'chat',
+      canUndo: false,
+    },
     tabs: [{ id: 'chat', kind: 'chat', label: 'Chat' }],
     defaultTab: 'chat',
   });
@@ -492,6 +499,13 @@ process.on('SIGTERM', () => {
   assert.equal(existsSync(path.join(appsDir, 'srv-app')), false);
   assert.deepEqual(await rt.run({ action: 'list' }), {
     apps: [],
+    room: {
+      dock: [],
+      items: [],
+      shellAppId: null,
+      defaultView: 'chat',
+      canUndo: false,
+    },
     tabs: [{ id: 'chat', kind: 'chat', label: 'Chat' }],
     defaultTab: 'chat',
   });
@@ -610,6 +624,13 @@ test('dynamic tabs: automatic defaults, set_tabs validation/dedup/persistence, r
   // Empty home defaults to [chat] only with defaultTab "chat".
   assert.deepEqual(await rt1.run({ action: 'list' }), {
     apps: [],
+    room: {
+      dock: [],
+      items: [],
+      shellAppId: null,
+      defaultView: 'chat',
+      canUndo: false,
+    },
     tabs: [{ id: 'chat', kind: 'chat', label: 'Chat' }],
     defaultTab: 'chat',
   });
@@ -693,4 +714,112 @@ test('dynamic tabs: automatic defaults, set_tabs validation/dedup/persistence, r
   });
   const stateAfterReset = JSON.parse(readFileSync(path.join(appsDir, '.state.json'), 'utf8'));
   assert.equal('tabs' in stateAfterReset, false);
+});
+
+test('room OS state: auto-seed dock & grid, set_room validation/persistence, bounded undo history, reset, and remove pruning', async (t) => {
+  const { home, appsDir } = makeHome(t);
+  for (const slug of ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'my-shell']) {
+    writeApp(appsDir, slug, { id: slug, name: slug, mode: 'static' }, { 'index.html': `<h1>${slug}</h1>` });
+  }
+  const rt1 = runtimeFor(home);
+  await rt1.run({ action: 'pin', appId: 'delta', pinned: true });
+  await rt1.run({ action: 'open', appId: 'beta' });
+
+  // Uncustomized room auto-seeds dock with top 4 pinned/recent apps and places all apps in a clean grid.
+  const initial = await rt1.run({ action: 'list' });
+  assert.deepEqual(initial.room.dock, ['delta', 'beta', 'alpha', 'epsilon']);
+  assert.equal(initial.room.items.length, 6);
+  assert.deepEqual(initial.room.items[0], { id: 'app-delta', kind: 'app', appId: 'delta', x: 0, y: 0, w: 2, h: 2 });
+  assert.deepEqual(initial.room.items[5], { id: 'app-my-shell', kind: 'app', appId: 'my-shell', x: 10, y: 0, w: 2, h: 2 });
+  assert.equal(initial.room.shellAppId, null);
+  assert.equal(initial.room.defaultView, 'chat');
+  assert.equal(initial.room.canUndo, false);
+
+  // Validation rejects invalid set_room payloads without mutating state.
+  await assert.rejects(() => rt1.run({ action: 'set_room' }), (err) => err.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', dock: ['../bad'] }), (err) => err.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', items: [{ id: 'w1', kind: 'widget', appId: 'alpha', x: -1, y: 0, w: 4, h: 3 }] }), (err) => err.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', items: [{ id: 'w1', kind: 'bad', appId: 'alpha', x: 0, y: 0, w: 4, h: 3 }] }), (err) => err.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', shellAppId: '../escape' }), (err) => err.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', defaultView: 'desktop' }), (err) => err.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'undo_shell', reset: 'yes' }), (err) => err.status === 400);
+
+  // Updating dock, grid items (with widget + dedup), defaultView, and shellAppId pushes undo snapshots.
+  const layoutRes = await rt1.run({
+    action: 'set_room',
+    dock: ['beta', 'alpha', 'beta'],
+    items: [
+      { id: 'w-alpha', kind: 'widget', appId: 'alpha', x: 0, y: 0, w: 6, h: 4, title: 'Alpha Live' },
+      { id: 'w-alpha', kind: 'widget', appId: 'beta', x: 6, y: 0, w: 6, h: 4 },
+      { id: 'a-gamma', kind: 'app', appId: 'gamma', x: 6, y: 0, w: 2, h: 2 },
+    ],
+    defaultView: 'room',
+  });
+  assert.deepEqual(layoutRes.room, {
+    dock: ['beta', 'alpha'],
+    items: [
+      { id: 'w-alpha', kind: 'widget', appId: 'alpha', x: 0, y: 0, w: 6, h: 4, title: 'Alpha Live' },
+      { id: 'a-gamma', kind: 'app', appId: 'gamma', x: 6, y: 0, w: 2, h: 2 },
+    ],
+    shellAppId: null,
+    defaultView: 'room',
+    canUndo: true,
+  });
+
+  // Mount custom OS shell and verify persistence across restart.
+  const shellRes = await rt1.run({ action: 'set_room', shellAppId: 'my-shell' });
+  assert.equal(shellRes.room.shellAppId, 'my-shell');
+  assert.equal(shellRes.room.canUndo, true);
+
+  await rt1.dispose();
+  const rt2 = runtimeFor(home);
+  const reloaded = await rt2.run({ action: 'list' });
+  assert.deepEqual(reloaded.room, shellRes.room);
+
+  // undo_shell pops previous snapshot step-by-step.
+  const afterUndo1 = await rt2.run({ action: 'undo_shell' });
+  assert.equal(afterUndo1.room.shellAppId, null);
+  assert.deepEqual(afterUndo1.room.dock, ['beta', 'alpha']);
+  assert.equal(afterUndo1.room.defaultView, 'room');
+  assert.equal(afterUndo1.room.canUndo, true);
+
+  const afterUndo2 = await rt2.run({ action: 'undo_shell' });
+  assert.deepEqual(afterUndo2.room.dock, ['delta', 'beta', 'alpha', 'epsilon']);
+  assert.equal(afterUndo2.room.defaultView, 'chat');
+  assert.equal(afterUndo2.room.canUndo, false);
+
+  // History stack is bounded to max 10 snapshots.
+  for (let i = 0; i < 14; i += 1) {
+    await rt2.run({
+      action: 'set_room',
+      items: [{ id: `tile-${i}`, kind: 'widget', appId: 'alpha', x: i % 6, y: 0, w: 2, h: 2 }],
+    });
+  }
+  const diskState = JSON.parse(readFileSync(path.join(appsDir, '.state.json'), 'utf8'));
+  assert.equal(diskState.room.history.length, 10);
+
+  // undo_shell({ reset: true }) resets shellAppId directly to null while keeping layout.
+  await rt2.run({ action: 'set_room', shellAppId: 'my-shell', dock: ['my-shell', 'alpha'] });
+  const afterReset = await rt2.run({ action: 'undo_shell', reset: true });
+  assert.equal(afterReset.room.shellAppId, null);
+  assert.deepEqual(afterReset.room.dock, ['my-shell', 'alpha']);
+
+  // Removing an app prunes it from dock, items, shellAppId, and saved history snapshots.
+  await rt2.run({
+    action: 'set_room',
+    dock: ['my-shell', 'alpha'],
+    items: [
+      { id: 'w-shell', kind: 'widget', appId: 'my-shell', x: 0, y: 0, w: 4, h: 3 },
+      { id: 'a-alpha', kind: 'app', appId: 'alpha', x: 4, y: 0, w: 2, h: 2 },
+    ],
+    shellAppId: 'my-shell',
+  });
+  await rt2.run({ action: 'remove', appId: 'my-shell' });
+  const afterRemove = await rt2.run({ action: 'list' });
+  assert.deepEqual(afterRemove.room.dock, ['alpha']);
+  assert.deepEqual(afterRemove.room.items, [{ id: 'a-alpha', kind: 'app', appId: 'alpha', x: 4, y: 0, w: 2, h: 2 }]);
+  assert.equal(afterRemove.room.shellAppId, null);
+  const diskAfterRemove = JSON.parse(readFileSync(path.join(appsDir, '.state.json'), 'utf8'));
+  assert.equal(diskAfterRemove.room.history.some((h) => h.shellAppId === 'my-shell'), false);
+  assert.equal(diskAfterRemove.room.history.some((h) => h.dock?.includes('my-shell')), false);
 });

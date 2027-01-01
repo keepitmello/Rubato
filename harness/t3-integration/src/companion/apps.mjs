@@ -57,7 +57,7 @@ function writeAtomicData(file, content) {
   try { renameSync(tmp, file); } catch (err) { try { rmSync(tmp, { force: true }); } catch {} throw err; }
 }
 
-async function host(env, app, { method, params = {} }, send) {
+async function host(env, app, { method, params = {} }, send, options = {}) {
   if (!isLocalApp(app) && !['data.read', 'data.write', 'data.list', 'data.delete'].includes(method) && !app.permissions.includes(method))
     throw new Error(`Permission not granted: ${method}`);
   const { home, memory } = segnoPaths(env);
@@ -69,6 +69,43 @@ async function host(env, app, { method, params = {} }, send) {
   }
   if (method === 'apps.list') {
     return runtimeFor(home).run({ action: 'list' });
+  }
+  if (method === 'apps.url') {
+    const targetId = typeof params.appId === 'string' ? params.appId.trim() : '';
+    if (!targetId) throw new Error('Expected appId');
+    const runtime = runtimeFor(home);
+    const { app: targetApp, manifest } = await runtime.run({ action: 'get', appId: targetId });
+    if (!manifest) throw new Error(targetApp.error || `App "${targetId}" is invalid`);
+    const readyApp = manifest.mode === 'server'
+      ? (await runtime.run({ action: 'start', appId: targetId })).app
+      : targetApp;
+    const scope = `${prefix}${id}/${targetId}/`;
+    const ticketPath = `${scope}?__rubato_ticket=${issue(scope, home, true)}`;
+    const url = options.origin ? new URL(ticketPath, options.origin).href : ticketPath;
+    return { app: readyApp, path: ticketPath, url };
+  }
+  if (method === 'room.get') {
+    const { room } = await runtimeFor(home).run({ action: 'list' });
+    return room;
+  }
+  if (method === 'room.set') {
+    const input = params && typeof params === 'object' ? params : {};
+    const { room } = await runtimeFor(home).run({
+      action: 'set_room',
+      ...('dock' in input ? { dock: input.dock } : {}),
+      ...('items' in input ? { items: input.items } : {}),
+      ...('shellAppId' in input ? { shellAppId: input.shellAppId } : {}),
+      ...('defaultView' in input ? { defaultView: input.defaultView } : {}),
+    });
+    return room;
+  }
+  if (method === 'room.undo') {
+    const input = params && typeof params === 'object' ? params : {};
+    const { room } = await runtimeFor(home).run({
+      action: 'undo_shell',
+      ...('reset' in input ? { reset: input.reset } : {}),
+    });
+    return room;
   }
   if (method === 'tabs.list') {
     const { tabs, defaultTab } = await runtimeFor(home).run({ action: 'list' });
@@ -178,7 +215,7 @@ export async function manageApps(env, input, send, options = {}) {
   if (action === 'host' || action === 'launch') {
     const { app, manifest } = await runtime.run({ action: 'get', appId });
     if (!manifest) throw new Error(app.error);
-    if (action === 'host') return { result: await host(env, { ...app, source: manifest.source }, input, send) };
+    if (action === 'host') return { result: await host(env, { ...app, source: manifest.source }, input, send, options) };
     const { launchApp } = await import('../../../companion/apps/launch.mjs');
     const { liveBridge } = await import('../bridge.mjs');
     const bridge = liveBridge();
@@ -345,6 +382,8 @@ export async function serveApp(request) {
   const url = new URL(request.url);
   if (url.pathname === `${prefix}_sdk.js`) return new Response(await readFile(new URL('./app-sdk.js', import.meta.url)),
     { headers: { 'content-type': 'text/javascript', 'access-control-allow-origin': '*' } });
+  if (url.pathname === `${prefix}_kit.css`) return new Response(await readFile(new URL('./app-kit.css', import.meta.url)),
+    { headers: { 'content-type': 'text/css; charset=utf-8', 'access-control-allow-origin': '*', 'cache-control': 'no-cache' } });
   const match = /^\/rubato\/companion-apps\/([\w-]+)\/([\w-]+)\/(?:~([\w-]+)\/)?(.*)$/.exec(url.pathname);
   if (!match) return new Response(null, { status: 404 });
   const [, id, appId, token, relative] = match;

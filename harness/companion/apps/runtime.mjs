@@ -9,12 +9,17 @@ const MANIFEST = 'rubato-app.json';
 const STATE = '.state.json';
 const ARCHIVE = '.archive';
 const MODES = ['static', 'server', 'url'];
-const ACTIONS = new Set(['list', 'get', 'validate', 'start', 'stop', 'restart', 'pin', 'open', 'logs', 'remove', 'set_tabs']);
+const ACTIONS = new Set(['list', 'get', 'validate', 'start', 'stop', 'restart', 'pin', 'open', 'logs', 'remove', 'set_tabs', 'set_room', 'undo_shell']);
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const TAB_KINDS = new Set(['chat', 'apps', 'app']);
 const TAB_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/;
 const DEFAULT_CHAT_TAB = Object.freeze({ id: 'chat', kind: 'chat', label: 'Chat' });
 const DEFAULT_APPS_TAB = Object.freeze({ id: 'apps', kind: 'apps', label: 'Mini apps' });
+const ROOM_ITEM_KINDS = new Set(['app', 'widget']);
+const ROOM_VIEWS = new Set(['chat', 'room']);
+const ROOM_HISTORY_LIMIT = 10;
+const DEFAULT_ROOM_GRID_COLS = 12;
+const DEFAULT_ROOM_ITEM_SIZE = 2;
 const CTRL_RE = /[\u0000-\u001f\u007f]/;
 const DRIVE_RE = /^[a-zA-Z]:/;
 const runtimes = new Map();
@@ -233,6 +238,122 @@ function normalizeTabs(rawTabs, { lenient = false } = {}) {
   return tabs;
 }
 
+function normalizeRoomDock(rawDock, { lenient = false } = {}) {
+  if (!Array.isArray(rawDock)) {
+    if (lenient) return undefined;
+    throw fail('dock must be an array of app slugs', 400, 'ERR_INVALID_ROOM');
+  }
+  const seen = new Set();
+  const dock = [];
+  for (let i = 0; i < rawDock.length; i += 1) {
+    const slug = rawDock[i];
+    if (!validSlug(slug)) {
+      if (lenient) continue;
+      throw fail(`dock[${i}] must be a valid app slug`, 400, 'ERR_INVALID_ROOM');
+    }
+    if (seen.has(slug)) continue;
+    seen.add(slug);
+    dock.push(slug);
+  }
+  return dock;
+}
+
+function normalizeRoomItem(raw, index) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw fail(`items[${index}] must be an object`, 400, 'ERR_INVALID_ROOM');
+  }
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  if (!id || !TAB_ID_RE.test(id)) {
+    throw fail(`items[${index}].id must be a valid item id`, 400, 'ERR_INVALID_ROOM');
+  }
+  if (!ROOM_ITEM_KINDS.has(raw.kind)) {
+    throw fail(`items[${index}].kind must be "app" or "widget"`, 400, 'ERR_INVALID_ROOM');
+  }
+  if (!validSlug(raw.appId)) {
+    throw fail(`items[${index}].appId must be a valid app slug`, 400, 'ERR_INVALID_ROOM');
+  }
+  if (!Number.isInteger(raw.x) || raw.x < 0 || !Number.isInteger(raw.y) || raw.y < 0) {
+    throw fail(`items[${index}] coordinates x and y must be non-negative integers`, 400, 'ERR_INVALID_ROOM');
+  }
+  if (!Number.isInteger(raw.w) || raw.w < 1 || !Number.isInteger(raw.h) || raw.h < 1) {
+    throw fail(`items[${index}] dimensions w and h must be positive integers`, 400, 'ERR_INVALID_ROOM');
+  }
+  const item = { id, kind: raw.kind, appId: raw.appId, x: raw.x, y: raw.y, w: raw.w, h: raw.h };
+  if (raw.title !== undefined) {
+    if (typeof raw.title !== 'string' || CTRL_RE.test(raw.title)) {
+      throw fail(`items[${index}].title must be a valid string`, 400, 'ERR_INVALID_ROOM');
+    }
+    const title = raw.title.trim();
+    if (title.length > 80) throw fail(`items[${index}].title is too long`, 400, 'ERR_INVALID_ROOM');
+    if (title) item.title = title;
+  }
+  return item;
+}
+
+function normalizeRoomItems(rawItems, { lenient = false } = {}) {
+  if (!Array.isArray(rawItems)) {
+    if (lenient) return undefined;
+    throw fail('items must be an array of room items', 400, 'ERR_INVALID_ROOM');
+  }
+  const seen = new Set();
+  const items = [];
+  for (let i = 0; i < rawItems.length; i += 1) {
+    let item;
+    try { item = normalizeRoomItem(rawItems[i], i); } catch (err) {
+      if (lenient) continue;
+      throw err;
+    }
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    items.push(item);
+  }
+  return items;
+}
+
+function normalizeRoomSnapshot(raw, { lenient = false } = {}) {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const dock = obj.dock !== undefined && obj.dock !== null ? normalizeRoomDock(obj.dock, { lenient }) : undefined;
+  const items = obj.items !== undefined && obj.items !== null ? normalizeRoomItems(obj.items, { lenient }) : undefined;
+  let shellAppId = null;
+  if (obj.shellAppId !== undefined && obj.shellAppId !== null) {
+    if (validSlug(obj.shellAppId)) shellAppId = obj.shellAppId;
+    else if (!lenient) throw fail('shellAppId must be a valid app slug or null', 400, 'ERR_INVALID_ROOM');
+  }
+  let defaultView = 'chat';
+  if (obj.defaultView !== undefined && obj.defaultView !== null) {
+    if (ROOM_VIEWS.has(obj.defaultView)) defaultView = obj.defaultView;
+    else if (!lenient) throw fail('defaultView must be "chat" or "room"', 400, 'ERR_INVALID_ROOM');
+  }
+  return {
+    ...(dock !== undefined ? { dock } : {}),
+    ...(items !== undefined ? { items } : {}),
+    shellAppId,
+    defaultView,
+  };
+}
+
+function emptyRoomState() {
+  return { dock: undefined, items: undefined, shellAppId: null, defaultView: 'chat', history: [] };
+}
+
+function cloneRoomSnapshot(room) {
+  return {
+    ...(room.dock !== undefined ? { dock: [...room.dock] } : {}),
+    ...(room.items !== undefined ? { items: room.items.map((it) => ({ ...it })) } : {}),
+    shellAppId: room.shellAppId ?? null,
+    defaultView: room.defaultView ?? 'chat',
+  };
+}
+
+function pruneAppFromSnapshot(snap, appId) {
+  return {
+    ...(snap.dock !== undefined ? { dock: snap.dock.filter((id) => id !== appId) } : {}),
+    ...(snap.items !== undefined ? { items: snap.items.filter((it) => it.appId !== appId) } : {}),
+    shellAppId: snap.shellAppId === appId ? null : (snap.shellAppId ?? null),
+    defaultView: snap.defaultView ?? 'chat',
+  };
+}
+
 function readState(home) {
   try {
     const raw = JSON.parse(readFileSync(path.join(home, 'apps', STATE), 'utf8'));
@@ -251,8 +372,24 @@ function readState(home) {
         defaultTab = candidate;
       }
     }
-    return { apps, tabs, defaultTab };
-  } catch { return { apps: {}, tabs: undefined, defaultTab: undefined }; }
+    let room = emptyRoomState();
+    if (raw?.room && typeof raw.room === 'object' && !Array.isArray(raw.room)) {
+      const snap = normalizeRoomSnapshot(raw.room, { lenient: true });
+      const rawHistory = Array.isArray(raw.room.history) ? raw.room.history : [];
+      const history = rawHistory
+        .filter((entry) => entry && typeof entry === 'object' && !Array.isArray(entry))
+        .map((entry) => normalizeRoomSnapshot(entry, { lenient: true }))
+        .slice(-ROOM_HISTORY_LIMIT);
+      room = {
+        dock: snap.dock,
+        items: snap.items,
+        shellAppId: snap.shellAppId,
+        defaultView: snap.defaultView,
+        history,
+      };
+    }
+    return { apps, tabs, defaultTab, room };
+  } catch { return { apps: {}, tabs: undefined, defaultTab: undefined, room: emptyRoomState() }; }
 }
 
 function writeState(home, state) {
@@ -260,11 +397,20 @@ function writeState(home, state) {
   const file = path.join(appsDir, STATE);
   if (!staysInside(home, file)) throw fail('State path escapes companion home', 403, 'EACCES');
   mkdirSync(appsDir, { recursive: true, mode: 0o700 });
+  const r = state.room ?? emptyRoomState();
+  const hasRoom = r.dock !== undefined || r.items !== undefined || r.shellAppId !== null || r.defaultView !== 'chat' || (r.history && r.history.length > 0);
+  const roomPayload = hasRoom
+    ? {
+      ...cloneRoomSnapshot(r),
+      ...(r.history && r.history.length > 0 ? { history: r.history.slice(-ROOM_HISTORY_LIMIT).map(cloneRoomSnapshot) } : {}),
+    }
+    : undefined;
   const payload = {
     version: 1,
     apps: state.apps,
     ...(state.tabs ? { tabs: state.tabs } : {}),
     ...(state.defaultTab ? { defaultTab: state.defaultTab } : {}),
+    ...(roomPayload ? { room: roomPayload } : {}),
   };
   const tmp = `${file}.${randomUUID()}.tmp`;
   writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', { mode: 0o600 });
@@ -320,6 +466,36 @@ function createRuntime(home, key) {
       ? state.defaultTab
       : 'chat';
     return { tabs, defaultTab };
+  };
+  const listApps = () => {
+    const apps = listSlugs().map((s) => shape(loadApp(appsDir, s), entries.get(s)));
+    apps.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : (Date.parse(b.lastOpenedAt || 0) - Date.parse(a.lastOpenedAt || 0)) || a.id.localeCompare(b.id)));
+    return apps;
+  };
+  const resolveRoom = (apps) => {
+    const r = state.room;
+    const dock = r.dock !== undefined
+      ? [...r.dock]
+      : apps.slice(0, 4).map((a) => a.id);
+    const perRow = Math.floor(DEFAULT_ROOM_GRID_COLS / DEFAULT_ROOM_ITEM_SIZE);
+    const items = r.items !== undefined
+      ? r.items.map((it) => ({ ...it }))
+      : apps.map((a, i) => ({
+        id: `app-${a.id}`,
+        kind: 'app',
+        appId: a.id,
+        x: (i % perRow) * DEFAULT_ROOM_ITEM_SIZE,
+        y: Math.floor(i / perRow) * DEFAULT_ROOM_ITEM_SIZE,
+        w: DEFAULT_ROOM_ITEM_SIZE,
+        h: DEFAULT_ROOM_ITEM_SIZE,
+      }));
+    return {
+      dock,
+      items,
+      shellAppId: r.shellAppId ?? null,
+      defaultView: r.defaultView ?? 'chat',
+      canUndo: r.history.length > 0 || r.shellAppId !== null,
+    };
   };
   const getEntry = (id) => {
     let e = entries.get(id);
@@ -536,14 +712,73 @@ function createRuntime(home, key) {
     });
   }
 
-  async function run({ action, appId, pinned, tail, tabs, defaultTab } = {}) {
+  async function run({ action, appId, pinned, tail, tabs, defaultTab, dock, items, shellAppId, defaultView, reset } = {}) {
     if (disposed) throw fail('Runtime disposed', 500, 'ERR_DISPOSED');
     if (!ACTIONS.has(action)) throw fail(`Unknown action "${action}"`, 400, 'ERR_INVALID_ACTION');
     ensureWatch();
     if (action === 'list') {
-      const apps = listSlugs().map((s) => shape(loadApp(appsDir, s), entries.get(s)));
-      apps.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : (Date.parse(b.lastOpenedAt || 0) - Date.parse(a.lastOpenedAt || 0)) || a.id.localeCompare(b.id)));
-      return { apps, ...resolveTabs(apps.length) };
+      const apps = listApps();
+      return { apps, room: resolveRoom(apps), ...resolveTabs(apps.length) };
+    }
+    if (action === 'set_room') {
+      if (dock === undefined && items === undefined && shellAppId === undefined && defaultView === undefined) {
+        throw fail('set_room requires at least one of "dock", "items", "shellAppId", or "defaultView"', 400, 'ERR_INVALID_ROOM');
+      }
+      const nextDock = dock === undefined ? state.room.dock : (dock === null ? undefined : normalizeRoomDock(dock));
+      const nextItems = items === undefined ? state.room.items : (items === null ? undefined : normalizeRoomItems(items));
+      let nextShellAppId = state.room.shellAppId;
+      if (shellAppId !== undefined) {
+        if (shellAppId === null) nextShellAppId = null;
+        else if (validSlug(shellAppId)) nextShellAppId = shellAppId;
+        else throw fail('shellAppId must be a valid app slug or null', 400, 'ERR_INVALID_ROOM');
+      }
+      let nextDefaultView = state.room.defaultView;
+      if (defaultView !== undefined) {
+        if (defaultView === null) nextDefaultView = 'chat';
+        else if (ROOM_VIEWS.has(defaultView)) nextDefaultView = defaultView;
+        else throw fail('defaultView must be "chat" or "room"', 400, 'ERR_INVALID_ROOM');
+      }
+      const prevSnap = cloneRoomSnapshot(state.room);
+      const nextSnap = cloneRoomSnapshot({
+        dock: nextDock,
+        items: nextItems,
+        shellAppId: nextShellAppId,
+        defaultView: nextDefaultView,
+      });
+      const nextHistory = state.room.history.map(cloneRoomSnapshot);
+      if (JSON.stringify(prevSnap) !== JSON.stringify(nextSnap)) {
+        nextHistory.push(prevSnap);
+        if (nextHistory.length > ROOM_HISTORY_LIMIT) {
+          nextHistory.splice(0, nextHistory.length - ROOM_HISTORY_LIMIT);
+        }
+      }
+      const nextRoom = { dock: nextDock, items: nextItems, shellAppId: nextShellAppId, defaultView: nextDefaultView, history: nextHistory };
+      writeState(home, { ...state, room: nextRoom });
+      state.room = nextRoom;
+      return { room: resolveRoom(listApps()) };
+    }
+    if (action === 'undo_shell') {
+      if (reset !== undefined && typeof reset !== 'boolean') {
+        throw fail('undo_shell reset must be a boolean', 400, 'ERR_INVALID_ROOM');
+      }
+      let nextRoom = state.room;
+      if (reset === true) {
+        if (state.room.shellAppId !== null) {
+          nextRoom = { ...state.room, shellAppId: null };
+          writeState(home, { ...state, room: nextRoom });
+          state.room = nextRoom;
+        }
+      } else if (state.room.history.length > 0) {
+        const restored = cloneRoomSnapshot(state.room.history.at(-1));
+        nextRoom = { dock: restored.dock, items: restored.items, shellAppId: restored.shellAppId, defaultView: restored.defaultView, history: state.room.history.slice(0, -1) };
+        writeState(home, { ...state, room: nextRoom });
+        state.room = nextRoom;
+      } else if (state.room.shellAppId !== null) {
+        nextRoom = { ...state.room, shellAppId: null };
+        writeState(home, { ...state, room: nextRoom });
+        state.room = nextRoom;
+      }
+      return { room: resolveRoom(listApps()) };
     }
     if (action === 'set_tabs') {
       if (tabs === undefined && defaultTab === undefined) {
@@ -628,6 +863,14 @@ function createRuntime(home, key) {
     } else if (state.defaultTab && state.defaultTab !== 'chat' && listSlugs().length === 0) {
       state.defaultTab = 'chat';
     }
+    const prunedRoom = pruneAppFromSnapshot(state.room, appId);
+    state.room = {
+      dock: prunedRoom.dock,
+      items: prunedRoom.items,
+      shellAppId: prunedRoom.shellAppId,
+      defaultView: prunedRoom.defaultView,
+      history: state.room.history.map((snap) => pruneAppFromSnapshot(snap, appId)),
+    };
     writeState(home, state);
     return { removed: true };
   }

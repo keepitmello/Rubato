@@ -39,7 +39,11 @@ test('the skill example is a working manifest, with management verbs from the li
   const { COMPANION_APP_ACTIONS } = await import('../../pi-runtime/features/companion-home/apps-tool.mjs');
   const skill = read(appsSkillPath);
   for (const action of COMPANION_APP_ACTIONS) assert.ok(skill.includes('`' + action + '`'), action);
-  for (const token of ['`defaultTab`', '`apps.list`', '`apps.open`', '`tabs.list`', '`tabs.set`']) {
+  for (const token of [
+    '`set_room`', '`undo_shell`', '`shellAppId`', '`defaultView`',
+    '/rubato/companion-apps/_kit.css', 'RubatoApp.apps.list()', 'RubatoApp.apps.open(', 'RubatoApp.apps.url(',
+    'RubatoApp.room.get()', 'RubatoApp.room.set(', 'RubatoApp.room.undo(',
+  ]) {
     assert.ok(skill.includes(token), token);
   }
   const manifest = JSON.parse(skill.match(/```json\n([\s\S]+?)```/)[1]);

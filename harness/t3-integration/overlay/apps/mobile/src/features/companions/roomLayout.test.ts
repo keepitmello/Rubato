@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { mobileColumn, MOBILE_COLUMNS, PANE_BREAKPOINTS, type MobileColumnKind } from "../../lib/rubatoResponsive";
 import { cardFieldFitsHalf, computeMobileTableLayout, parseTableCell } from "../../lib/rubatoMarkdownSegments";
 import {
-  BUBBLE_PADDING_X, HEADER_AVATAR, HEADER_BUTTON, HEADER_DEPTH, HEADER_NAME_HEIGHT,
+  BUBBLE_PADDING_X, HEADER_BUTTON, HEADER_DEPTH, HEADER_NAME_HEIGHT,
   ROOM_RIGHT, ROOM_SIDE, roomLayout, timeRevealOffset, timeRevealWidth,
 } from "./roomLayout";
 
@@ -15,14 +15,14 @@ describe("room geometry", () => {
   });
 
   it.each([
-    [360, 32, 1], [360 - 48, 40, 1.3], [390, 47, 1], [448, 36, 1.15], [480, 48, 1.5],
+    [320, 20, 1.5], [375, 24, 1.5], [360, 32, 1], [360 - 48, 40, 1.3], [390, 47, 1], [448, 36, 1.15], [480, 48, 1.5],
   ] as const)("fits the safe frame %d, inset %d, scale %f", (width, top, scale) => {
     const layout = roomLayout(width, scale, top, true);
     expect(layout.headerTop).toBeGreaterThanOrEqual(top);
-    expect(layout.headerBottom).toBeGreaterThanOrEqual(layout.headerTop + HEADER_AVATAR - 3 + layout.nameHeight);
+    expect(layout.headerBottom).toBeGreaterThanOrEqual(layout.headerTop + Math.max(HEADER_BUTTON,layout.nameHeight));
     expect(layout.nameHeight).toBeGreaterThanOrEqual(21 * scale + 10);
     expect(layout.nameWidth + 39).toBeLessThanOrEqual(width - 2 * ROOM_SIDE);
-    expect((width - HEADER_AVATAR) / 2).toBeGreaterThan(ROOM_SIDE + 2 * HEADER_BUTTON);
+    expect(layout.nameWidth + 4 * HEADER_BUTTON + 2 * ROOM_SIDE).toBeLessThanOrEqual(width);
     expect(layout.blockWidth).toBeGreaterThanOrEqual(layout.bubbleWidth);
     expect(layout.blockWidth).toBeLessThan(width - 2 * ROOM_SIDE);
     const measured = 61.3 * scale;

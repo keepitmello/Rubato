@@ -178,13 +178,55 @@ test('local apps have ungated host stores (read/write/list/delete/base64/colon/s
   await rhost('home.write', { path: 'notes/ok.md', text: 'allowed' });
   await assert.rejects(rhost('home.read', { path: 'notes/ok.md' }), /Permission/);
   await assert.rejects(rhost('apps.list', {}), /Permission/);
+  await assert.rejects(rhost('apps.url', { appId: 'places' }), /Permission/);
+  await assert.rejects(rhost('room.get', {}), /Permission/);
+  await assert.rejects(rhost('room.set', { defaultView: 'room' }), /Permission/);
+  await assert.rejects(rhost('room.undo', {}), /Permission/);
   await assert.rejects(rhost('tabs.list', {}), /Permission/);
   await assert.rejects(rhost('tabs.set', { defaultTab: 'chat' }), /Permission/);
 
-  // Local apps can read apps/tabs and update tabs via Host SDK methods.
+  // Local apps can read apps/room/tabs, get embed URLs, and update room/tabs via Host SDK methods.
   const listed = await host('apps.list', {});
   assert.equal(listed.apps.length, 1);
   assert.equal(listed.apps[0].id, 'places');
+  assert.deepEqual(listed.room, {
+    dock: ['places'],
+    items: [{ id: 'app-places', kind: 'app', appId: 'places', x: 0, y: 0, w: 2, h: 2 }],
+    shellAppId: null,
+    defaultView: 'chat',
+    canUndo: false,
+  });
+  assert.deepEqual(await host('room.get', {}), listed.room);
+
+  const updatedRoom = await host('room.set', {
+    dock: ['places'],
+    items: [{ id: 'w-places', kind: 'widget', appId: 'places', x: 0, y: 0, w: 6, h: 4, title: 'Places' }],
+    shellAppId: 'places',
+    defaultView: 'room',
+  });
+  assert.equal(updatedRoom.shellAppId, 'places');
+  assert.equal(updatedRoom.defaultView, 'room');
+  assert.equal(updatedRoom.canUndo, true);
+  assert.deepEqual(await host('room.get', {}), updatedRoom);
+
+  const resetRoom = await host('room.undo', { reset: true });
+  assert.equal(resetRoom.shellAppId, null);
+  assert.equal(resetRoom.defaultView, 'room');
+
+  const undoneRoom = await host('room.undo', {});
+  assert.equal(undoneRoom.defaultView, 'chat');
+  assert.equal(undoneRoom.canUndo, false);
+
+  // apps.url issues a fresh scoped one-use ticket URL for embedding any app in an iframe.
+  const embed = await host('apps.url', { appId: 'places' });
+  assert.equal(embed.app.id, 'places');
+  assert.match(embed.url, /^\/rubato\/companion-apps\/segno\/places\/\?__rubato_ticket=/);
+  const embedRedirect = await get(embed.url);
+  assert.equal(embedRedirect.status, 303);
+  const embedBase = embedRedirect.headers.get('location');
+  assert.equal(await (await get(embedBase)).text(), '<h1>Places</h1>');
+  assert.equal((await get(embed.url)).status, 401);
+
   assert.deepEqual(listed.tabs, [
     { id: 'chat', kind: 'chat', label: 'Chat' },
     { id: 'apps', kind: 'apps', label: 'Mini apps' },
@@ -216,9 +258,16 @@ test('local apps have ungated host stores (read/write/list/delete/base64/colon/s
   assert.equal(afterReset.defaultTab, 'chat');
 
   // Non-local app with explicit tab/app permissions can use apps.list / tabs.list / tabs.set.
-  const granted = await setup(t, { source: { type: 'marketplace', id: 'pkg-2' }, permissions: ['apps.list', 'tabs.list', 'tabs.set'] });
+  const granted = await setup(t, {
+    source: { type: 'marketplace', id: 'pkg-2' },
+    permissions: ['apps.list', 'apps.url', 'room.get', 'room.set', 'room.undo', 'tabs.list', 'tabs.set'],
+  });
   const ghost = async (method, params) => (await granted.post('host', { method, params })).result;
   assert.equal((await ghost('apps.list', {})).apps[0].id, 'places');
+  assert.match((await ghost('apps.url', { appId: 'places' })).url, /__rubato_ticket=/);
+  assert.equal((await ghost('room.get', {})).defaultView, 'chat');
+  assert.equal((await ghost('room.set', { defaultView: 'room' })).defaultView, 'room');
+  assert.equal((await ghost('room.undo', {})).defaultView, 'chat');
   assert.equal((await ghost('tabs.list', {})).defaultTab, 'chat');
   assert.equal((await ghost('tabs.set', { defaultTab: 'apps' })).defaultTab, 'apps');
 });
@@ -228,6 +277,14 @@ test('proxy forwards upstream auth/cookies/CSP/redirects while stripping only Ru
   await writeFile(path.join(local.root, 'app/server.mjs'), `import http from 'node:http';
     http.createServer((req,res) => { if(req.url === '/health') return res.end('ready'); req.pipe(res); })
       .listen(Number(process.env.PORT), process.env.HOST);`);
+  // apps.url ensures a stopped server app is started before issuing its scoped ticket URL.
+  const serverEmbed = (await local.post('host', { method: 'apps.url', params: { appId: 'places' } })).result;
+  assert.equal(serverEmbed.app.status, 'running');
+  assert.match(serverEmbed.url, /^\/rubato\/companion-apps\/segno\/places\/\?__rubato_ticket=/);
+  const serverEmbedRedir = await get(serverEmbed.url);
+  assert.equal(serverEmbedRedir.status, 303);
+  assert.equal(await (await get(serverEmbedRedir.headers.get('location') + 'ping', { method: 'POST', body: 'pong' })).text(), 'pong');
+
   const { base } = await local.open();
   assert.equal(await (await get(base + 'echo', { method: 'POST', body: 'hello' })).text(), 'hello');
   const socket = await get(base + 'chat?q=1', { headers: { upgrade: 'websocket' } });
@@ -304,13 +361,28 @@ test('proxy forwards upstream auth/cookies/CSP/redirects while stripping only Ru
 
 test('optional SDK delivers theme changes and RPC results on desktop and React Native', async () => {
   const script = await (await get('/rubato/companion-apps/_sdk.js')).text();
+  const kitResponse = await get('/rubato/companion-apps/_kit.css');
+  assert.equal(kitResponse.status, 200);
+  assert.match(kitResponse.headers.get('content-type'), /text\/css/);
+  const kitCss = await kitResponse.text();
+  for (const token of ['--background', '--foreground', '--card', '.r-card', '.r-widget', '.r-btn', '.r-btn-primary', '.r-input', '.r-badge', '.r-header', '.r-stack', '.r-row']) {
+    assert.ok(kitCss.includes(token), `expected _kit.css to include ${token}`);
+  }
   for (const mobile of [false, true]) {
     const window = new EventTarget(), document = new EventTarget();
+    const cssVars = new Map();
+    const attrs = new Map();
+    const classes = new Set();
+    document.documentElement = {
+      setAttribute: (k, v) => attrs.set(k, v),
+      classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
+      style: { setProperty: (k, v) => cssVars.set(k, v) },
+    };
     const dispatch = data => (mobile ? document : window).dispatchEvent(new MessageEvent('message', { data }));
     const seen = [];
     const reply = ({ id, method, params }) => {
       seen.push({ method, params: JSON.parse(JSON.stringify(params)) });
-      dispatch({ type: 'rubato-result', id, result: method === 'theme' ? { mode: 'dark' } : 'ok' });
+      dispatch({ type: 'rubato-result', id, result: method === 'theme' ? { mode: 'dark', palette: 'nocturne', colors: { background: 'oklch(0.242 0.015 280)' } } : 'ok' });
     };
     window.parent = { postMessage: reply };
     if (mobile) window.ReactNativeWebView = { postMessage: text => reply(JSON.parse(text)) };
@@ -321,15 +393,29 @@ test('optional SDK delivers theme changes and RPC results on desktop and React N
     assert.equal(await window.RubatoApp.apps.list(), 'ok');
     assert.equal(await window.RubatoApp.apps.open({ appId: 'places', mode: 'split' }), 'ok');
     assert.equal(await window.RubatoApp.apps.open('places'), 'ok');
+    assert.equal(await window.RubatoApp.apps.open('places', { mode: 'fullscreen' }), 'ok');
+    assert.equal(await window.RubatoApp.apps.url('places'), 'ok');
+    assert.equal(await window.RubatoApp.room.get(), 'ok');
+    assert.equal(await window.RubatoApp.room.set({ defaultView: 'room' }), 'ok');
+    assert.equal(await window.RubatoApp.room.undo({ reset: true }), 'ok');
     assert.equal(await window.RubatoApp.tabs.list(), 'ok');
     assert.equal(await window.RubatoApp.tabs.set({ defaultTab: 'chat' }), 'ok');
-    dispatch({ type: 'rubato-theme', theme: { mode: 'light' } });
+    dispatch({ type: 'rubato-theme', theme: { mode: 'light', palette: 'ocean', colors: { background: 'oklch(0.974 0.003 242)' } } });
     unsubscribe();
     assert.deepEqual(colors, ['dark', 'light']);
+    assert.equal(attrs.get('data-theme'), 'light');
+    assert.equal(attrs.get('data-palette'), 'ocean');
+    assert.equal(classes.has('dark'), false);
+    assert.equal(cssVars.get('--background'), 'oklch(0.974 0.003 242)');
     assert.deepEqual(seen.filter(c => c.method !== 'theme' && c.method !== 'data.read'), [
       { method: 'apps.list', params: {} },
       { method: 'apps.open', params: { appId: 'places', mode: 'split' } },
       { method: 'apps.open', params: { appId: 'places' } },
+      { method: 'apps.open', params: { appId: 'places', mode: 'fullscreen' } },
+      { method: 'apps.url', params: { appId: 'places' } },
+      { method: 'room.get', params: {} },
+      { method: 'room.set', params: { defaultView: 'room' } },
+      { method: 'room.undo', params: { reset: true } },
       { method: 'tabs.list', params: {} },
       { method: 'tabs.set', params: { defaultTab: 'chat' } },
     ]);

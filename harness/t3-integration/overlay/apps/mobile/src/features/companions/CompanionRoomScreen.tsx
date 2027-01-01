@@ -11,7 +11,7 @@ import { CommonActions, useIsFocused, useNavigation, useRoute, type RouteProp, t
 import { MenuView } from "@react-native-menu/menu";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { BlurView } from "expo-blur";
-import IconPhone from "@tabler/icons-react-native/IconPhone";
+import {postRubato} from "./rubatoHttp";
 import * as Haptics from "expo-haptics";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
@@ -56,8 +56,8 @@ import { roomTaskHeadline, roomTaskStatus, type RoomTask } from "@t3tools/shared
 import { RoomLaunchCard, useOpenRoomLead } from "./RoomLaunchCard";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
 import { RoomReadReceipt, useDeliveryCopy, useRoomSources } from "./roomDelivery";
-import { appGlyph, appLaunchId, type CompanionApp, type CompanionAppOpenParams, type CompanionTab } from "@t3tools/shared/rubatoCompanionApps";
-import { AppLaunchCard, displayTabLabel, RoomAppsGrid, RoomAppViewer, RoomTabsEditorContent, useAppsCopy, useRoomApps } from "./RoomApps";
+import { appLaunchId, type CompanionApp, type CompanionAppOpenParams } from "@t3tools/shared/rubatoCompanionApps";
+import { AppLaunchCard, RoomAppsGrid, RoomAppViewer, useAppsCopy, useRoomApps } from "./RoomApps";
 import { openSessionActivity } from "./sessionActivityNavigation";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { buildThreadFeed, createThreadFeedCache } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -117,7 +117,7 @@ import {
   COMPOSER_SIDE_TYPING,
   GAP_BEFORE_GROUP,
   GAP_IN_GROUP,
-  HEADER_AVATAR,
+
   HEADER_BUTTON,
   ROW_TIME_SIZE,
   roomLayout,
@@ -193,46 +193,77 @@ function TopEdge(props: { readonly height: number }) {
   );
 }
 
-/**
- * The face with its name in a glass pill under it, over the stack's own transparent bar: the bar
- * keeps iOS's glass back button, the call button and the swipe back (hiding the bar turns UIKit's
- * swipe back off; user b29122dd, a127a93e). Messages lays its header out the same way. The name
- * pill opens the profile, where the picture changes; the face sits over the bar, which takes taps
- * there.
- */
-function RoomHeader(props: {
-  readonly companion: CompanionEntry | null;
-  readonly title: string;
-  readonly onProfile: () => void;
-  /** What hangs under the header (a first conversation's chips): the soft edge reaches past it. */
-  readonly below: number;
-}) {
-  const { headerTop, headerBottom, nameHeight, nameWidth } = useContext(RoomMeasures)!;
-  const named = props.companion === null || props.companion.macTitle !== null;
+function RoomDock({ children }: React.PropsWithChildren) {
+  const insets = useSafeAreaInsets();
   return (
-    <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, top: 0, height: headerBottom + props.below + 24 }}>
-      <TopEdge height={headerBottom + props.below} />
-      <View pointerEvents="box-none" accessibilityRole="header" accessibilityLabel={props.title} style={{ position: "absolute", left: 0, right: 0, top: Math.max(0, headerTop - (Platform.OS === "ios" ? 1.5 : 0)), alignItems: "center" }}>
-        <CompanionAvatar companionId={props.companion?.id} art={props.companion?.art ?? null} title={named ? props.title : "?"} size={HEADER_AVATAR} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${props.title}, ${copy.profile}`}
-          onPress={props.onProfile}
-          hitSlop={8}
-          className="active:opacity-70"
-        >
-        <GlassSurface
-          chrome="none"
-          style={{ marginTop: -3, height: nameHeight, borderRadius: nameHeight / 2, paddingLeft: 14, paddingRight: 11, flexDirection: "row", alignItems: "center", gap: 4 }}
-        >
-          <Text numberOfLines={1} className="font-t3-bold text-foreground" style={{ fontSize: 17, lineHeight: 21, includeFontPadding: false, maxWidth: nameWidth }}>
-            {props.title}
-          </Text>
-          <SymbolView name="chevron.right" size={10} weight="bold" tintColorClassName="accent-icon-muted" />
-        </GlassSurface>
-        </Pressable>
+    <GlassSurface
+      chrome="none"
+      style={{
+        position: "absolute",
+        bottom: Math.max(12, insets.bottom),
+        alignSelf: "center",
+        maxWidth: "94%",
+        padding: 7,
+        borderRadius: 26,
+        flexDirection: "row",
+        alignItems: "center",
+      }}
+    >
+      {children}
+    </GlassSurface>
+  );
+}
+function RoomRecords({ env, id, close }: { env: EnvironmentId; id: string; close: () => void }) {
+  const [records, setRecords] = useState<{ date: string; headline: string }[] | null>();
+  const t = useAppsCopy();
+  useEffect(() => {
+    const controller = new AbortController();
+    void postRubato<{ records: { date: string; headline: string }[] }>(
+      env,
+      "/rubato/memory",
+      "companion-memory",
+      { companionId: id },
+      { signal: controller.signal },
+    ).then(
+      (result) => {
+        if (!controller.signal.aborted) setRecords(result.records);
+      },
+      () => {
+        if (!controller.signal.aborted) setRecords(null);
+      },
+    );
+    return () => controller.abort();
+  }, [env, id]);
+  return (
+    <Modal visible presentationStyle="pageSheet" onRequestClose={close}>
+      <View className="flex-1 bg-sheet-solid px-5 pt-10">
+        <View className="flex-row items-center justify-between">
+          <Text className="text-lg font-semibold text-foreground">{t("records")}</Text>
+          <Pressable
+            className="size-11 items-center justify-center"
+            accessibilityRole="button"
+            accessibilityLabel={t("close")}
+            onPress={close}
+          >
+            <SymbolView name="xmark" size={18} tintColorClassName="text-foreground" />
+          </Pressable>
+        </View>
+        <ScrollView>
+          {records?.length ? (
+            records.map((row) => (
+              <View key={row.date} className="py-3">
+                <Text className="text-xs text-foreground-muted">{row.date}</Text>
+                <Text className="text-foreground">{row.headline}</Text>
+              </View>
+            ))
+          ) : (
+            <Text className="text-foreground-muted">
+              {t(records === null ? "offline" : records ? "noRecords" : "loading")}
+            </Text>
+          )}
+        </ScrollView>
       </View>
-    </View>
+    </Modal>
   );
 }
 
@@ -844,6 +875,7 @@ function RoomBody(props: {
   readonly onRetryApps: () => void;
   readonly onOpenApp: (appId: string) => void;
   readonly appsCovered: boolean;
+  readonly rail:boolean;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -1253,7 +1285,7 @@ function RoomBody(props: {
             keyboardShouldPersistTaps="handled"
           />
           </TableParentPanContext>
-          <RoomRail ref={dismissIndex} timeline={timeline} top={headerHeight + 8} bottom={composerHeight + 8} reveal={reveal} />
+          {props.rail&&<RoomRail ref={dismissIndex} timeline={timeline} top={headerHeight + 8} bottom={composerHeight + 8} reveal={reveal} />}
           </RoomHits></RoomViewport>
           {/* Anchor to the keyboard-resized list, not the room's outer padding box. */}
           {awayFromEnd ? (
@@ -1334,168 +1366,135 @@ function OtherRoomFrame({ children }: React.PropsWithChildren) {
 }
 const RoomFrame = Platform.OS === "ios" ? IosRoomFrame : OtherRoomFrame;
 
-type RoomActions = {
-  readonly gutter: number;
-  readonly environmentId: string | undefined;
-  readonly threadId: string | undefined;
-  readonly onWork: () => void;
-  readonly onSearch: () => void;
-  readonly onCall: () => void;
-  readonly callLabel: string;
-  readonly onCustomizeTabs: () => void;
-};
-
-// Android hides the native stack bar. Its placed Toolbar is a no-op.
-function AndroidRoomActions({ environmentId, threadId, onWork, onSearch, onCall, callLabel, onCustomizeTabs }: RoomActions) {
-  const gt = useGT();
-  const appsCopy = useAppsCopy();
+// Keep the native iOS bar for swipe-back. Android supplies its own back button.
+function RoomHeader({
+  title,
+  onProfile,
+  room,
+  select,
+  actions,
+  gutter,
+  below,
+}: {
+  title: string;
+  onProfile: () => void;
+  room: boolean;
+  select: (room: boolean) => void;
+  actions: { title: string; id: string; run: () => void }[];
+  gutter: number;
+  below: number;
+}) {
   const navigation = useNavigation();
-  const theme = useUniwindTheme();
   const sidebar = useSidebarToggle();
+  const gt = useGT();
+  const t = useAppsCopy();
   const leading = navigation.canGoBack() ? null : sidebar;
-  const { headerTop } = useContext(RoomMeasures)!;
-  const button = { width: HEADER_BUTTON, height: HEADER_BUTTON };
-  const hasThread = Boolean(environmentId && threadId);
-  const overflowActions = [
-    ...(hasThread ? [{ id: "search", title: copy.searchRoom, image: "magnifyingglass" }] : []),
-    ...(hasThread ? [{ id: "work", title: gt`Work`, image: "list.bullet" }] : []),
-    ...(hasThread ? [{ id: "tabs", title: appsCopy("customizeTabs"), image: "slider.horizontal.3" }] : []),
-  ];
-  return (
-    <View pointerEvents="box-none" className="absolute flex-row justify-between"
-      style={{ top: headerTop + 6, left: ROOM_SIDE, right: ROOM_SIDE }}>
-      <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2, flexDirection: "row" }}>
-        <Pressable style={button} className="items-center justify-center active:opacity-60"
-          accessibilityRole="button" accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
-          onPress={leading?.onPress ?? (() => navigation.goBack())}>
-          <SymbolView name={leading?.icon ?? "chevron.left"} size={24} tintColorClassName="accent-foreground" />
-        </Pressable>
-      </GlassSurface>
-      <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2, flexDirection: "row" }}>
-        <Pressable style={button} className="items-center justify-center active:opacity-60"
-          accessibilityRole="button" accessibilityLabel={callLabel} onPress={onCall}>
-          <IconPhone size={21} color={theme["--color-foreground"]} />
-        </Pressable>
-        {overflowActions.length > 0 ? (
-          <MenuView
-            actions={overflowActions}
-            onPressAction={({ nativeEvent }) => {
-              if (nativeEvent.event === "search") onSearch();
-              else if (nativeEvent.event === "work") onWork();
-              else if (nativeEvent.event === "tabs") onCustomizeTabs();
-            }}
+  const { headerTop, headerBottom, nameWidth } = useContext(RoomMeasures)!;
+  const back = leading?.onPress ?? (() => navigation.goBack());
+  const name = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${title}, ${copy.profile}`}
+      className="min-h-11 min-w-0 shrink justify-center px-1"
+      onPress={onProfile}
+    >
+      <Text
+        numberOfLines={1}
+        style={{ maxWidth: Math.max(44, nameWidth) }}
+        className="font-t3-bold text-foreground"
+      >
+        {title}
+      </Text>
+    </Pressable>
+  );
+  const toggle = (
+    <View className="flex-row items-center rounded-full bg-secondary">
+      {[false, true].map((v) => (
+        <Pressable
+          key={String(v)}
+          accessibilityRole="button"
+          accessibilityState={{ selected: room === v }}
+          onPress={() => select(v)}
+          className={`min-h-11 min-w-11 items-center justify-center rounded-full px-2 ${v === room ? "bg-grouped-card" : ""}`}
+        >
+          <Text
+            className={`text-sm font-semibold ${v === room ? "text-foreground" : "text-foreground-muted"}`}
           >
-            <Pressable style={button} className="items-center justify-center active:opacity-60"
-              accessibilityRole="button" accessibilityLabel={appsCopy("more")}>
-              <SymbolView name="ellipsis" size={20} tintColor={theme["--color-foreground"]} />
-            </Pressable>
-          </MenuView>
-        ) : null}
-      </GlassSurface>
+            {t(v ? "room" : "tabChat")}
+          </Text>
+        </Pressable>
+      ))}
     </View>
   );
-}
-
-function IosRoomActions({ environmentId, threadId, onWork, onSearch, onCall, callLabel, gutter, onCustomizeTabs }: RoomActions) {
-  const gt = useGT();
-  const appsCopy = useAppsCopy();
-  const navigation = useNavigation();
-  const sidebar = useSidebarToggle();
-  const leading = navigation.canGoBack() ? null : sidebar;
-  const hasThread = Boolean(environmentId && threadId);
-  return (
-    <>
-      {leading || (gutter > 0 && navigation.canGoBack()) ? (
-        <Toolbar placement="left">
-          {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
-          <Toolbar.Button icon={leading?.icon ?? "chevron.left"} accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
-            onPress={leading?.onPress ?? (() => navigation.goBack())} />
-        </Toolbar>
-      ) : null}
-      <Toolbar placement="right">
-        {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
-        {hasThread ? (
-          <Toolbar.Menu icon="ellipsis" accessibilityLabel={appsCopy("more")}>
-            <Toolbar.MenuAction icon="magnifyingglass" onPress={onSearch}>{copy.searchRoom}</Toolbar.MenuAction>
-            <Toolbar.MenuAction icon="list.bullet" onPress={onWork}>{gt`Work`}</Toolbar.MenuAction>
-            <Toolbar.MenuAction icon="slider.horizontal.3" onPress={onCustomizeTabs}>{appsCopy("customizeTabs")}</Toolbar.MenuAction>
-          </Toolbar.Menu>
-        ) : null}
-        <Toolbar.Button accessibilityLabel={callLabel} icon="phone.fill" onPress={onCall} />
-      </Toolbar>
-    </>
-  );
-}
-const RoomActions = Platform.OS === "android" ? AndroidRoomActions : IosRoomActions;
-
-/** Floating Liquid Glass dynamic tab bar anchored right under the room header. */
-function RoomTabStrip(props: {
-  readonly tabs: readonly CompanionTab[];
-  readonly activeTabId: string;
-  readonly apps: readonly CompanionApp[];
-  readonly unseen: boolean;
-  readonly top: number;
-  readonly onSelect: (tabId: string) => void;
-  readonly onCustomize: () => void;
-  readonly onHeight: (height: number) => void;
-}) {
-  const t = useAppsCopy();
-  const theme = useUniwindTheme();
   return (
     <View
       pointerEvents="box-none"
-      style={{ position: "absolute", top: props.top, left: 0, right: 0, alignItems: "center", paddingHorizontal: ROOM_SIDE }}
-      onLayout={(event) => props.onHeight(event.nativeEvent.layout.height + 8)}
+      className="absolute inset-x-0 top-0"
+      style={{ height: headerBottom + below + 24 }}
     >
-      <GlassSurface chrome="none" style={{ borderRadius: 22, padding: 3, maxWidth: "100%" }}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ alignItems: "center", gap: 2 }}
+      <TopEdge height={headerBottom + below} />
+      {Platform.OS === "ios" ? (
+        <>
+          <Toolbar placement="left">
+            {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
+            {leading || gutter > 0 ? (
+              <Toolbar.Button
+                icon={leading?.icon ?? "chevron.left"}
+                accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
+                onPress={back}
+              />
+            ) : null}
+            <Toolbar.Custom>{name}</Toolbar.Custom>
+          </Toolbar>
+          <Toolbar placement="right">
+            {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
+            <Toolbar.Custom>{toggle}</Toolbar.Custom>
+            <Toolbar.Menu icon="ellipsis" accessibilityLabel={t("more")}>
+              {actions.map((action) => (
+                <Toolbar.MenuAction key={action.id} onPress={action.run}>
+                  {action.title}
+                </Toolbar.MenuAction>
+              ))}
+            </Toolbar.Menu>
+          </Toolbar>
+        </>
+      ) : (
+        <View
+          style={{ top: headerTop, left: ROOM_SIDE, right: ROOM_SIDE }}
+          className="absolute flex-row items-center"
         >
-          {props.tabs.map((tab) => {
-            const active = tab.id === props.activeTabId;
-            const matchedApp = tab.kind === "app" ? props.apps.find((a) => a.id === tab.appId) : undefined;
-            const glyph = tab.kind === "app" ? appGlyph(tab.icon ?? matchedApp?.icon) : undefined;
-            const label = displayTabLabel(tab, props.apps, t);
-            const showDot = tab.kind === "apps" && props.unseen && !active;
-            return (
-              <Pressable
-                key={tab.id}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                accessibilityLabel={label}
-                hitSlop={6}
-                onPress={() => props.onSelect(tab.id)}
-                className={active ? "flex-row items-center gap-1.5 bg-card active:opacity-80" : "flex-row items-center gap-1.5 active:opacity-70"}
-                style={{ minHeight: 36, paddingHorizontal: 13, borderRadius: 18 }}
-              >
-                {glyph ? <Text style={{ fontSize: 14 }} accessible={false}>{glyph}</Text> : null}
-                <Text
-                  numberOfLines={1}
-                  className={active ? "text-sm font-semibold text-foreground" : "text-sm font-medium text-foreground-muted"}
-                  style={{ maxWidth: 140 }}
-                >
-                  {label}
-                </Text>
-                {showDot ? (
-                  <View className="bg-primary" style={{ width: 6, height: 6, borderRadius: 3 }} />
-                ) : null}
-              </Pressable>
-            );
-          })}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={t("customizeTabs")}
-            hitSlop={6}
-            onPress={props.onCustomize}
-            className="items-center justify-center active:opacity-60"
-            style={{ minWidth: 36, minHeight: 36, borderRadius: 18 }}
+            accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
+            style={{ width: HEADER_BUTTON, height: HEADER_BUTTON }}
+            className="items-center justify-center"
+            onPress={back}
           >
-            <SymbolView name="plus" size={14} weight="semibold" tintColor={theme["--color-foreground-muted"]} />
+            <SymbolView
+              name={leading?.icon ?? "chevron.left"}
+              size={22}
+              tintColorClassName="text-foreground"
+            />
           </Pressable>
-        </ScrollView>
-      </GlassSurface>
+          {name}
+          <View className="flex-1" />
+          {toggle}
+          <MenuView
+            actions={actions.map(({ id, title }) => ({ id, title }))}
+            onPressAction={({ nativeEvent }) =>
+              actions.find((a) => a.id === nativeEvent.event)?.run()
+            }
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("more")}
+              className="size-11 items-center justify-center"
+            >
+              <SymbolView name="ellipsis" size={21} tintColorClassName="text-foreground" />
+            </Pressable>
+          </MenuView>
+        </View>
+      )}
     </View>
   );
 }
@@ -1507,17 +1506,35 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
   const [timeWidth, setTimeWidth] = useState(0);
   const column = mobileColumn("conversation", paneWidth || width, insets);
   // UIKit's screen inset counts its own stack bar; only the transparent bar overlays the room.
-  const top = Platform.OS === "android" ? insets.top
-    : NATIVE_LIQUID_GLASS_SUPPORTED ? initialWindowMetrics?.insets.top ?? insets.top : 0;
-  const measures = useMemo(() => ({
-    ...roomLayout(column.width, fontScale, top, Platform.OS === "android"),
-    revealWidth: timeRevealWidth(fontScale, timeWidth),
-  }), [column.width, fontScale, top, timeWidth]);
+  const top =
+    Platform.OS === "android"
+      ? insets.top
+      : NATIVE_LIQUID_GLASS_SUPPORTED
+        ? (initialWindowMetrics?.insets.top ?? insets.top)
+        : 0;
+  const measures = useMemo(
+    () => ({
+      ...roomLayout(column.width, fontScale, top, Platform.OS === "android"),
+      revealWidth: timeRevealWidth(fontScale, timeWidth),
+    }),
+    [column.width, fontScale, top, timeWidth],
+  );
   return (
-    <View className="flex-1 bg-screen" onLayout={event => setPaneWidth(event.nativeEvent.layout.width)}
-      style={{ paddingLeft: column.left, paddingRight: column.right }}>
-      <Text accessible={false} importantForAccessibility="no" pointerEvents="none" className="absolute opacity-0 tabular-nums"
-        style={rowTimeStyle} onLayout={event => setTimeWidth(event.nativeEvent.layout.width)}>{timeSample}</Text>
+    <View
+      className="flex-1 bg-screen"
+      onLayout={(event) => setPaneWidth(event.nativeEvent.layout.width)}
+      style={{ paddingLeft: column.left, paddingRight: column.right }}
+    >
+      <Text
+        accessible={false}
+        importantForAccessibility="no"
+        pointerEvents="none"
+        className="absolute opacity-0 tabular-nums"
+        style={rowTimeStyle}
+        onLayout={(event) => setTimeWidth(event.nativeEvent.layout.width)}
+      >
+        {timeSample}
+      </Text>
       <RoomMeasures value={measures}>
         <RoomContent gutter={column.gutter} paneWidth={column.width} />
       </RoomMeasures>
@@ -1528,9 +1545,8 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
 function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: number }) {
   const measures = useContext(RoomMeasures)!;
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
-  const theme = useUniwindTheme();
   const appsCopy = useAppsCopy();
+  const gt = useGT();
   const route = useRoute<RouteProp<Record<string, CompanionRoomParams>>>();
   const navigation = useNavigation();
   const focused = useIsFocused();
@@ -1541,22 +1557,26 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
   useEffect(() => {
     if (!companion?.threadId) return;
     if (companion.threadId === threadId && companion.environmentId === environmentId) return;
-    navigation.setParams({ environmentId: companion.environmentId, threadId: companion.threadId } as never);
+    navigation.setParams({
+      environmentId: companion.environmentId,
+      threadId: companion.threadId,
+    } as never);
   }, [companion?.threadId, companion?.environmentId, threadId, environmentId, navigation]);
   const title = companion?.title ?? companionId;
   const openProfile = useCallback(() => {
     const env = companion?.environmentId ?? environmentId;
     if (!env) return;
-    navigation.dispatch(CommonActions.navigate("CompanionProfile", { companionId, environmentId: env }));
+    navigation.dispatch(
+      CommonActions.navigate("CompanionProfile", { companionId, environmentId: env }),
+    );
   }, [navigation, companion?.environmentId, environmentId, companionId]);
   const { onboarding } = companionWelcome(companionId, companion?.onboarding);
   const [chipsHeight, setChipsHeight] = useState(0);
-  const [tabBarHeight, setTabBarHeight] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [tabsEditorOpen, setTabsEditorOpen] = useState(false);
-  const [activeTabId, setActiveTabId] = useState("chat");
-  const userPickedTabRef = useRef(false);
-  const appliedDefaultForKeyRef = useRef<string | null>(null);
+  const [view, setView] = useState<boolean>();
+  const [rail, setRail] = useState(true);
+  const [records, setRecords] = useState(false);
+  const [art, setArt] = useState(false);
   const [openAppId, setOpenAppId] = useState<string | null>(null);
   const miniApps = useRoomApps(
     environmentId ? (environmentId as EnvironmentId) : null,
@@ -1565,76 +1585,46 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
   );
   const roomKey = environmentId ? `${environmentId}:${companionId}` : null;
   useEffect(() => {
-    userPickedTabRef.current = false;
-    appliedDefaultForKeyRef.current = null;
-    setActiveTabId("chat");
+    setView(undefined);
     setOpenAppId(null);
-    setTabsEditorOpen(false);
+    setRecords(false);
+    setArt(false);
   }, [roomKey]);
+  const { layout } = miniApps;
   useEffect(() => {
-    if (!roomKey || !miniApps.loaded) return;
-    if (appliedDefaultForKeyRef.current === roomKey) return;
-    appliedDefaultForKeyRef.current = roomKey;
-    if (!userPickedTabRef.current) setActiveTabId(miniApps.defaultTab);
-  }, [roomKey, miniApps.loaded, miniApps.defaultTab]);
-  const activeTab = useMemo(
-    () => miniApps.tabs.find((tab) => tab.id === activeTabId)
-      ?? miniApps.tabs.find((tab) => tab.kind === "chat")
-      ?? miniApps.tabs[0]!,
-    [miniApps.tabs, activeTabId],
-  );
-  const chatTabId = useMemo(
-    () => miniApps.tabs.find((tab) => tab.kind === "chat")?.id ?? "chat",
-    [miniApps.tabs],
-  );
-  useEffect(() => {
-    if (activeTab.kind === "apps") miniApps.markSeen();
-  }, [activeTab.kind, miniApps.markSeen]);
-  const selectTab = useCallback((tabId: string) => {
+    if (layout) setView((prev) => prev ?? layout.defaultView === "room");
+  }, [layout]);
+  const inRoom = view ?? layout?.defaultView === "room";
+  const select = useCallback((room: boolean) => {
     Keyboard.dismiss();
-    userPickedTabRef.current = true;
-    setActiveTabId(tabId);
+    setSearchOpen(false);
+    setView(room);
   }, []);
-  const openApp = miniApps.apps.find(app => app.id === openAppId);
-  const openTool = useCallback((appId: string) => {
+  const openTool = useCallback((id: string) => {
     Keyboard.dismiss();
-    miniApps.markSeen();
-    setOpenAppId(appId);
-  }, [miniApps.markSeen]);
-  const openFromGrid = useCallback((appId: string) => {
-    const existingTab = miniApps.tabs.find((tab) => tab.kind === "app" && tab.appId === appId);
-    if (existingTab) {
-      selectTab(existingTab.id);
-      return;
-    }
-    openTool(appId);
-  }, [miniApps.tabs, selectTab, openTool]);
-  const openAppFromSdk = useCallback((params: CompanionAppOpenParams) => {
-    const found = miniApps.apps.find((item) => item.id === params.appId);
-    if (!found) return false;
-    if (params.mode === "tab") {
-      const existingTab = miniApps.tabs.find((tab) => tab.kind === "app" && tab.appId === found.id);
-      if (existingTab) {
-        setOpenAppId(null);
-        selectTab(existingTab.id);
-        return true;
-      }
-    }
-    openTool(found.id);
-    return true;
-  }, [miniApps.apps, miniApps.tabs, selectTab, openTool]);
-  const handleTweak = useCallback((draftText: string) => {
-    if (!environmentId) return;
-    selectTab(chatTabId);
-    requestRoomComposer(environmentId, companionId, draftText);
-  }, [environmentId, companionId, selectTab, chatTabId]);
-  const showTabStrip = Boolean(environmentId && threadId);
-  const topInset = (onboarding ? chipsHeight : 0) + (showTabStrip ? tabBarHeight : 0);
-  // The stack's bar stays, transparent and without a title: its back button and swipe back are
-  // iOS's own. The face and name are drawn over it (RoomHeader).
+    setOpenAppId(id);
+  }, []);
+  const openApp = miniApps.apps.find((a) => a.id === openAppId);
+  const custom = miniApps.apps.find((a) => a.id === layout?.shellAppId);
+  const openAppFromSdk = useCallback(
+    ({ appId }: CompanionAppOpenParams) => {
+      if (!miniApps.apps.some((a) => a.id === appId)) return false;
+      openTool(appId);
+      return true;
+    },
+    [miniApps.apps, openTool],
+  );
+  const handleTweak = useCallback(
+    (draftText: string) => {
+      if (!environmentId) return;
+      select(false);
+      requestRoomComposer(environmentId, companionId, draftText);
+    },
+    [environmentId, companionId, select],
+  );
+  const topInset = onboarding && !inRoom ? chipsHeight : 0;
   const options = useMemo(
     () => ({
-      // No title in the bar: the name stands in its pill under the face.
       title: "",
       // setOptions merges across split-view resizes: explicitly restore the native Back button.
       headerBackVisible: gutter === 0,
@@ -1653,64 +1643,45 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
     }
     void callActions.dial(environmentId as EnvironmentId, companionId, title);
   }, [callable, environmentId, companionId, title]);
+  const viewer = {
+    companionId,
+    environmentId: environmentId as EnvironmentId,
+    onOpenApp: openAppFromSdk,
+    onRoomChanged: miniApps.refresh,
+    onClose: () => setOpenAppId(null),
+    onTweak: handleTweak,
+    onPin: (app: CompanionApp, pinned: boolean) => miniApps.pin(app.id, pinned),
+    onStop: (app: CompanionApp) => miniApps.stop(app.id),
+    onRestart: (app: CompanionApp) => miniApps.restart(app.id),
+    onRemove: (app: CompanionApp) => miniApps.remove(app.id),
+  };
+  const undo = (reset: boolean) =>
+    void miniApps
+      .change("undo_shell", { reset })
+      .catch(() => Alert.alert(appsCopy("updateFailed")));
   return (
     <RoomFrame>
       <NativeStackScreenOptions options={options} optionsVersion={[title, gutter]} />
       {environmentId && threadId ? (
-        activeTab.kind === "apps" ? (
-          <RoomAppsGrid
-            apps={miniApps.apps}
-            tabs={miniApps.tabs}
-            defaultTab={miniApps.defaultTab}
-            loaded={miniApps.loaded}
-            failed={miniApps.failed}
-            seenIds={miniApps.seenIds}
-            topInset={measures.headerBottom + topInset}
-            bottomInset={insets.bottom}
-            onOpen={openFromGrid}
-            onSaveTabs={miniApps.setTabs}
-            onPin={(app, pinned) => miniApps.pin(app.id, pinned)}
-            onStop={(app) => miniApps.stop(app.id)}
-            onRestart={(app) => miniApps.restart(app.id)}
-            onRemove={(app) => miniApps.remove(app.id)}
-            onRetry={miniApps.refresh}
-          />
-        ) : activeTab.kind === "app" ? (
-          (() => {
-            const tabApp = miniApps.apps.find((item) => item.id === activeTab.appId);
-            if (!tabApp) {
-              return (
-                <View className="flex-1 items-center justify-center bg-screen px-6" style={{ paddingTop: measures.headerBottom + topInset }}>
-                  <Text className="text-center text-sm text-foreground-muted">
-                    {appsCopy(miniApps.loaded ? "missing" : "loading")}
-                  </Text>
-                </View>
-              );
-            }
-            return (
-              <RoomAppViewer
-                key={`${environmentId}:${companionId}:tab:${tabApp.id}`}
-                presentation="inline"
-                environmentId={environmentId as EnvironmentId}
-                companionId={companionId}
-                app={tabApp}
-                topInset={measures.headerBottom + topInset}
-                bottomInset={insets.bottom}
-                tabs={miniApps.tabs}
-                defaultTab={miniApps.defaultTab}
-                onSaveTabs={miniApps.setTabs}
-                onOpenApp={openAppFromSdk}
-                onTabsChanged={miniApps.refresh}
-                onExpandFullscreen={() => setOpenAppId(tabApp.id)}
-                onClose={() => selectTab(chatTabId)}
-                onTweak={handleTweak}
-                onPin={(app, pinned) => miniApps.pin(app.id, pinned)}
-                onStop={(app) => miniApps.stop(app.id)}
-                onRestart={(app) => miniApps.restart(app.id)}
-                onRemove={(app) => miniApps.remove(app.id)}
-              />
-            );
-          })()
+        inRoom ? (
+          custom ? (
+            <RoomAppViewer
+              {...viewer}
+              key={`${roomKey}:shell:${custom.id}`}
+              presentation="inline"
+              app={custom}
+              topInset={measures.headerBottom}
+              bottomInset={insets.bottom}
+            />
+          ) : (
+            <RoomAppsGrid
+              Dock={RoomDock}
+              shell={miniApps}
+              onOpen={openTool}
+              onChat={() => select(false)}
+              top={measures.headerBottom}
+            />
+          )
         ) : (
           <RoomBody
             key={`${environmentId}:${threadId}`}
@@ -1719,13 +1690,15 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
             environmentId={environmentId as EnvironmentId}
             threadId={threadId as ThreadId}
             topInset={topInset}
-            searchOpen={searchOpen} closeSearch={() => setSearchOpen(false)}
+            searchOpen={searchOpen}
+            closeSearch={() => setSearchOpen(false)}
             apps={miniApps.apps.length > 0 ? miniApps.apps : EMPTY_APPS}
             appsLoaded={miniApps.loaded}
             appsFailed={miniApps.failed}
             onRetryApps={miniApps.refresh}
             onOpenApp={openTool}
-            appsCovered={tabsEditorOpen || !!openApp}
+            rail={rail || searchOpen}
+            appsCovered={!!openApp || records || art}
           />
         )
       ) : onboarding ? (
@@ -1738,8 +1711,77 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
       ) : (
         <LoadingScreen message={copy.roomLoading} />
       )}
-      <RoomHeader companion={companion} title={title} onProfile={openProfile} below={topInset} />
-      {onboarding ? (
+      <RoomHeader
+        title={title}
+        onProfile={openProfile}
+        room={inRoom}
+        select={select}
+        gutter={gutter}
+        below={topInset}
+        actions={[
+          {
+            id: "search",
+            title: copy.searchRoom,
+            run: () => {
+              select(false);
+              setSearchOpen(true);
+            },
+          },
+          {
+            id: "work",
+            title: gt`Work`,
+            run: () => {
+              if (environmentId && threadId) {
+                Keyboard.dismiss();
+                navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }));
+              }
+            },
+          },
+          {
+            id: "timeline",
+            title: appsCopy("timeline"),
+            run: () => {
+              select(false);
+              setRail((show) => !show);
+            },
+          },
+          { id: "art", title: appsCopy("art"), run: () => setArt(true) },
+          { id: "records", title: appsCopy("records"), run: () => setRecords(true) },
+          { id: "call", title: callable?.ready ? copy.call : copy.cannotCall, run: call },
+          ...(layout?.canUndo
+            ? [{ id: "undo", title: appsCopy("undo"), run: () => undo(false) }]
+            : []),
+          ...(layout?.shellAppId
+            ? [{ id: "reset", title: appsCopy("reset"), run: () => undo(true) }]
+            : []),
+        ]}
+      />
+      {art && (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setArt(false)}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={appsCopy("close")}
+            className="flex-1 items-center justify-center bg-sheet-solid"
+            onPress={() => setArt(false)}
+          >
+            <CompanionAvatar
+              title={title}
+              art={companion?.art ?? null}
+              companionId={companionId}
+              size={Math.min(260, measures.nameWidth)}
+            />
+            <Text className="mt-4 text-foreground">{appsCopy("close")}</Text>
+          </Pressable>
+        </Modal>
+      )}
+      {records && environmentId && (
+        <RoomRecords
+          env={environmentId as EnvironmentId}
+          id={companionId}
+          close={() => setRecords(false)}
+        />
+      )}
+      {onboarding && !inRoom ? (
         <View
           style={{ position: "absolute", top: measures.headerBottom, left: 0, right: 0 }}
           onLayout={(event) => setChipsHeight(event.nativeEvent.layout.height)}
@@ -1747,88 +1789,18 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
           <OnboardingChips onboarding={onboarding} />
         </View>
       ) : null}
-      {showTabStrip ? (
-        <RoomTabStrip
-          tabs={miniApps.tabs}
-          activeTabId={activeTab.id}
-          apps={miniApps.apps}
-          unseen={miniApps.unseen}
-          top={measures.headerBottom + (onboarding ? chipsHeight : 0) + 4}
-          onSelect={selectTab}
-          onCustomize={() => { Keyboard.dismiss(); setTabsEditorOpen(true); }}
-          onHeight={setTabBarHeight}
-        />
-      ) : null}
-      <RoomActions environmentId={environmentId} threadId={threadId} gutter={gutter}
-        onSearch={() => { selectTab(chatTabId); setSearchOpen(true); }}
-        callLabel={callable?.ready ? copy.call : copy.cannotCall} onCall={call}
-        onCustomizeTabs={() => { Keyboard.dismiss(); setTabsEditorOpen(true); }}
-        onWork={() => {
-          if (!environmentId || !threadId) return;
-          Keyboard.dismiss();
-          navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }));
-        }}
-      />
-      {tabsEditorOpen ? (
-        <Modal transparent visible animationType="fade" onRequestClose={() => setTabsEditorOpen(false)}>
-          <View
-            className="flex-1 justify-end"
-            style={{
-              paddingHorizontal: Math.max(10, insets.left, insets.right),
-              paddingBottom: Math.max(10, insets.bottom),
-            }}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={copy.close}
-              style={StyleSheet.absoluteFill}
-              onPress={() => setTabsEditorOpen(false)}
-            />
-            <GlassSurface
-              chrome="none"
-              style={{
-                maxHeight: windowHeight - insets.top - Math.max(10, insets.bottom) - 10,
-                borderRadius: 28,
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: theme["--color-border"],
-                backgroundColor: theme["--color-glass-surface"],
-                paddingHorizontal: 20,
-                paddingVertical: 12,
-              }}
-            >
-              <RoomTabsEditorContent
-                apps={miniApps.apps}
-                tabs={miniApps.tabs}
-                defaultTab={miniApps.defaultTab}
-                maxListHeight={Math.max(240, windowHeight * 0.5)}
-                onSaveTabs={miniApps.setTabs}
-                onSelectTab={selectTab}
-                onClose={() => setTabsEditorOpen(false)}
-              />
-            </GlassSurface>
-          </View>
-        </Modal>
-      ) : null}
-      {openApp && environmentId ? (
+      {openApp && environmentId && (
         <RoomAppViewer
-          key={`${environmentId}:${companionId}:${openApp.id}`}
-          presentation="modal"
-          environmentId={environmentId as EnvironmentId}
-          companionId={companionId}
+          {...viewer}
           app={openApp}
-          tabs={miniApps.tabs}
-          defaultTab={miniApps.defaultTab}
-          onSaveTabs={miniApps.setTabs}
-          onOpenApp={openAppFromSdk}
-          onTabsChanged={miniApps.refresh}
-          onClose={() => setOpenAppId(null)}
-          onTweak={handleTweak}
-          onPin={(app, pinned) => miniApps.pin(app.id, pinned)}
-          onStop={(app) => miniApps.stop(app.id)}
-          onRestart={(app) => miniApps.restart(app.id)}
-          onRemove={(app) => miniApps.remove(app.id)}
+          key={`${roomKey}:${openApp.id}`}
+          docked={layout?.dock.includes(openApp.id) ?? false}
+          onShell={async () => {
+            await miniApps.change("set_room", { shellAppId: openApp.id });
+            select(true);
+          }}
         />
-      ) : null}
+      )}
     </RoomFrame>
   );
 }

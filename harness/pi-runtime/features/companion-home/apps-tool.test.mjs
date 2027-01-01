@@ -93,9 +93,16 @@ test("the staged tool sends authenticated app actions in all four session paths"
       for (const action of COMPANION_APP_ACTIONS) {
         const fields = {
           action,
-          ...(action === "list" || action === "set_tabs" ? {} : { appId: "map" }),
+          ...(action === "list" || action === "set_tabs" || action === "set_room" || action === "undo_shell" ? {} : { appId: "map" }),
           ...(action === "pin" ? { pinned: false } : {}),
           ...(action === "logs" ? { tail: 25 } : {}),
+          ...(action === "set_room" ? {
+            dock: ["map"],
+            items: [{ id: "w-map", kind: "widget", appId: "map", x: 0, y: 0, w: 6, h: 4, title: "Map" }],
+            shellAppId: "map",
+            defaultView: "room",
+          } : {}),
+          ...(action === "undo_shell" ? { reset: true } : {}),
           ...(action === "set_tabs" ? {
             tabs: [
               { id: "chat", kind: "chat", label: "Chat" },
@@ -118,8 +125,12 @@ test("the staged tool sends authenticated app actions in all four session paths"
       }
       const denied = /App not found/;
       if (route === "native") {
+        const clearShell = JSON.parse((await call({ action: "set_room", ...(role === "companion" ? {} : { companionId }), shellAppId: "" })).content[0].text);
+        assert.equal(clearShell.receipt.shellAppId, null);
         await assert.rejects(call({ action: "get", appId: "missing" }), denied);
         await assert.rejects(call({ action: "set_tabs" }), /set_tabs requires/);
+        await assert.rejects(call({ action: "set_room" }), /set_room requires/);
+        await assert.rejects(call({ action: "set_room", shellAppId: "../bad" }), /shellAppId/);
         if (role === "companion") await assert.rejects(call({ action: "list", companionId: "another" }), /only its own/);
       } else {
         const result = await call({ action: "get", appId: "missing" });
@@ -127,6 +138,8 @@ test("the staged tool sends authenticated app actions in all four session paths"
         assert.match(result.content[0].text, denied);
         const badTabs = await call({ action: "set_tabs" });
         assert.equal(badTabs.isError, true);
+        const badRoom = await call({ action: "set_room" });
+        assert.equal(badRoom.isError, true);
         if (role === "companion") assert.equal((await call({ action: "list", companionId: "another" })).isError, true);
       }
     });

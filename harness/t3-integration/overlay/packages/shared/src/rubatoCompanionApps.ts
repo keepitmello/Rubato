@@ -24,13 +24,55 @@ export interface CompanionTab {
   readonly icon?: string;
 }
 
+export type CompanionRoomItemKind = "app" | "widget";
+export type CompanionRoomView = "chat" | "room";
+
+export interface CompanionRoomItem {
+  readonly id: string;
+  readonly kind: "app" | "widget";
+  readonly appId: string;
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  readonly title?: string;
+}
+
+export interface CompanionRoomState {
+  readonly dock: readonly string[];
+  readonly items: readonly CompanionRoomItem[];
+  readonly shellAppId: string | null;
+  readonly defaultView: "chat" | "room";
+  readonly canUndo: boolean;
+}
+
+export interface CompanionRoomPatch {
+  readonly dock?: readonly string[] | null;
+  readonly items?: readonly CompanionRoomItem[] | null;
+  readonly shellAppId?: string | null;
+  readonly defaultView?: "chat" | "room" | null;
+}
+
+export interface CompanionRoomResult {
+  readonly room: CompanionRoomState;
+}
+
+export interface CompanionAppUrlResult {
+  readonly app: CompanionApp;
+  readonly url: string;
+  readonly path?: string;
+}
+
 export interface CompanionTabsResult {
   readonly tabs: CompanionTab[];
   readonly defaultTab: string;
 }
 
-export interface CompanionAppsListResult extends CompanionTabsResult {
+export interface CompanionAppsListResult {
   readonly apps: CompanionApp[];
+  readonly room: CompanionRoomState;
+  readonly tabs?: CompanionTab[];
+  readonly defaultTab?: string;
 }
 
 export interface CompanionAppOpenParams {

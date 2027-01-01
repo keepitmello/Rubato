@@ -25,12 +25,12 @@ export const ROOM_RIGHT = RAIL_WIDTH + 8;
 export const COMPOSER_HEIGHT = 39;
 export const COMPOSER_SIDE = 28;
 export const COMPOSER_SIDE_TYPING = 16;
-/** The header: glass buttons, the face, and the name's pill under it. */
+/** The header: navigation, name, switch and overflow. */
 export const HEADER_BUTTON = 44;
-export const HEADER_AVATAR = 59;
+
 export const HEADER_NAME_HEIGHT = 31;
 /** From the top safe edge to the bottom of the name's pill. */
-export const HEADER_DEPTH = 86;
+export const HEADER_DEPTH = 58;
 
 /** Width is the room's own safe frame, not necessarily the whole window. */
 export function roomLayout(width: number, fontScale: number, top: number, android: boolean) {
@@ -42,7 +42,7 @@ export function roomLayout(width: number, fontScale: number, top: number, androi
     headerTop,
     nameHeight,
     headerBottom: headerTop + HEADER_DEPTH + nameHeight - HEADER_NAME_HEIGHT + (android ? 1 : 0),
-    nameWidth: Math.max(0, Math.min(220, width - 2 * ROOM_SIDE - 39)),
+    nameWidth: Math.max(0, Math.min(220, width - 2 * ROOM_SIDE - 4 * HEADER_BUTTON - 12)),
     bubbleWidth,
     // A table needs stable constraints even when its contents switch to cards.
     blockWidth: Math.min(maxBubble, 600),

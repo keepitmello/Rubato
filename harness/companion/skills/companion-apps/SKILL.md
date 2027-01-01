@@ -1,11 +1,11 @@
 ---
 name: companion-apps
-description: "When the user wants a persistent visual window, custom dashboard, or tailored room tabs, build or evolve mini-apps and customize the companion tab shell. Includes app files, hosting, Host SDK, room tabs, and launch cards."
+description: "When the user wants a persistent visual window, live dashboard widget, or tailored personal OS space, build or evolve mini-apps and shape the companion Room OS (Dock, widget grid, or custom OS shell). Includes app files, hosting, shared design kit, Host SDK, Room layout, undo rollback, and launch cards."
 ---
 
 # Mini-apps
 
-Listen for recurring needs, habits, or home records that want a real interactive window instead of chat text. A map for today's decision fits a `present` card; a map they keep adding places to, a diary viewer over their home records, or a personal tracker wants a mini-app, even if they never say "mini-app" or "header". Check `companion_apps` with `action: "list"` first so a new request can extend an existing mini-app. Connect mini-apps to existing home records (diaries, notes, maps under `memory/` or `notes/`) when they belong together, iterate quickly whenever they ask for tweaks, and talk about the outcome in their words rather than launcher jargon.
+Listen for recurring needs, habits, or home records that want a real interactive window or live Room widget instead of chat text. A map for today's decision fits a `present` card; a map they keep adding places to, a diary viewer over their home records, or a personal dashboard wants a mini-app, even if they never say "mini-app" or "Room". Check `companion_apps` with `action: "list"` first so a new request can extend an existing mini-app. Connect mini-apps to existing home records (diaries, notes, maps under `memory/` or `notes/`) when they belong together, iterate quickly whenever they ask for tweaks, and talk about the outcome in their words rather than launcher jargon.
 
 ## Build in my home
 
@@ -29,11 +29,13 @@ For substantial coding, builds, or backends, delegate to a lead with the absolut
 
 Use relative asset, API, and WebSocket paths under the launch URL so the proxy reaches this computer cleanly from both desktop and phone. Browser storage (`localStorage`, `IndexedDB`) works freely in local mini-apps; store durable cross-device state in `data/` or a backend.
 
-## Optional Host SDK
+## Shared design kit and Host SDK
 
-Load `<script src="/rubato/companion-apps/_sdk.js"></script>` for `RubatoApp.request(method, params)` (returns a promise) and `RubatoApp.onTheme(callback)` (returns an unsubscribe function). An app with its own backend can skip the SDK entirely.
+Include `<link rel="stylesheet" href="/rubato/companion-apps/_kit.css">` and `<script src="/rubato/companion-apps/_sdk.js"></script>` so mini-apps, widgets, and custom OS shells match Rubato's active palette automatically across light and dark modes.
 
-- `theme` returns `{ mode, palette, locale, colors }`; `onTheme` fires immediately and on palette or language changes.
+- `_kit.css` reads Rubato's 18-palette CSS variables (auto-synced by `_sdk.js`, with Ocean Light and Nocturne Dark defaults) and provides `.r-card`, `.r-widget`, `.r-btn`, `.r-btn-primary`, `.r-input`, `.r-badge`, `.r-header`, `.r-stack`, `.r-row`, and `.r-glass`.
+- `RubatoApp.request(method, params)` returns a promise; `RubatoApp.onTheme(callback)` fires immediately and on palette or language changes and returns an unsubscribe function. An app with its own backend can skip the SDK entirely.
+- `theme` returns `{ mode, palette, locale, colors }`.
 - `data`, `home`, and `memory` each expose `.read`, `.write`, `.list`, and `.delete`:
   - `read`: `{ path, encoding? }` returns UTF-8 text (or base64 string when `encoding: "base64"`).
   - `write`: `{ path, text, encoding? }` (or `{ path, data, encoding: "base64" }`) writes atomically.
@@ -41,23 +43,26 @@ Load `<script src="/rubato/companion-apps/_sdk.js"></script>` for `RubatoApp.req
   - `delete`: `{ path, recursive? }` removes a file or directory inside that area.
 - `message` sends `{ text }` to the companion. `share`, `clipboard`, and `notify` take `{ text, title?, url? }`.
 - `schedule.list` reads this companion's scheduled tasks; `schedule.create` takes `{ name, prompt, schedule }`; `schedule.update` takes `{ taskId, patch }`; `schedule.toggle` takes `{ taskId, enabled? }`; `schedule.delete` takes `{ taskId }`.
-- `apps.list` returns `{ apps, tabs, defaultTab }` so a custom desktop, dashboard, or launcher mini-app can render live app lists and icons dynamically.
-- `apps.open` takes `{ appId, mode?: "split" | "tab" | "fullscreen" }` and is handled directly by the host UI (web and mobile) to launch another mini-app from a custom dashboard or launcher.
-- `tabs.list` returns `{ tabs, defaultTab }`; `tabs.set` takes `{ tabs?, defaultTab? }` (pass `tabs: null` to reset to defaults) so a custom dashboard can also manage room tabs.
+- `RubatoApp.apps.list()` returns `{ apps, room }` so widgets and custom OS shells can render live app lists, icons, and layout state.
+- `RubatoApp.apps.open(appId, opts?)` asks the host UI to open another mini-app (`opts` may pass `{ mode: "split" | "tab" | "fullscreen" }`).
+- `RubatoApp.apps.url(appId)` starts a `server` app if needed and returns `{ app, url, path }` with a fresh scoped one-use ticket URL so widgets and custom OS shells can embed any mini-app directly in an `<iframe>`.
+- `RubatoApp.room.get()` returns `{ dock, items, shellAppId, defaultView, canUndo }`; `RubatoApp.room.set(patch)` updates any subset and records an undo snapshot; `RubatoApp.room.undo(opts?)` rolls back the previous snapshot (or passes `{ reset: true }` to restore the default starter OS).
 
-## Room tabs and custom dashboards
+## Room OS space (Dock, widgets, and custom OS shells)
 
-The companion room's top tab bar is configurable rather than fixed. `list` returns `{ apps, tabs, defaultTab }`. By default, `tabs` holds `Chat` (`id: "chat"`, `kind: "chat"`) plus `Mini apps` (`id: "apps"`, `kind: "apps"`) once at least one app exists, with `defaultTab: "chat"`.
+Each companion has one personal Room OS space beside Chat. `list` returns `{ apps, room }`, where `room` holds `{ dock, items, shellAppId, defaultView, canUndo }`. When uncustomized, `dock` auto-seeds with up to 4 pinned or recent apps, `items` places installed apps in a clean grid, `shellAppId` is `null` (the default starter OS), and `defaultView` is `"chat"`.
 
-Call `companion_apps` with `action: "set_tabs"` to reshape the tab bar with `tabs` and optional `defaultTab`. Each tab has `{ id, kind: "chat" | "apps" | "app", label, appId?, icon? }`:
+Keep everyday layout changes in Room state via `set_room` rather than rewriting the OS shell:
 
-- Keep `id: "chat"` (`kind: "chat"`) in `tabs`; its position, `label`, and `icon` are up to the user.
-- Pin any mini-app directly as a top-level tab with `kind: "app"` and its `appId` slug, and keep or drop the `kind: "apps"` shelf tab as desired.
-- Build a custom desktop, launcher, or dashboard mini-app (using `apps.list` and `apps.open`), mount it as a `kind: "app"` tab, and set `defaultTab` to its tab `id` when the user wants it as their default landing screen.
-- Removing an app with `remove` automatically prunes any `kind: "app"` tab pointing to it and resets `defaultTab` to `"chat"` if it pointed there.
+- Pin or reorder Dock apps with `dock: ["places", "diary"]`.
+- Place app icons (`kind: "app"`) or live embedded widgets and dashboards (`kind: "widget"`) on the 12-column Room grid with `items: [{ id, kind, appId, x, y, w, h, title? }]`.
+- Switch the default landing view with `defaultView: "chat"` or `"room"`.
+- When the user asks to replace or redesign the OS shell itself, build a dedicated mini-app using `_kit.css`, `RubatoApp.apps.list()`, `RubatoApp.apps.url(appId)`, `RubatoApp.apps.open(appId)`, and `RubatoApp.room.*`, validate it first, then mount it with `set_room` and `shellAppId: "<slug>"`.
+- Every layout or `shellAppId` change pushes a rollback snapshot (up to 10). Call `undo_shell` to step back to the previous snapshot, or `undo_shell` with `reset: true` to return immediately to the default starter OS (`shellAppId: null`).
+- `remove` archives the app and prunes it from `dock`, `items`, `shellAppId`, and legacy tabs (`set_tabs` remains available only for older tab-based views).
 
 ## Verify and hand over
 
-Call `companion_apps` with `action`, `appId` (except for `list` and `set_tabs`), and `companionId` when targeting another room as a lead. Use `get` for current details, `validate` to check the manifest, `start` to boot a server, `logs` (with optional `tail`) to inspect output, `restart` after server edits, and `stop` to shut it down. `open` returns a one-use test `url` (and relative `path`) for verification; never paste temporary launch URLs into chat.
+Call `companion_apps` with `action`, `appId` (except for `list`, `set_room`, `undo_shell`, and `set_tabs`), and `companionId` when targeting another room as a lead. Use `get` for current details, `validate` to check the manifest, `start` to boot a server, `logs` (with optional `tail`) to inspect output, `restart` after server edits, and `stop` to shut it down. `open` returns a one-use test `url` (and relative `path`) for verification; never paste temporary launch URLs into chat.
 
 Verify real interaction and persisted state across reopenings at phone and desktop widths. Then call `launch` to post an Open card in the room and pair it with a short `reply` about what works. Use `pin` with `pinned: true` or `false` to change placement. Confirm before `remove` archives a mini-app or before any destructive change to personal data.
