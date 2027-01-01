@@ -24,7 +24,7 @@ export function resolveCompanionHostEnvironmentId(
   if (!trimmed || trimmed === "local" || (primaryEnvironmentId !== null && trimmed === primaryEnvironmentId)) {
     return primaryEnvironmentId;
   }
-  const connected = connectedEnvironmentIds instanceof Set
+  const connected = "has" in connectedEnvironmentIds
     ? connectedEnvironmentIds.has(trimmed)
     : connectedEnvironmentIds.includes(trimmed);
   return connected ? trimmed : null;

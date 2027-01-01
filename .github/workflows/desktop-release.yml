@@ -108,6 +108,8 @@ jobs:
         shell: bash
         run: |
           node --test scripts/stage-release-assets.test.mjs
+          node --test scripts/t3-typecheck-gate.test.mjs
+          node --test scripts/t3-web-smoke.test.mjs
           node --test harness/t3-integration/test/apply.test.mjs
           node --test harness/companion/test/media-retain.test.mjs \
             harness/companion/test/settlement.test.mjs \
@@ -191,14 +193,19 @@ jobs:
         with:
           version: '12.14.0'
 
-      - name: Full web + server build gate (catches export/import/compile failures before platform builds)
+      - name: Full web + server typecheck, build & boot smoke gate
         shell: bash
         run: |
           T3_DIR="${RUNNER_TEMP}/t3-preflight"
           node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
           pnpm --dir "${T3_DIR}" install --frozen-lockfile
+          node scripts/t3-typecheck-gate.mjs --t3 "${T3_DIR}"
           (cd "${T3_DIR}" && ./node_modules/.bin/vp run --filter t3 build)
-          echo "Preflight full web + server build passed."
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            pnpm --dir "${T3_DIR}/apps/web" exec playwright install chromium
+          fi
+          node scripts/t3-web-smoke.mjs --t3 "${T3_DIR}"
+          echo "Preflight typecheck, web+server build, and headless / smoke passed."
 
   build-macos:
     name: Build macOS (arm64)

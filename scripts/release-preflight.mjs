@@ -23,6 +23,8 @@ const t3ArgIndex = args.indexOf('--t3-source');
 const t3Source = t3ArgIndex >= 0 && args[t3ArgIndex + 1]
   ? path.resolve(args[t3ArgIndex + 1])
   : path.join(homedir(), '.rubato', 't3-source');
+const skipWebGates = args.includes('--skip-web-gates');
+const requireWebGates = args.includes('--require-web-gates');
 
 function run(cmd, cmdArgs, options = {}) {
   const label = [cmd, ...cmdArgs].join(' ');
@@ -43,6 +45,8 @@ delete isolatedEnv.RUBATO_HOME;
 try {
   // 1. Registration, release-asset, and companion checks under a CI-like empty HOME.
   run('node', ['--test', 'scripts/stage-release-assets.test.mjs'], { env: isolatedEnv });
+  run('node', ['--test', 'scripts/t3-typecheck-gate.test.mjs'], { env: isolatedEnv });
+  run('node', ['--test', 'scripts/t3-web-smoke.test.mjs'], { env: isolatedEnv });
   run('node', ['--test', 'harness/t3-integration/test/apply.test.mjs'], { env: isolatedEnv });
   const hasCompanionDeps = existsSync(path.join(repoRoot, 'packages/rubato-config-core/node_modules'))
     && existsSync(path.join(repoRoot, 'harness/companion/call-agent/node_modules'));
@@ -84,6 +88,31 @@ try {
     }
   } else {
     console.log(`[preflight] Skipping clean worktree apply (${t3Source} not found); pass --t3-source <path> to enable.`);
+  }
+
+  // 3. T3 web TypeScript typecheck gate + headless `/` boot smoke against the installed T3 tree.
+  if (!skipWebGates) {
+    const tsgoBin = path.join(
+      t3Source,
+      'node_modules',
+      '.bin',
+      process.platform === 'win32' ? 'effect-tsgo.cmd' : 'effect-tsgo',
+    );
+    const builtIndex = path.join(t3Source, 'apps', 'web', 'dist', 'index.html');
+    if (existsSync(tsgoBin)) {
+      run('node', ['scripts/t3-typecheck-gate.mjs', '--t3', t3Source]);
+    } else if (requireWebGates) {
+      throw new Error(`Missing ${tsgoBin}; install T3 dependencies in ${t3Source} before running preflight.`);
+    } else {
+      console.log(`[preflight] Skipping web typecheck gate (${tsgoBin} not found).`);
+    }
+    if (existsSync(builtIndex)) {
+      run('node', ['scripts/t3-web-smoke.mjs', '--t3', t3Source]);
+    } else if (requireWebGates) {
+      throw new Error(`Missing ${builtIndex}; build apps/web in ${t3Source} before running preflight.`);
+    } else {
+      console.log(`[preflight] Skipping web boot smoke (${builtIndex} not found).`);
+    }
   }
 } finally {
   rmSync(cleanHome, { recursive: true, force: true });

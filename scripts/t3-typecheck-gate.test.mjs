@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { classifyDiagnostics, parseTypeScriptDiagnostics } from './t3-typecheck-gate.mjs';
+
+test('parseTypeScriptDiagnostics parses single-line and multi-line tsgo diagnostics', () => {
+  const output = [
+    "packages/client-runtime/src/connection/routes.ts(287,10): error TS2871: This expression is always nullish.",
+    "packages/client-runtime/src/state/rubatoCompanionHost.ts(29,31): error TS2339: Property 'includes' does not exist on type 'readonly string[] | ReadonlySet<string>'.",
+    "  Property 'includes' does not exist on type 'ReadonlySet<string>'.",
+    "apps/web/src/state/rubatoCompanion.ts(530,22): error TS2339: Property 'filter' does not exist on type '{ isReady: boolean; environments: EnvironmentPresentation[]; }'.",
+  ].join('\n');
+
+  const parsed = parseTypeScriptDiagnostics(output);
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[0].file, 'packages/client-runtime/src/connection/routes.ts');
+  assert.equal(parsed[0].code, 'TS2871');
+  assert.equal(parsed[1].rawLines.length, 2);
+  assert.equal(parsed[2].file, 'apps/web/src/state/rubatoCompanion.ts');
+  assert.equal(parsed[2].line, 530);
+});
+
+test('classifyDiagnostics blocks apps/web and overlay files while ignoring untouched upstream packages', () => {
+  const diagnostics = parseTypeScriptDiagnostics([
+    "packages/client-runtime/src/connection/routes.ts(287,10): error TS2871: This expression is always nullish.",
+    "packages/client-runtime/src/state/rubatoCompanionHost.ts(29,31): error TS2339: Property 'includes' does not exist.",
+    "apps/web/src/state/rubatoCompanion.ts(530,22): error TS2339: Property 'filter' does not exist.",
+  ].join('\n'));
+
+  const owned = new Set(['packages/client-runtime/src/state/rubatoCompanionHost.ts']);
+  const { blocking, ignoredUpstream } = classifyDiagnostics(diagnostics, owned);
+
+  assert.deepEqual(
+    blocking.map((d) => d.file),
+    [
+      'packages/client-runtime/src/state/rubatoCompanionHost.ts',
+      'apps/web/src/state/rubatoCompanion.ts',
+    ],
+  );
+  assert.deepEqual(
+    ignoredUpstream.map((d) => d.file),
+    ['packages/client-runtime/src/connection/routes.ts'],
+  );
+});
