@@ -563,9 +563,11 @@ export function createBrowserMirrorService({
     const threadId = input.threadId ?? null;
     const owned = [...sessions.values()].filter(entry => entry.threadId === threadId);
     for (const entry of owned) reap(entry);
+    const activeSessions = owned.filter(entry => entry.status === "running");
+    const requested = input.selectedSessionId ? activeSessions.find(entry => entry.id === input.selectedSessionId) : null;
     // A stopped worker stays visible only to an already open interactive view.
     const held = owned.find(entry => entry.id === input.sessionId && views.get(entry)?.takeover);
-    const activeSession = held ?? activeFor(threadId) ?? null;
+    const activeSession = requested ?? held ?? activeFor(threadId) ?? null;
     const recentSessions = owned
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
       .slice(0, 8);
@@ -577,6 +579,7 @@ export function createBrowserMirrorService({
     return {
       ok: true,
       activeSession,
+      activeSessions,
       takeover: !!view.takeover,
       activeSteps,
       recentSessions,

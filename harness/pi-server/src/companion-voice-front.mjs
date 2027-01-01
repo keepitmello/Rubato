@@ -167,7 +167,7 @@ export function extractRecentConversationTurns(branch, { maxTurns = DEFAULT_RECE
   return fitted;
 }
 
-/** Reads the active `now.md` context note for `sessionId` in read-only mode; returns '' if absent. */
+/** Reads the active `handoff.md` (falling back to legacy `now.md`) context note for `sessionId` in read-only mode; returns '' if absent. */
 export function readNowNoteFromStore({ agentDir, sessionId, maxChars = DEFAULT_NOW_CHARS } = {}) {
   if (!agentDir || !sessionId) return '';
   const file = notesDatabasePath(agentDir, sessionId);
@@ -176,9 +176,10 @@ export function readNowNoteFromStore({ agentDir, sessionId, maxChars = DEFAULT_N
   try {
     db = new DatabaseSync(file, { readOnly: true });
     const hasActive = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='active_notes'").get());
-    const row = hasActive
-      ? db.prepare(`SELECT n.text FROM active_notes a JOIN notes n ON n.id = a.note_id WHERE a.path = 'now.md'`).get()
-      : db.prepare(`SELECT text FROM notes WHERE path = 'now.md' ORDER BY ordinal DESC LIMIT 1`).get();
+    const readPath = (noteName) => hasActive
+      ? db.prepare(`SELECT n.text FROM active_notes a JOIN notes n ON n.id = a.note_id WHERE a.path = ?`).get(noteName)
+      : db.prepare(`SELECT text FROM notes WHERE path = ? ORDER BY ordinal DESC LIMIT 1`).get(noteName);
+    const row = readPath('handoff.md') ?? readPath('now.md');
     return typeof row?.text === 'string' ? clip(row.text, maxChars) : '';
   } catch {
     return '';

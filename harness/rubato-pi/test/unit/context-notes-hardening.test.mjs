@@ -19,7 +19,8 @@ import { flushSessionJournal } from "../../src/context-notes/journal.mjs";
 function setup(t) {
   const f = fakeSession(t);
   f.addMessage("user", "Keep public behavior unchanged");
-  const options = { requireEngine: false, config: contextNotesConfig({ RUBATO_CONTEXT_WINDOW_TOKENS: "12000" }) };
+  const options = { requireEngine: false, config: contextNotesConfig({ RUBATO_CONTEXT_WINDOW_TOKENS: "12000" }),
+    handoffOptions: { loadModels: async () => [], runAgyTurn: async () => ({ code: 1, stdout: "" }) } };
   const c = new ContextNotesController(f.pi, f.ctx, options);
   t.after(() => c.close());
   return { ...f, c, options };
@@ -95,6 +96,7 @@ test("window bootstrap does not change when working notes are updated", async (t
 test("work result after note blocks both explicit and automatic transition", async (t) => {
   const f = setup(t); save(f);
   f.addMessage("toolResult", "tests failed", { toolName: "bash", toolCallId: "job1" });
+  f.c.requestCheckpoint();
   assert.throws(() => f.c.requestWindow(f.ctx), /최신 상태/);
   await assert.rejects(f.c.roll(f.ctx, "budget"), /최신 상태/);
   assert.equal(f.c.window.number, 0);

@@ -511,3 +511,41 @@ test("recording cannot cross threads and auto-finalizes when its worker ends", a
   assert.equal(svc.getStatus(a).recording.active, false);
   assert.equal(svc.getStatus(b).activeSession.id, b.sessionId);
 });
+
+test("getStatus exposes concurrent activeSessions on the same thread and honors selectedSessionId", (t) => {
+  const { svc, start } = scopedWorkers(t, "ego");
+  const first = start("1", "same");
+  const second = start("2", "same");
+  const defaultStatus = svc.getStatus({ threadId: "same" });
+  assert.deepEqual(defaultStatus.activeSessions.map((s) => s.id), [first.sessionId, second.sessionId]);
+  assert.equal(defaultStatus.activeSession.id, second.sessionId);
+  const selectedStatus = svc.getStatus({ threadId: "same", selectedSessionId: first.sessionId });
+  assert.equal(selectedStatus.activeSession.id, first.sessionId);
+});
+
+test("AGY MCP browser_agent passes ownerSessionId and validated inline job.json when T3CODE_THREAD_ID is set", async (t) => {
+  const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), "rubato-agy-mirror-home-")));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const mirrorEvents = [];
+  const response = await handleMcpRequest(
+    {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "browser_agent", arguments: { prompt: "check docs" } },
+    },
+    {
+      env: { ...process.env, HOME: home, T3CODE_THREAD_ID: "thread-acp-1" },
+      readBrowserAgentSettings: () => ({ effectiveBackend: "ego" }),
+      notifyBrowserMirror: async (action, payload) => {
+        mirrorEvents.push({ action, payload });
+        return { ok: true };
+      },
+      execFile: async () => ({ stdout: JSON.stringify({ ok: true, answer: "done" }), stderr: "" }),
+    },
+  );
+  assert.equal(response.result.isError, undefined);
+  assert.equal(mirrorEvents[0].action, "session-start");
+  assert.equal(mirrorEvents[0].payload.ownerSessionId, "thread-acp-1");
+  assert.ok(mirrorEvents[0].payload.workerDir?.startsWith(path.join(home, ".rubato", "research", "inline")));
+});

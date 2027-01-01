@@ -8,7 +8,8 @@ import { COMPANION_USER_NOTE_LIMIT, ORDINARY_USER_NOTE_LIMIT, evidence, exchange
 
 function room(t, role = "lead") {
   const f = fakeSession(t);
-  const open = () => new ContextNotesController(f.pi, f.ctx, { requireEngine: false, env: { RUBATO_PI_ROLE: role } });
+  const open = () => new ContextNotesController(f.pi, f.ctx, { requireEngine: false, env: { RUBATO_PI_ROLE: role },
+    handoffOptions: { loadModels: async () => [], runAgyTurn: async () => ({ code: 1, stdout: "" }) } });
   let c = open();
   t.after(() => c.close());
   return {
@@ -42,9 +43,9 @@ for (const priorCut of [false, true]) {
     assert.doesNotMatch(live, /<rubato_restoration_v1>/);
     assert.doesNotMatch(live, /correction before switching/);
     const boot = decodeBootstrap(live);
-    assert.match(boot.hint, /"now\.md"/);
-    assert.match(boot.hint, /"user\.md"/);
-    assert.match(boot.hint, /notes_read_file/);
+    assert.match(boot.hint, /"handoff\.md"/);
+    assert.doesNotMatch(boot.hint, /"user\.md"/);
+    if (priorCut) assert.match(boot.hint, /notes_read_file/);
     assert.match(boot.hint, /session_search/);
     assert.match(boot.hint, /session_read/);
     assert.equal(f.c.store.branch[f.c.restorationIndex].id, boundary.id);
@@ -167,7 +168,7 @@ test("legacy app attachments do not turn provider metadata into a human request"
 });
 
 for (const reason of ["manual", "tool", "budget", "hard"]) {
-  test(`${reason} cut: lean bootstrap points to now.md and virtual read-only user.md, stable through retry and restart`, async t => {
+  test(`${reason} cut: lean bootstrap points to handoff.md without mandatory user.md, stable through retry and restart`, async t => {
     const f = room(t);
     f.user("earliest requirement");
     assert.equal(f.c.store.noteText(USER_HISTORY_NOTE), undefined, "user.md does not exist before rollover");
@@ -186,14 +187,14 @@ for (const reason of ["manual", "tool", "budget", "hard"]) {
     assert.doesNotMatch(first, /earliest requirement/);
     assert.doesNotMatch(first, /no prescribed format 🍋/);
     const boot = decodeBootstrap(first);
-    assert.match(boot.hint, /"now\.md"/);
-    assert.match(boot.hint, /"user\.md"/);
-    assert.match(boot.hint, /notes_read_file/);
+    assert.match(boot.hint, /"handoff\.md"/);
+    assert.doesNotMatch(boot.hint, /"user\.md"/);
     if (reason === "hard") {
-      assert.match(boot.hint, /No "now\.md" working note was saved before rollover/);
-      assert.doesNotMatch(boot.hint, /read "now\.md"/);
+      assert.match(boot.hint, /No "handoff\.md" handoff note was saved before rollover/);
+      assert.doesNotMatch(boot.hint, /read "handoff\.md"/);
     } else {
-      assert.match(boot.hint, /read "now\.md" \(working state\) and "user\.md"/);
+      assert.match(boot.hint, /notes_read_file/);
+      assert.match(boot.hint, /read "handoff\.md" with notes_read_file/);
     }
     const userMd = f.c.store.noteRead({ path: USER_HISTORY_NOTE }).text;
     assert.match(userMd, /earliest requirement/);
@@ -234,9 +235,9 @@ test("user.md virtual note supports list, line/char paging, search, and rejects 
   const searched = await call("notes_search_contents", { query: "beta detail" });
   assert.ok(searched.files.some(file => file.path === USER_HISTORY_NOTE));
   await assert.rejects(() => tools.notes_write_file.execute("w1", { path: USER_HISTORY_NOTE, text: "override" }, undefined, undefined, f.ctx),
-    /읽기 전용.*now\.md/);
+    /읽기 전용.*handoff\.md/);
   await assert.rejects(() => tools.notes_append_to_file.execute("a1", { path: USER_HISTORY_NOTE, text: "more" }, undefined, undefined, f.ctx),
-    /읽기 전용.*now\.md/);
+    /읽기 전용.*handoff\.md/);
 });
 
 test("saveOnly followed by cold return pairs the short new input with the old proposal, not the save ack", async t => {
@@ -267,13 +268,14 @@ test("user.md reflects prior exchanges before rollover and updates cleanly on th
   await f.c.manual(f.ctx);
   f.save("next-window note");
   const [packet] = f.project();
-  assert.match(decodeBootstrap(packet).hint, /"user\.md"/);
+  assert.match(decodeBootstrap(packet).hint, /"handoff\.md"/);
+  assert.doesNotMatch(decodeBootstrap(packet).hint, /"user\.md"/);
   assert.match(f.c.store.noteRead({ path: USER_HISTORY_NOTE }).text, /standing requirement/);
   assert.equal(f.c.store.noteRead({ path: CHECKPOINT_NOTE }).text, "next-window note");
   f.user("new condition");
   await f.c.rescue(f.ctx, f.c.usage(), "overflow");
   const [hard] = f.project();
-  assert.match(decodeBootstrap(hard).hint, /No fresh checkpoint/);
+  assert.match(decodeBootstrap(hard).hint, /No fresh handoff/);
   const hardUserMd = f.c.store.noteRead({ path: USER_HISTORY_NOTE }).text;
   assert.match(hardUserMd, /No verified fresh checkpoint/);
   assert.match(hardUserMd, /new condition/);
@@ -350,22 +352,21 @@ test("ordinary threads keep generous full history while extreme inputs retain bo
   assert.ok(packet.isWellFormed());
 });
 
-test("hint accuracy: missing now.md, stale now.md hard cut, and invariant user.md label across rollovers", async t => {
-  // 1. Companion new-window without now.md states now.md does not exist yet and does not instruct reading it.
+test("hint accuracy: missing handoff.md, stale handoff.md hard cut, and legacy now.md fallback without mandatory user.md", async t => {
+  // 1. Companion new-window without handoff.md states handoff.md does not exist yet and does not instruct reading user.md.
   const comp = room(t, "companion");
   comp.user("companion first exchange");
   comp.append({ type: "compaction", firstKeptEntryId: comp.entries.at(-1).id, summary: "", details: { source: "new-window" } });
   comp.c.refresh(comp.ctx);
   const compHint = comp.c.store.hint({ companionNewWindow: true });
-  assert.match(compHint, /No "now\.md" working note exists yet/);
-  assert.doesNotMatch(compHint, /read "now\.md"/);
-  assert.match(compHint, /read "user\.md"/);
-  assert.match(compHint, /- "user\.md" \(read-only, auto-generated\)/);
+  assert.match(compHint, /No "handoff\.md" handoff note exists yet/);
+  assert.doesNotMatch(compHint, /read "handoff\.md"/);
+  assert.doesNotMatch(compHint, /"user\.md"/);
   const compUserMd = comp.c.store.noteRead({ path: USER_HISTORY_NOTE }).text;
-  assert.match(compUserMd, /No now\.md working note was saved before this window switch/);
+  assert.match(compUserMd, /No handoff\.md working note was saved before this window switch/);
   assert.match(compUserMd, /companion first exchange/);
 
-  // 2. Hard cut with an existing stale now.md distinguishes stale from missing.
+  // 2. Hard cut with an existing stale handoff.md distinguishes stale from missing and never forces user.md.
   const stale = room(t);
   stale.user("initial task");
   stale.save("earlier working state");
@@ -373,10 +374,11 @@ test("hint accuracy: missing now.md, stale now.md hard cut, and invariant user.m
   await stale.c.rescue(stale.ctx, stale.c.usage(), "overflow");
   const [staleFirst] = stale.project();
   const staleBoot = decodeBootstrap(staleFirst);
-  assert.match(staleBoot.hint, /No fresh checkpoint was saved in "now\.md" before rollover/);
-  assert.match(staleBoot.hint, /read "user\.md".*earlier "now\.md"/);
+  assert.match(staleBoot.hint, /No fresh handoff was compiled in "handoff\.md" before rollover/);
+  assert.match(staleBoot.hint, /read the earlier "handoff\.md"/);
+  assert.doesNotMatch(staleBoot.hint, /"user\.md"/);
 
-  // 3. Window 2 rollover uses invariant user.md label instead of Window 1's stale byte count.
+  // 3. Window 2 rollover omits user.md and advertises handoff.md.
   const multi = room(t);
   multi.user("window zero alpha");
   multi.save("w0 state");
@@ -386,8 +388,17 @@ test("hint accuracy: missing now.md, stale now.md hard cut, and invariant user.m
   await multi.c.manual(multi.ctx);
   const [w2First] = multi.project();
   const w2Boot = decodeBootstrap(w2First);
-  assert.match(w2Boot.hint, /- "user\.md" \(read-only, auto-generated\)/);
-  assert.doesNotMatch(w2Boot.hint, /- "user\.md" \(\d+ UTF-8 bytes/);
+  assert.match(w2Boot.hint, /- "handoff\.md"/);
+  assert.doesNotMatch(w2Boot.hint, /"user\.md"/);
+
+  // 4. Legacy now.md without handoff.md is advertised cleanly for migration.
+  const legacy = room(t);
+  legacy.user("legacy task");
+  legacy.append({ type: "custom", customType: NOTE_ENTRY, data: { path: "now.md", text: "legacy note", windowId: legacy.c.window.windowId } });
+  await legacy.c.rescue(legacy.ctx, legacy.c.usage(), "overflow");
+  const legacyBoot = decodeBootstrap(legacy.project()[0]);
+  assert.match(legacyBoot.hint, /legacy "now\.md"/);
+  assert.doesNotMatch(legacyBoot.hint, /"user\.md"/);
 });
 
 test("legacy user-created user.md is preserved at legacy/user.md without colliding with virtual user.md", async t => {
@@ -404,5 +415,5 @@ test("legacy user-created user.md is preserved at legacy/user.md without collidi
   assert.equal(f.c.store.noteRead({ path: "legacy/user.md" }).text, "my legacy user note");
   assert.match(f.c.store.noteRead({ path: USER_HISTORY_NOTE }).text, /first request/);
   const listed = f.c.store.noteList({}).files.map(file => file.path).sort();
-  assert.deepEqual(listed, ["legacy/user.md", "now.md", "user.md"]);
+  assert.deepEqual(listed, ["handoff.md", "legacy/user.md", "user.md"]);
 });

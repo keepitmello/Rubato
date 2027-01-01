@@ -135,9 +135,9 @@ test('inspector.notes follows active_notes across cold reopen after rewind and k
   store = new ContextNotesStore(dbPath);
   t.after(() => store.close());
   store.sync([i0, u1, n1, c1, legacyAfter]);
-  assert.deepEqual(store.noteList({}).files.map((f) => f.path).sort(), [LEGACY_USER_NOTE, CHECKPOINT_NOTE, USER_HISTORY_NOTE]);
+  assert.deepEqual(store.noteList({}).files.map((f) => f.path).sort(), [CHECKPOINT_NOTE, LEGACY_USER_NOTE, USER_HISTORY_NOTE]);
   const withLegacy = await env.inspector().notes(env.id, { chars: 4000 });
-  assert.deepEqual(withLegacy.notes.map((n) => n.path).sort(), [LEGACY_USER_NOTE, CHECKPOINT_NOTE, USER_HISTORY_NOTE]);
+  assert.deepEqual(withLegacy.notes.map((n) => n.path).sort(), [CHECKPOINT_NOTE, LEGACY_USER_NOTE, USER_HISTORY_NOTE]);
   assert.equal(withLegacy.notes.find((n) => n.path === LEGACY_USER_NOTE).text, 'old user authored note');
   assert.match(withLegacy.notes.find((n) => n.path === USER_HISTORY_NOTE).text, /first/);
 });

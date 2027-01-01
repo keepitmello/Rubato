@@ -1,4 +1,4 @@
-import { NOTE_ENTRY } from "./protocol.mjs";
+import { CHECKPOINT_NOTE, NOTE_ENTRY, notePath } from "./protocol.mjs";
 import { usesAcpHistory } from "./request-budget.mjs";
 
 // tool_search belongs here: a checkpoint turn may still search for a tool, and activating
@@ -42,6 +42,14 @@ export function assertCheckpointFresh(branch, note, { allowStale = false, allowP
   if (index < 0) throw new Error("현재 가지에서 작업 노트를 찾지 못했어요.");
   if (allowStale) return;
   const noteEntry = branch[index];
+  const throughEntryId = noteEntry?.data?.throughEntryId;
+  const throughIndex = typeof throughEntryId === "string" && throughEntryId
+    ? branch.slice(0, index).findIndex((e) => e.id === throughEntryId)
+    : -1;
+  // When an async compiler stamps the actual input leaf it read (`throughEntryId`), entries
+  // that arrived before the note was appended still lie after `throughIndex` and must keep
+  // the note accurately marked uncovered/stale.
+  const scanStart = throughIndex >= 0 ? throughIndex + 1 : index + 1;
   const completedBeforeSave = Array.isArray(noteEntry?.data?.completedToolIds)
     ? new Set(noteEntry.data.completedToolIds) : null;
   const saveOnlyTurn = isSaveOnlyCheckpointTurn(branch, index);
@@ -51,7 +59,8 @@ export function assertCheckpointFresh(branch, note, { allowStale = false, allowP
     (call.name === "eval" && typeof call.id === "string" &&
       (managementEvalResult(results.get(call.id)) || (allowPendingEval && !results.has(call.id))));
   let acpPriorAllowed = false;
-  for (const entry of branch.slice(index + 1)) {
+  for (const entry of branch.slice(scanStart)) {
+    if (entry.type === "custom" && entry.customType === NOTE_ENTRY) continue;
     if (entry.type === "custom_message") {
       throw new CheckpointRefreshRequired("노트 저장 뒤 새 안내나 작업 요청이 도착했어요. 노트를 갱신한 뒤 전환해 주세요.");
     }
@@ -80,5 +89,32 @@ export function assertCheckpointFresh(branch, note, { allowStale = false, allowP
       else if (saveOnlyTurn && calls.length === 0) continue;
     }
     throw new CheckpointRefreshRequired("노트 저장 뒤 새 작업 결과가 생겼어요. 최신 상태를 노트에 저장한 뒤 전환해 주세요.");
+  }
+}
+
+/**
+ * Single shared readiness selector for both prediction (`willRollOnReturnForBranch`) and
+ * execution (`rollOnReturn`): returns the fresh checkpoint entry for `(windowId, userId)`,
+ * or `undefined` if absent or stale.
+ */
+export function selectReadyCheckpoint(branch, { windowId, userId, path = CHECKPOINT_NOTE } = {}) {
+  if (!Array.isArray(branch) || !windowId) return undefined;
+  const noteEntry = branch.findLast((entry) => {
+    if (entry?.type !== "custom" || entry.customType !== NOTE_ENTRY) return false;
+    try { return notePath(entry.data?.path) === path; }
+    catch { return false; }
+  });
+  if (!noteEntry) return undefined;
+  if (noteEntry.data?.windowId !== windowId) return undefined;
+  if ((noteEntry.data?.throughUserId ?? null) !== (userId ?? null)) return undefined;
+  if (!String(noteEntry.data?.text ?? "").trim()) return undefined;
+  // A speculative handoff that omitted closing-window records is incomplete coverage and must
+  // not be auto-committed as a fully covered zero-cost rollover on return.
+  if (Number(noteEntry.data?.omittedCount) > 0) return undefined;
+  try {
+    assertCheckpointFresh(branch, { id: noteEntry.id });
+    return noteEntry;
+  } catch {
+    return undefined;
   }
 }

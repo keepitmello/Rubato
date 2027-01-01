@@ -47,6 +47,7 @@ export interface BrowserMirrorStep {
 export interface BrowserMirrorStatus {
   readonly ok: boolean;
   readonly activeSession: BrowserMirrorSession | null;
+  readonly activeSessions?: ReadonlyArray<BrowserMirrorSession>;
   readonly takeover?: boolean;
   readonly activeSteps?: ReadonlyArray<BrowserMirrorStep>;
   readonly recentSessions: ReadonlyArray<BrowserMirrorSession>;
@@ -56,6 +57,10 @@ export interface BrowserMirrorStatus {
   readonly selectedTargetId: string | null;
   readonly autoOpenSeq: number;
   readonly lastCaptureError: string | null;
+  readonly latestFrameMeta?: {
+    readonly url?: string;
+    readonly title?: string;
+  } | null;
   readonly recording: BrowserMirrorRecording;
 }
 
@@ -96,7 +101,9 @@ export function postBrowserMirror<T>(
   return postRubato<T>(environmentId, ROUTE, action, { ...body, locale: uiLanguage() }, "browser mirror", signal);
 }
 
-type OverlayPreference = "closed" | "minimized";
+// Default (absent) is collapsed chip ("minimized") so new threads and companion chats
+// never get covered by an auto-expanded floating window.
+type OverlayPreference = "expanded" | "closed";
 
 const STORAGE_KEY = "rubato.browserMirrorPreferences.v1";
 const MAX_PREFERENCES = 128;
@@ -113,7 +120,7 @@ function loadPreferences(): Map<string, OverlayPreference> {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return loaded;
     for (const entry of parsed) {
-      if (Array.isArray(entry) && typeof entry[0] === "string" && (entry[1] === "closed" || entry[1] === "minimized")) {
+      if (Array.isArray(entry) && typeof entry[0] === "string" && (entry[1] === "closed" || entry[1] === "expanded")) {
         loaded.set(entry[0], entry[1]);
       }
     }
@@ -131,9 +138,11 @@ function savePreferences(map: Map<string, OverlayPreference>) {
   }
 }
 
-// Remember per-thread dismiss/minimize choices across remounts and new worker runs.
-// On every open, the server still confirms that this thread has a live worker.
+// Remember per-thread expand/close choices across remounts and new worker runs.
+// Default (unset) stays collapsed as a quiet chip until the user expands or closes it.
 const preferences = loadPreferences();
+const openRequests = new Map<string, number>();
+let openRequestCounter = 0;
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -148,31 +157,59 @@ function setPreference(key: string, value?: OverlayPreference) {
 }
 
 export function openBrowserMirrorOverlay(environmentId: EnvironmentId, threadId: string) {
-  setPreference(threadKeyOf(environmentId, threadId));
+  const key = threadKeyOf(environmentId, threadId);
+  openRequests.set(key, ++openRequestCounter);
+  setPreference(key, "expanded");
 }
+
+const EMPTY_NOTICE_MS = 3_000;
 
 export function useBrowserMirrorOverlay(environmentId: EnvironmentId, threadId: string) {
   const documentVisible = useRubatoRoomVisible(true);
   const [status, setStatus] = useState<BrowserMirrorStatus | null>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [emptyNotice, setEmptyNotice] = useState(false);
   const active = status?.activeSession;
   const key = threadKeyOf(environmentId, threadId);
   const preference = useSyncExternalStore(subscribe, () => preferences.get(key));
+  const openRequestSeq = useSyncExternalStore(subscribe, () => openRequests.get(key) ?? 0);
+  const [handledOpenSeq, setHandledOpenSeq] = useState(openRequestSeq);
   const closed = preference === "closed";
   const visible = !!active && !closed;
-  const minimized = preference === "minimized";
-  const heldId = visible ? active?.id : undefined;
+  const minimized = preference !== "expanded";
   const interval = visible && !minimized ? 900 : AUTO_OPEN_POLL_MS;
+
+  useEffect(() => {
+    if (!emptyNotice) return;
+    const timer = setTimeout(() => setEmptyNotice(false), EMPTY_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [emptyNotice]);
+
   useEffect(() => {
     if (!documentVisible || closed) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
       try {
-        const result = await postBrowserMirror<BrowserMirrorStatus>(environmentId, "status", { threadId, sessionId: heldId }, abort.signal);
+        const result = await postBrowserMirror<BrowserMirrorStatus>(
+          environmentId,
+          "status",
+          { threadId, ...(selectedSessionId ? { selectedSessionId } : {}) },
+          abort.signal,
+        );
         if (abort.signal.aborted) return;
         const run = result?.activeSession;
-        const held = result?.takeover && run?.id === heldId && run?.status === "stopped";
-        setStatus(result?.ok && run?.threadId === threadId && (run.status === "running" || held) ? result : null);
+        const isLive = Boolean(result?.ok && run?.threadId === threadId && run.status === "running");
+        setStatus(isLive ? result : null);
+        if (isLive) {
+          if (openRequestSeq > handledOpenSeq) setHandledOpenSeq(openRequestSeq);
+          setEmptyNotice(false);
+          if (selectedSessionId && run?.id !== selectedSessionId) setSelectedSessionId(null);
+        } else if (openRequestSeq > handledOpenSeq) {
+          setHandledOpenSeq(openRequestSeq);
+          setPreference(key, undefined);
+          setEmptyNotice(true);
+        }
       } catch {
         if (!abort.signal.aborted) setStatus(null);
       }
@@ -183,12 +220,15 @@ export function useBrowserMirrorOverlay(environmentId: EnvironmentId, threadId: 
       abort.abort();
       clearTimeout(timer);
     };
-  }, [environmentId, threadId, interval, heldId, documentVisible, closed]);
+  }, [environmentId, threadId, interval, documentVisible, closed, openRequestSeq, handledOpenSeq, selectedSessionId]);
   return {
     status: visible ? status : null,
     documentVisible,
     minimized,
-    close: () => setPreference(key, "closed"),
-    toggle: () => setPreference(key, minimized ? undefined : "minimized"),
+    emptyNotice: !visible && emptyNotice,
+    dismissEmptyNotice: () => setEmptyNotice(false),
+    selectSession: (id: string) => setSelectedSessionId(id),
+    close: () => { setEmptyNotice(false); setPreference(key, "closed"); },
+    toggle: () => setPreference(key, minimized ? "expanded" : undefined),
   };
 }

@@ -7,7 +7,10 @@ import { CHECKPOINT_NOTE } from "../../src/context-notes/protocol.mjs";
 function setup(t) {
   const f = fakeSession(t);
   f.addMessage("user", "Continue the work without losing the checkpoint");
-  const c = new ContextNotesController(f.pi, f.ctx, { requireEngine: false });
+  const c = new ContextNotesController(f.pi, f.ctx, {
+    requireEngine: false,
+    handoffOptions: { loadModels: async () => [], runAgyTurn: async () => ({ code: 1, stdout: "" }) },
+  });
   t.after(() => c.close());
   return { ...f, c };
 }
@@ -107,6 +110,7 @@ test("work in a separately scheduled eval is checked again at the boundary", asy
 
 test("a new user request is not hidden by an outstanding eval", (t) => {
   const f = setup(t);
+  f.c.requestCheckpoint();
   save(f);
   evalCall(f);
   f.addMessage("user", "New requirement");

@@ -1601,16 +1601,16 @@ function ConnectionsSection({ companion, title }: { companion: CompanionChoice; 
 // ── The page ──────────────────────────────────────────────────────────────────────────────────
 
 function CompanionHostSection() {
-  const environments = useEnvironments();
+  const { environments } = useEnvironments();
   const { primaryEnvironmentId, configuredHostId, resolvedHostId, remoteOffline } = useCompanionHost();
   const [switching, setSwitching] = useState(false);
   const candidates = environments.map((env) => ({
-    id: env.id,
-    label: env.label ?? env.descriptor?.label ?? null,
-    connected: env.connection?.phase === "connected",
+    id: env.environmentId,
+    label: env.label,
+    connected: env.connection.phase === "connected",
   }));
   if (candidates.length <= 1 && configuredHostId === null) return null;
-  const selectedValue = configuredHostId ?? primaryEnvironmentId ?? "";
+  const selectedValue = resolvedHostId ?? configuredHostId ?? primaryEnvironmentId ?? "";
   const handleChange = async (value: string | null) => {
     if (!value || value === selectedValue || switching) return;
     setSwitching(true);

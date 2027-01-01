@@ -4,7 +4,7 @@ import { mkdirSync, lstatSync, chmodSync, rmSync } from "node:fs";
 import { readdir, lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { INSTRUCTIONS, ORIGINS, originOf, userHistoryNote } from "./continuity.mjs";
-import { ARCHIVE_ENTRY, CHECKPOINT_NOTE, FRESH_COMPANION_WINDOW_SOURCE, INIT_ENTRY, LEGACY_USER_NOTE, NOTE_ENTRY, USER_HISTORY_NOTE, branchWindow,
+import { ARCHIVE_ENTRY, CHECKPOINT_NOTE, FRESH_COMPANION_WINDOW_SOURCE, INIT_ENTRY, LEGACY_CHECKPOINT_NOTE, LEGACY_USER_NOTE, NOTE_ENTRY, USER_HISTORY_NOTE, branchWindow,
   codepointSlice, isWindowCompaction, messageText, notePath, notePrefix, validateWindow } from "./protocol.mjs";
 
 export function databasePath(agentDir, sessionId) {
@@ -416,6 +416,15 @@ export class ContextNotesStore {
     return note && note.windowId === windowId && note.throughUserId === userId && note.text.trim() ? note : undefined;
   }
 
+  /** Latest seed note for the Dream handoff compiler: prefers handoff.md, falls back to legacy now.md. */
+  handoffSeedNote() {
+    const current = this.noteVersions.get(CHECKPOINT_NOTE);
+    if (current?.text?.trim()) return current;
+    const legacy = this.noteVersions.get(LEGACY_CHECKPOINT_NOTE);
+    if (legacy?.text?.trim()) return legacy;
+    return null;
+  }
+
   noteForOperation(operationId) {
     if (!operationId) return undefined;
     const entry = this.branch.findLast((e) => e.type === "custom" && e.customType === NOTE_ENTRY && e.data?.operationId === operationId);
@@ -542,42 +551,39 @@ export class ContextNotesStore {
       }
       return [...snapshot.values()];
     })();
-    const hasNowMd = noteList.some((n) => n.path === CHECKPOINT_NOTE);
+    const hasHandoffMd = noteList.some((n) => n.path === CHECKPOINT_NOTE);
+    const hasLegacyNowMd = noteList.some((n) => n.path === LEGACY_CHECKPOINT_NOTE);
     const intro = previousWindowId
       ? `Fresh context window of an ongoing conversation (previous window ${previousWindowId}).`
       : companionNewWindow
         ? "Fresh context window of an ongoing conversation."
         : "";
     const checkpointNotice = isRollover && noCheckpoint
-      ? (hasNowMd
-        ? ` No fresh checkpoint was saved in ${JSON.stringify(CHECKPOINT_NOTE)} before rollover.`
-        : ` No ${JSON.stringify(CHECKPOINT_NOTE)} working note was saved before rollover.`)
-      : (isRollover && !hasNowMd
-        ? ` No ${JSON.stringify(CHECKPOINT_NOTE)} working note exists yet.`
+      ? (hasHandoffMd
+        ? ` No fresh handoff was compiled in ${JSON.stringify(CHECKPOINT_NOTE)} before rollover.`
+        : hasLegacyNowMd
+          ? ` No ${JSON.stringify(CHECKPOINT_NOTE)} was compiled before rollover; legacy ${JSON.stringify(LEGACY_CHECKPOINT_NOTE)} is available.`
+          : ` No ${JSON.stringify(CHECKPOINT_NOTE)} handoff note was saved before rollover.`)
+      : (isRollover && !hasHandoffMd
+        ? (hasLegacyNowMd
+          ? ` No ${JSON.stringify(CHECKPOINT_NOTE)} exists yet; legacy ${JSON.stringify(LEGACY_CHECKPOINT_NOTE)} is available.`
+          : ` No ${JSON.stringify(CHECKPOINT_NOTE)} handoff note exists yet.`)
         : "");
-    const readDirective = hasNowMd
+    const readDirective = hasHandoffMd
       ? (noCheckpoint
-        ? ` Before answering, read ${JSON.stringify(USER_HISTORY_NOTE)} (prior user exchanges, read-only) and the earlier ${JSON.stringify(CHECKPOINT_NOTE)} with notes_read_file.`
-        : ` Before answering, read ${JSON.stringify(CHECKPOINT_NOTE)} (working state) and ${JSON.stringify(USER_HISTORY_NOTE)} (prior user exchanges, read-only) with notes_read_file. Compare them so current requirements and completion criteria stay distinct from earlier goals.`)
-      : ` Before answering, read ${JSON.stringify(USER_HISTORY_NOTE)} (prior user exchanges, read-only) with notes_read_file.`;
+        ? ` Before answering, read the earlier ${JSON.stringify(CHECKPOINT_NOTE)} with notes_read_file.`
+        : ` Before answering, read ${JSON.stringify(CHECKPOINT_NOTE)} with notes_read_file.`)
+      : hasLegacyNowMd
+        ? ` Before answering, read legacy ${JSON.stringify(LEGACY_CHECKPOINT_NOTE)} with notes_read_file.`
+        : "";
     const rolloverLine = isRollover
-      ? `${intro}${checkpointNotice}${readDirective} For fuller earlier assistant replies, tool outputs, or images, use session_search or session_read with sessionId "current".`
+      ? `${intro}${checkpointNotice}${readDirective} For exact earlier turns, tool outputs, or images, use session_search or session_read with sessionId "current".`
       : "";
     const sorted = noteList.sort((a, b) => b.ordinal - a.ordinal);
     const lines = ["Virtual notes (read with notes_read_file):"];
     let added = 0;
-    if (isRollover) {
-      // Use an invariant label so roll() never advertises the prior window's stale byte count
-      // before the new boundary's user.md is materialized.
-      const userLine = `- ${JSON.stringify(USER_HISTORY_NOTE)} (read-only, auto-generated)`;
-      const candidate = [rolloverLine, ...lines, userLine];
-      if (Buffer.byteLength(candidate.join("\n")) <= maxBytes) {
-        lines.push(userLine);
-        added += 1;
-      }
-    }
     for (const note of sorted) {
-      if (isRollover && note.path === USER_HISTORY_NOTE) continue;
+      if (note.path === USER_HISTORY_NOTE) continue;
       if (added >= maxFiles) break;
       const line = `- ${JSON.stringify(note.path)} (${Buffer.byteLength(note.text)} UTF-8 bytes${note.readOnly ? ", read-only" : ""})`;
       const candidate = rolloverLine ? [rolloverLine, ...lines, line] : [...lines, line];
@@ -590,7 +596,7 @@ export class ContextNotesStore {
       return Buffer.byteLength(withNotes) <= maxBytes ? withNotes : trimToUtf8Bytes(rolloverLine, maxBytes);
     }
     if (lines.length === 1) {
-      const fallback = `No notes yet. Preserve working state in ${CHECKPOINT_NOTE} with notes_write_file before new_context.`;
+      const fallback = `No notes yet. Rollover automatically compiles ${CHECKPOINT_NOTE} from the closing window and prior handoff.`;
       return fallback;
     }
     return lines.join("\n");

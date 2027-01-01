@@ -538,7 +538,12 @@ export function attachAutoCompact(pi, {
         notesCheckpointPending = cut.mode;
         notesCheckpointUserIndex = userMessageCount(branch);
       }
-      Promise.resolve(cut.promise).finally(() => { compactInFlight = false; });
+      Promise.resolve(cut.promise).then(() => {
+        if (cut.checkpointTurnStarted && notesCheckpointPending === null) {
+          notesCheckpointPending = cut.mode;
+          notesCheckpointUserIndex = userMessageCount(branch);
+        }
+      }).finally(() => { compactInFlight = false; });
       return true;
     }
     // Without notes, only ordinary native threads can use the eager summary fallback.
@@ -700,7 +705,10 @@ export function attachAutoCompact(pi, {
   pi.rpc?.handle?.(AUTO_COMPACT_PENDING_RPC, () => {
     refreshSettings();
     if (latestCtx) reconcileInactive(latestCtx);
-    return { active: preExpiryTimer !== null || wrapUpPending !== null || compactInFlight || notesCheckpointPending !== null ? 1 : 0 };
+    return {
+      active: wrapUpPending !== null || compactInFlight || notesCheckpointPending !== null ? 1 : 0,
+      scheduled: preExpiryTimer !== null ? 1 : 0,
+    };
   });
 
   pi.on("session_start", (_event, ctx) => {

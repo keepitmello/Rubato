@@ -280,6 +280,7 @@ class RuntimeHandle {
     const runningBackgrounds = count(terminal?.runningBackgrounds);
     const goalActive = goal?.pending === true ? 1 : 0;
     const autoCompactActive = count(autoCompact?.active);
+    const autoCompactScheduled = count(autoCompact?.scheduled);
     const warmingDue = ['scheduled', 'refreshing'].includes(warming?.status?.state) ? 1 : 0;
     const streamBlocking = active + undelivered + watching + runningBackgrounds + goalActive + autoCompactActive;
     return {
@@ -289,10 +290,11 @@ class RuntimeHandle {
       watching,
       runningBackgrounds,
       goal: goalActive,
-      autoCompact: autoCompactActive,
+      autoCompact: autoCompactActive + autoCompactScheduled,
+      autoCompactScheduled,
       warming: warmingDue,
       streamBlocking,
-      total: streamBlocking + warmingDue,
+      total: streamBlocking + warmingDue + autoCompactScheduled,
     };
   }
   async pendingWork() {

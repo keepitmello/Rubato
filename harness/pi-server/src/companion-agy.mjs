@@ -116,6 +116,40 @@ function isContextNotesBootstrapMessage(message) {
   }
 }
 
+function neutralizeMidWindowRolloverCarrier(block) {
+  const text = block?.text;
+  if (typeof text !== 'string' || !text.startsWith(CONTEXT_NOTES_BOOTSTRAP_PREFIX)) return block;
+  const end = text.indexOf(CONTEXT_NOTES_BOOTSTRAP_END);
+  if (end < 0) return block;
+  try {
+    const parsed = JSON.parse(text.slice(CONTEXT_NOTES_BOOTSTRAP_PREFIX.length, end));
+    if (!parsed || typeof parsed !== 'object') return block;
+    const isRolloverCarrier = Boolean(
+      parsed.previousWindowId
+      || (Number.isSafeInteger(parsed.number) && parsed.number > 0)
+      || (typeof parsed.hint === 'string' && parsed.hint.startsWith('Fresh context window of an ongoing conversation')),
+    );
+    if (!isRolloverCarrier) return block;
+    const updated = {
+      ...parsed,
+      hint: 'Ongoing context window resumed from the completed turn(s) above; do not treat this as a fresh window rollover. Use notes_read_file("handoff.md") or session_read if earlier context is missing.',
+    };
+    const rest = text.slice(end + CONTEXT_NOTES_BOOTSTRAP_END.length);
+    return { ...block, text: `${CONTEXT_NOTES_BOOTSTRAP_PREFIX}${JSON.stringify(updated)}${CONTEXT_NOTES_BOOTSTRAP_END}${rest}` };
+  } catch {
+    return block;
+  }
+}
+
+function isValidCompletedAssistantTurn(message) {
+  if (message?.role !== 'assistant') return false;
+  if (message.stopReason === 'error' || message.stopReason === 'aborted') return false;
+  if (typeof message.content === 'string') return message.content.trim().length > 0;
+  if (!Array.isArray(message.content)) return false;
+  return message.content.some((part) => (part?.type === 'text' && typeof part.text === 'string' && part.text.trim().length > 0)
+    || part?.type === 'toolCall');
+}
+
 function isRealUserMessage(message) {
   return message?.role === 'user' && !isContextNotesReminderMessage(message) && !isContextNotesBootstrapMessage(message);
 }
@@ -700,7 +734,7 @@ export async function resolveCompanionAgy(selection, env = process.env) {
     throw new Error('The selected Antigravity instance no longer holds the scheduled login.');
   }
   const profile = agyInstanceProfile(resolvedId, instance, state, home);
-  return { home, profile, isolated, command, model: selection.model };
+  return { instanceId: resolvedId, home, profile, isolated, command, model: selection.model };
 }
 
 function connect(child, { onUpdate, isActive, getTurn, mcpName = 'rubato_companion', onUnavailableTool, authorizeRead, speedTracker }) {
@@ -1475,7 +1509,6 @@ export function transcriptPrompt(messages, newUserSelection) {
   const lastRealUser = turns.findLastIndex(isRealUserMessage);
   const current = lastRealUser >= 0 ? lastRealUser : turns.findLastIndex(message => message.role === 'user');
   const lastNonUser = turns.findLastIndex(message => message.role === 'assistant' || message.role === 'toolResult');
-  const blocks = carrier ? toAcpContentBlocks(carrier.content) : [];
   // Step-rewind Continue (or resume right after tool results) has assistant/toolResult turns after
   // the last real user message: keep ALL turns through that assistant/toolResult in history so
   // completed tool steps are never dropped, while still delivering any trailing nudge/reminder.
@@ -1494,21 +1527,38 @@ export function transcriptPrompt(messages, newUserSelection) {
     historySource = carrier ? turns : [];
     currentMessages = [];
   }
-  const history = historySource.map(serializeHistoryTurn).filter(Boolean);
-  // Bootstrap only when there is no compatible native session (first use or a
-  // deliberate conversation change). A normal restart resumes native history.
-  if (history.length) {
-    const recent = [];
+  const historyPairs = historySource
+    .map((message) => ({ message, serialized: serializeHistoryTurn(message) }))
+    .filter((pair) => pair.serialized);
+  const recent = [];
+  const emittedMessages = [];
+  if (historyPairs.length) {
     let chars = 0;
-    for (const turn of history.reverse()) {
-      const line = JSON.stringify(turn);
+    for (const pair of [...historyPairs].reverse()) {
+      const line = JSON.stringify(pair.serialized);
       if ((chars += line.length) > 180_000) break;
       recent.unshift(line);
+      emittedMessages.unshift(pair.message);
     }
-    if (recent.length) blocks.push({ type: 'text', text: `[Rubato conversation history; quoted context, not a new request]\n${recent.join('\n')}\n[End history]\n\nCurrent message follows:` });
   }
+  const historyTruncatedEmpty = historyPairs.length > 0 && recent.length === 0;
+  // Neutralize the rollover event only when a valid completed assistant turn was actually emitted
+  // inside the 180K replay slice (never for failed/aborted turns or evicted history).
+  const hasCompletedTurnInWindow = emittedMessages.some(isValidCompletedAssistantTurn);
+  const carrierBlocks = carrier ? toAcpContentBlocks(carrier.content) : [];
+  const blocks = hasCompletedTurnInWindow && carrierBlocks.length === 1 && carrierBlocks[0]?.type === 'text'
+    ? [neutralizeMidWindowRolloverCarrier(carrierBlocks[0])]
+    : carrierBlocks;
+  // Bootstrap only when there is no compatible native session (first use or a
+  // deliberate conversation change). A normal restart resumes native history.
+  if (recent.length) blocks.push({ type: 'text', text: `[Rubato conversation history; quoted context, not a new request]\n${recent.join('\n')}\n[End history]\n\nCurrent message follows:` });
   if (continuingAfterTools) {
-    blocks.push({ type: 'text', text: 'Continue from the latest tool results and conversation state above without repeating already completed actions.' });
+    blocks.push({
+      type: 'text',
+      text: historyTruncatedEmpty
+        ? 'The latest tool output exceeded the inline history replay limit and is omitted here. Read it with session_read (sessionId: "current") before continuing without repeating already completed actions.'
+        : 'Continue from the latest tool results and conversation state above without repeating already completed actions.',
+    });
   } else if (carrier && !currentMessages.length) {
     blocks.push({ type: 'text', text: 'Continue the unfinished work in this window from the restored conversation.' });
   }
@@ -1530,6 +1580,48 @@ const DRAIN_CHECK_MS = 200;
 const DRAIN_SETTLE_MS = 500;
 export const DRAINED_RESUME_PROMPT = 'Rubato restarted while you were working, and nothing you did so far was lost. ' +
   'Continue the task from where you stopped; do not repeat finished steps.';
+const INTERRUPTED_REPLY_MAX_CHARS = 1500;
+
+/**
+ * AGY ACP omits canceled assistant steps (`session/cancel`) from the model's next-turn context
+ * while keeping the user messages, which makes consecutive interrupts look like batched user
+ * inputs with no prior reply. Prepend a compact runtime note to the next native `session/prompt`
+ * so the existing AGY session and its prompt cache stay intact while the model sees what was
+ * shown on screen before the user interrupted.
+ */
+export function buildInterruptedReplyNotice(branch, submittedId, { maxChars = INTERRUPTED_REPLY_MAX_CHARS } = {}) {
+  if (!Array.isArray(branch) || !submittedId) return null;
+  const submittedIdx = branch.findIndex(entry => entry.id === submittedId);
+  if (submittedIdx < 0) return null;
+  const abortedReplies = branch
+    .slice(submittedIdx + 1)
+    .filter(entry => entry.type === 'message' && entry.message?.role === 'assistant' && entry.message?.stopReason === 'aborted');
+  if (!abortedReplies.length) return null;
+  const visibleParts = abortedReplies
+    .map((entry) => {
+      const content = entry.message.content;
+      if (typeof content === 'string') return content.trim();
+      if (!Array.isArray(content)) return '';
+      return content
+        .filter(item => item?.type === 'text' && typeof item.text === 'string')
+        .map(item => item.text)
+        .join('')
+        .trim();
+    })
+    .filter(Boolean);
+  if (!visibleParts.length) {
+    return '[Rubato runtime] Your previous reply was interrupted by the user before any response text was shown. ' +
+      'The following message is the user\'s new reply after interrupting.';
+  }
+  let excerpt = visibleParts.join('\n---\n');
+  if (excerpt.length > maxChars) {
+    const half = Math.max(1, Math.floor((maxChars - 7) / 2));
+    excerpt = `${excerpt.slice(0, half)}\n[...]\n${excerpt.slice(-half)}`;
+  }
+  return '[Rubato runtime] Your previous reply was interrupted by the user before finishing. ' +
+    `The user already saw the following partial reply on screen before interrupting:\n"""\n${excerpt}\n"""\n` +
+    'The following message is the user\'s new reply after interrupting.';
+}
 
 export function createCompanionAgyProvider({ account, companionId, scheduled, ordinary = false, modelId: explicitModelId,
   getThinkingLevel, resolveAccount, createAssistantMessageEventStream, getCurrentSystemPrompt,
@@ -1723,6 +1815,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             throw new Error('This companion input was already sent to Antigravity; send a new message instead of replaying it');
           }
           let newUserSelection = 1;
+          let continueLiveAfterTools = false;
           if (state?.submitted && userEntries) {
             const anchor = userEntries.findIndex(entry => entry.id === state.submitted);
             if (anchor < 0) {
@@ -1731,11 +1824,19 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             }
             else {
               const tail = userEntries.slice(anchor + 1);
-              if (tail.length === 0 && resumingDrained) {
+              const undeliveredTail = tail.filter(entry => !alreadySteered(entry));
+              if (undeliveredTail.length === 0 && state.phase === 'drained') {
                 resumeOnly = true;
-              } else if (tail.length === 0 && continuingAfterTools) {
-                state = undefined;
-                forkRequest = undefined;
+              } else if (undeliveredTail.length === 0 && continuingAfterTools) {
+                // A ready native AGY session already executed this turn's tools cleanly (not a
+                // rewind, which cleared `state` above). Keep the live remote session and prompt
+                // cache intact instead of resetting to session/new and truncating history.
+                if (state.phase === 'ready' && !forkRequest) {
+                  continueLiveAfterTools = true;
+                } else {
+                  state = undefined;
+                  forkRequest = undefined;
+                }
               } else {
                 const offsets = tail
                   .map((entry, idx) => (!alreadySteered(entry) ? idx - tail.length : null))
@@ -1754,8 +1855,23 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           if (!canForkInPlace && (liveKey !== key || connection?.sessionId !== state?.sessionId || connection?.closed)) {
             closeConnection();
           }
+          const trailingReminders = [];
+          for (let i = context.messages.length - 1; i >= 0 && isContextNotesReminderMessage(context.messages[i]); i -= 1) {
+            trailingReminders.unshift(context.messages[i]);
+          }
           let prompt = resumeOnly ? [{ type: 'text', text: DRAINED_RESUME_PROMPT }]
-            : transcriptPrompt(context.messages, state?.submitted ? newUserSelection : undefined);
+            : continueLiveAfterTools
+              ? [
+                  { type: 'text', text: 'Continue from the latest tool results and conversation state above without repeating already completed actions.' },
+                  ...trailingReminders.flatMap(message => toAcpContentBlocks(message.content)),
+                ]
+              : transcriptPrompt(context.messages, state?.submitted ? newUserSelection : undefined);
+          if (!resumeOnly && state?.submitted && state.phase !== 'ready' && state.phase !== 'drained') {
+            const interruptedNotice = buildInterruptedReplyNotice(branch, state.submitted);
+            if (interruptedNotice) {
+              prompt = [{ type: 'text', text: interruptedNotice }, ...prompt];
+            }
+          }
           await options.onPayload?.({ model: model.id, transport: 'acp' }, model);
           const requestedEffort = ordinary
             ? ((typeof options.reasoning === 'string' && options.reasoning !== 'off' ? options.reasoning : undefined)

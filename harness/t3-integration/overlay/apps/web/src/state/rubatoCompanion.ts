@@ -514,20 +514,9 @@ export const rubatoCompanion = {
  * connecting or when a configured remote host is offline (never silently falls back to local).
  */
 export function useReadyEnvironmentId(): EnvironmentId | null {
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const environments = useEnvironments();
-  const clientSettings = useClientSettings();
-  const connectedIds = useMemo(
-    () => environments.filter((env) => env.connection?.phase === "connected").map((env) => env.id),
-    [environments],
-  );
-  const targetId = resolveCompanionHostEnvironmentId(
-    clientSettings.rubatoCompanionHostEnvironmentId,
-    primaryEnvironmentId,
-    connectedIds,
-  ) as EnvironmentId | null;
-  const prepared = usePreparedConnection(targetId);
-  return targetId !== null && Option.isSome(prepared) ? targetId : null;
+  const { resolvedHostId } = useCompanionHost();
+  const prepared = usePreparedConnection(resolvedHostId);
+  return resolvedHostId !== null && Option.isSome(prepared) ? resolvedHostId : null;
 }
 
 /** Exposes configured host vs resolved host for Settings › Companion. */
@@ -538,11 +527,10 @@ export function useCompanionHost(): {
   readonly remoteOffline: boolean;
 } {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const environments = useEnvironments();
-  const clientSettings = useClientSettings();
-  const configured = clientSettings.rubatoCompanionHostEnvironmentId?.trim() || null;
+  const { environments } = useEnvironments();
+  const configured = useClientSettings((settings) => settings.rubatoCompanionHostEnvironmentId)?.trim() || null;
   const connectedIds = useMemo(
-    () => environments.filter((env) => env.connection?.phase === "connected").map((env) => env.id),
+    () => environments.filter((env) => env.connection.phase === "connected").map((env) => env.environmentId),
     [environments],
   );
   const resolvedHostId = resolveCompanionHostEnvironmentId(configured, primaryEnvironmentId, connectedIds) as EnvironmentId | null;
@@ -564,7 +552,13 @@ export async function switchCompanionHost(
     await rubatoCompanion.saveSettings(previousEnvironmentId, { enabled: false }).catch(() => {});
   }
   const settingValue = normalizeCompanionHostSetting(targetEnvironmentId, primaryEnvironmentId);
-  await persistClientSettingsUpdate({ rubatoCompanionHostEnvironmentId: settingValue });
+  await persistClientSettingsUpdate((current) => {
+    if (settingValue === undefined) {
+      const { rubatoCompanionHostEnvironmentId: _removed, ...rest } = current;
+      return rest;
+    }
+    return { ...current, rubatoCompanionHostEnvironmentId: settingValue };
+  });
   await rubatoCompanion.saveSettings(targetEnvironmentId, { enabled: true }).catch(() => {});
   settingsRevision++;
   refreshing = null;

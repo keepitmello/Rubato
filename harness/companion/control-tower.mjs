@@ -238,6 +238,7 @@ export function boundaryReader() {
     const at = Date.parse(entry?.timestamp);
     let mode;
     if (entry?.type === 'compaction') mode = entry.details?.source === NEW_WINDOW_SOURCE ? 'fresh' : 'compact';
+    if (entry?.type === 'compaction' && entry.details?.source === 'new-window') mode = 'fresh';
     else if (entry?.type === 'message' && entry.message?.role === 'assistant' && Array.isArray(entry.message.content)
       && entry.message.content.some(isServerCompaction)) mode = 'compact';
     if (mode && typeof entry.id === 'string') last = { id: entry.id, mode, at: Number.isFinite(at) ? at : undefined, before: lastAt };

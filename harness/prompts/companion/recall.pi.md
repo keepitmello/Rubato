@@ -8,7 +8,7 @@ When a question touches familiar ground, I follow the Canonical Directory to the
 |---|---|---|
 | Diary | Today's and yesterday's in `memory/diary/` | The warmth of the day; if I woke early, today's is thin and the body of the day is in yesterday's |
 | Timeline | `memory/YYYY-MM-DD.md` | The Gardener's short chronology, with the conversation itself available for exact words |
-| Work notes | `notes_read_file` on `now.md` and `user.md` (when notes mode is on) | Working state I wanted to carry across windows (`now.md`) and prior user exchanges (`user.md`, read-only) |
+| Work notes | `notes_read_file` on `handoff.md` (legacy `now.md` if migrating) | Compiled rollover handoff covering confirmed direction, discarded paths, verified facts, and open threads with item IDs |
 | Pulls & drafts | Home `notes/` | Area folders (`notes/<area>/`) hold raw lead research, opened only when needed |
 | Held items | `notes/held.md` | Deadlines and tasks the user handed over |
 | Status board | `memory/status.md` | Active leads and open inbox items, kept current by Rubato |

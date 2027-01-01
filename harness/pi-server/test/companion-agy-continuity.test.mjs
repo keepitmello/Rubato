@@ -104,15 +104,25 @@ function fixture(t, options = {}) {
 }
 
 for (const ordinary of [true, false]) {
-  test(`ACP ordinary=${ordinary}: lean Turn-1 bootstrap names now.md and user.md without inline dump, never history or live input`, async t => {
+  test(`ACP ordinary=${ordinary}: lean Turn-1 bootstrap names handoff.md without mandatory user.md, never history or live input`, async t => {
     const f = fixture(t, { provider: { ordinary } });
     const pi = fakeSession(t);
+    const seenPrompts = [];
     const c = new ContextNotesController(pi.pi, pi.ctx, { requireEngine: false,
-      env: { RUBATO_PI_ROLE: ordinary ? 'lead' : 'companion' } });
+      env: { RUBATO_PI_ROLE: ordinary ? 'lead' : 'companion' },
+      handoffOptions: {
+        loadModels: async () => [{ model: 'agy/gemini-helium', reasoning: 'low' }],
+        runAgyTurn: async ({ message }) => {
+          seenPrompts.push(message);
+          return { code: 0, stdout: '## Confirmed direction & constraints\n- Keep rendering clean\n\n## Discarded paths & failed attempts\n- None\n\n## Verified facts & context\n- rendering checked\n\n## Open threads & next step\n- Continue' };
+        },
+      } });
     t.after(() => c.close());
     pi.addMessage('user', 'comprehension, not layout', { rubatoOrigin: 'person', rubatoAppText: null });
-    c.writeNote({ path: 'now.md', text: 'rendering checked' }, pi.ctx);
+    c.writeNote({ path: 'now.md', text: 'legacy rendering checked' }, pi.ctx);
     await c.manual(pi.ctx);
+    assert.equal(seenPrompts.length, 1);
+    assert.match(seenPrompts[0], /legacy rendering checked/);
     const trigger = ordinary ? 'Cold user return' : 'Companion wake';
     if (ordinary) pi.addMessage('user', trigger, { rubatoOrigin: 'person' });
     else pi.append({ type: 'custom_message', customType: 'rubato-session-message', details: { kind: 'wake' }, content: trigger });
@@ -120,8 +130,8 @@ for (const ordinary of [true, false]) {
     const [restored, continuation] = transcriptPrompt([carrier]);
     assert.match(restored.text, /^<rubato_context_window_v1>/);
     const hint = JSON.parse(restored.text.slice('<rubato_context_window_v1>\n'.length, -'\n</rubato_context_window_v1>'.length)).hint;
-    assert.match(hint, /"now\.md"/);
-    assert.match(hint, /"user\.md"/);
+    assert.match(hint, /"handoff\.md"/);
+    assert.doesNotMatch(hint, /"user\.md"/);
     assert.match(hint, /notes_read_file/);
     assert.match(hint, /session_search/);
     assert.match(hint, /session_read/);
@@ -130,9 +140,9 @@ for (const ordinary of [true, false]) {
     assert.doesNotMatch(restored.text, /Cold user return|Companion wake/);
     assert.match(continuation.text, /Continue/);
     assert.throws(() => transcriptPrompt([carrier], 1), /No new companion input/);
-    // Prior user exchanges live in read-only user.md and working state in now.md.
-    assert.match(c.store.noteRead({ path: 'user.md' }).text, /comprehension, not layout/);
-    assert.equal(c.store.noteRead({ path: 'now.md' }).text, 'rendering checked');
+    // Legacy now.md remains readable, compiled handoff.md is active, and user.md is still passive for old readers.
+    assert.match(c.store.noteRead({ path: 'handoff.md' }).text, /rendering checked/);
+    assert.equal(c.store.noteRead({ path: 'now.md' }).text, 'legacy rendering checked');
     if (ordinary) f.sessionManager.user(trigger); else f.sessionManager.wake(trigger);
     const messages = [carrier, { role: 'assistant', content: 'noise'.repeat(40_000) }, ...f.messages()];
     assert.equal((await f.stream(messages)).stopReason, 'stop');
@@ -661,4 +671,114 @@ test('transcriptPrompt remains backward-compatible with legacy combined context-
   assert.match(carrierBlock.text, /<\/rubato_restoration_v1>$/);
   assert.equal(inputBlock.text, 'Actual follow-up');
   assert.doesNotMatch(inputBlock.text, /Rubato conversation history/);
+});
+
+test('transcriptPrompt neutralizes rollover read-directive on mid-window re-bootstrap after completed assistant turn', () => {
+  const rolloverCarrier = {
+    role: 'user',
+    content: [
+      '<rubato_context_window_v1>',
+      JSON.stringify({
+        firstWindowId: '01first',
+        previousWindowId: '01prev',
+        windowId: '01curr',
+        number: 3,
+        hint: 'Fresh context window of an ongoing conversation (previous window 01prev). Before answering, read "now.md" and "user.md" with notes_read_file.',
+      }),
+      '</rubato_context_window_v1>',
+    ].join('\n'),
+  };
+  // Turn 1 of Window 3 (no assistant turn yet): rollover hint stays intact.
+  const turn1 = transcriptPrompt([rolloverCarrier, { role: 'user', content: 'First message in W3' }]);
+  assert.match(turn1[0].text, /Before answering, read \\"now\.md\\" and \\"user\.md\\"/);
+
+  // Mid-window re-bootstrap (assistant turn already completed in W3): rollover hint is neutralized.
+  const midWindow = transcriptPrompt([
+    rolloverCarrier,
+    { role: 'user', content: 'First message in W3' },
+    { role: 'assistant', content: [{ type: 'text', text: 'Done with turn 1' }] },
+    { role: 'user', content: 'Follow-up 1 hour later' },
+  ]);
+  assert.match(midWindow[0].text, /^<rubato_context_window_v1>/);
+  assert.doesNotMatch(midWindow[0].text, /Before answering, read/);
+  assert.match(midWindow[0].text, /do not treat this as a fresh window rollover/);
+  assert.match(midWindow[1].text, /Done with turn 1/);
+  assert.equal(midWindow[2].text, 'Follow-up 1 hour later');
+});
+
+for (const ordinary of [true, false]) {
+  test(`ACP ordinary=${ordinary}: tool-result continuation after live steer reuses ready session and preserves trailing reminder`, async t => {
+    const { BYTE_NUDGE_TEXT, reminderMessage } = await import('../../rubato-pi/src/context-notes/reminder.mjs');
+    const f = fixture(t, { provider: { ordinary } });
+    const reply = await f.turn('Task');
+    assert.equal(reply.stopReason, 'stop');
+    const steeredId = f.sessionManager.user('Live steering note');
+    f.route.markSteered(steeredId);
+    f.sessionManager.message(reply);
+    f.sessionManager.message({ role: 'toolResult', toolCallId: 'tc-1', toolName: 'bash', content: [{ type: 'text', text: 'done' }] });
+    const byteReminder = reminderMessage({ data: { text: BYTE_NUDGE_TEXT } });
+    const resumed = await f.stream([...f.messages(), byteReminder]);
+    assert.equal(resumed.stopReason, 'stop');
+    assert.equal(f.opened.length, 1, 'keeps the ready live session without resetting');
+    assert.equal(f.prompts.length, 2);
+    assert.match(f.prompts[1][0].text, /Continue from the latest tool results/);
+    assert.equal(f.prompts[1][1]?.text, BYTE_NUDGE_TEXT);
+  });
+}
+
+test('transcriptPrompt does not neutralize on failed/evicted turns and warns when latest >180K result is omitted', () => {
+  const rolloverCarrier = {
+    role: 'user',
+    content: [
+      '<rubato_context_window_v1>',
+      JSON.stringify({
+        firstWindowId: '01first',
+        previousWindowId: '01prev',
+        windowId: '01curr',
+        number: 1,
+        hint: 'Fresh context window of an ongoing conversation (previous window 01prev). Before answering, read "handoff.md" with notes_read_file.',
+      }),
+      '</rubato_context_window_v1>',
+    ].join('\n'),
+  };
+  // Failed assistant turn must NOT neutralize the rollover carrier.
+  const failed = transcriptPrompt([
+    rolloverCarrier,
+    { role: 'user', content: 'First question' },
+    { role: 'assistant', stopReason: 'error', content: [] },
+    { role: 'user', content: 'Retry' },
+  ]);
+  assert.match(failed[0].text, /Before answering, read \\"handoff\.md\\"/);
+
+  // Companion new-window carrier (number=0, previousWindowId=null) DOES neutralize after a completed turn.
+  const compCarrier = {
+    role: 'user',
+    content: [
+      '<rubato_context_window_v1>',
+      JSON.stringify({
+        firstWindowId: '01first',
+        previousWindowId: null,
+        windowId: '01first',
+        number: 0,
+        hint: 'Fresh context window of an ongoing conversation. Before answering, read "handoff.md" with notes_read_file.',
+      }),
+      '</rubato_context_window_v1>',
+    ].join('\n'),
+  };
+  const compResumed = transcriptPrompt([
+    compCarrier,
+    { role: 'user', content: 'Start' },
+    { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Completed reply' }] },
+    { role: 'user', content: 'Next' },
+  ]);
+  assert.match(compResumed[0].text, /do not treat this as a fresh window rollover/);
+
+  // Single >180K tool result evicted completely must warn to use session_read, not claim it is "above".
+  const oversized = transcriptPrompt([
+    rolloverCarrier,
+    { role: 'user', content: 'Inspect giant output' },
+    { role: 'toolResult', toolName: 'bash', content: [{ type: 'text', text: 'Z'.repeat(200_000) }] },
+  ]);
+  assert.match(oversized.at(-1).text, /exceeded the inline history replay limit/);
+  assert.match(oversized.at(-1).text, /session_read/);
 });

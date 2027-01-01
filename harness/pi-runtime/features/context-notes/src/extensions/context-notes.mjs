@@ -4,7 +4,7 @@ import {
   HISTORY_NOTES_MODE, SUMMARY_MODE, contextMode, historyNotesEnabled,
   isUserExplicitContextMode, setContextMode,
 } from "../context-notes/config.mjs";
-import { ContextNotesController, guidanceFor, periodicNotesNudge } from "../context-notes/controller.mjs";
+import { ContextNotesController, guidanceFor } from "../context-notes/controller.mjs";
 import { assertEngineParts, recordSessionFailure } from "../context-notes/engine-gate.mjs";
 import {
   NOTES_RESUME_IN_SUMMARY,
@@ -211,10 +211,9 @@ export async function installContextNotes(pi, options = {}) {
   pi.on("system_prompt", async (event, ctx) => {
     if (!notesActive()) return;
     const base = event.systemPrompt ?? ctx.getSystemPrompt?.() ?? "";
-    // The text follows the model's context strategy (Astra's is unchanged); it is a pure
-    // function of the model (and of whether this runtime gets the periodic nudge), so every
-    // request of a session sees the same prompt.
-    const guidance = guidanceFor(ctx.model, undefined, { periodicNudge: periodicNotesNudge(liveEnv) });
+    // The text follows the model's context strategy; it is a pure function of the model,
+    // so every request of a session sees the same prompt.
+    const guidance = guidanceFor(ctx.model);
     return { systemPrompt: base.includes(guidance) ? base : `${base}\n\n${guidance}` };
   });
   pi.on("context", async (event, ctx) => {
@@ -242,7 +241,7 @@ export async function installContextNotes(pi, options = {}) {
   // applyCompaction 이 isCompacting 으로 거부한다. 그래서 훅은 계속 거부만 하고,
   // 컷은 이 명령이 훅 바깥에서 돈다.
   pi.registerCommand("compact", {
-    description: "지금 문맥을 정리해요. 작업 노트 모드에서는 노트를 저장하고 새 문맥 창으로 넘어가요",
+    description: "지금 문맥을 정리해요. 작업 노트 모드에서는 handoff.md를 컴파일하고 새 문맥 창으로 넘어가요",
     async handler(args, ctx) {
       const customInstructions = typeof args === "string" ? args.trim() : "";
       if (!notesActive()) {
@@ -254,7 +253,7 @@ export async function installContextNotes(pi, options = {}) {
     },
   });
   pi.registerCommand("new-context", {
-    description: "작업 노트를 저장하고 요약 없이 새 문맥 창으로 넘어가요",
+    description: "handoff.md를 컴파일하고 요약 없이 새 문맥 창으로 넘어가요",
     async handler(_args, ctx) {
       if (!notesActive()) {
         ctx.ui?.notify?.(SUMMARY_SESSION_COMMAND_NOTICE, "warning");
@@ -285,16 +284,18 @@ export async function installContextNotes(pi, options = {}) {
     const run = () => {
       const ctrl = getController(payload.ctx);
       if (payload.mode === "checkpoint-only") {
-        const promise = ctrl.saveCheckpoint(payload.ctx, { reason: payload.reason });
-        if (ctrl.checkpointRequested) payload.checkpointTurnStarted = true;
-        return promise;
+        return Promise.resolve(ctrl.saveCheckpoint(payload.ctx, { reason: payload.reason })).then((result) => {
+          if (ctrl.checkpointRequested) payload.checkpointTurnStarted = true;
+          return result;
+        });
       }
       if (payload.mode === "roll-on-return") {
         return ctrl.rollOnReturn(payload.ctx);
       }
-      const promise = ctrl.manual(payload.ctx, { reason: payload.reason });
-      if (ctrl.checkpointRequested) payload.checkpointTurnStarted = true;
-      return promise;
+      return Promise.resolve(ctrl.manual(payload.ctx, { reason: payload.reason })).then((result) => {
+        if (ctrl.checkpointRequested) payload.checkpointTurnStarted = true;
+        return result;
+      });
     };
     try {
       payload.promise = Promise.resolve(run()).catch((error) => { report(error, payload.ctx); });

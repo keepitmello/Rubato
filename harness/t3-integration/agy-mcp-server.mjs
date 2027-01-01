@@ -351,12 +351,46 @@ async function runBrowserAgent(args, deps) {
     ?? (await import("./src/device-client.mjs")).notifyBrowserMirror;
   const opt = (name, value) => (typeof value === "string" && value.trim() ? [`--${name}=${value.trim()}`] : []);
   const mirrorId = randomUUID();
+  const ownerSessionId = typeof deps.env?.T3CODE_THREAD_ID === "string" && deps.env.T3CODE_THREAD_ID.trim()
+    ? deps.env.T3CODE_THREAD_ID.trim()
+    : null;
+  const asideTitle = `Rubato-${mirrorId}`;
+  let inlineDir = null;
+  const mirrorBase = { id: mirrorId, backend, prompt };
+  if (ownerSessionId) {
+    try {
+      const home = await realpath(deps.env?.HOME || deps.env?.USERPROFILE || homedir());
+      const rawDir = path.join(home, ".rubato", "research", "inline", mirrorId);
+      await mkdir(rawDir, { recursive: true, mode: 0o700 });
+      inlineDir = await realpath(rawDir);
+      const jobRecord = {
+        id: mirrorId,
+        dir: inlineDir,
+        pid: process.pid,
+        name: "browser_agent",
+        backend,
+        ...(backend === "aside"
+          ? {
+              asideTitle,
+              target: [...opt("account", args.account), ...opt("host", args.host)],
+              ...(typeof args.profile === "string" && args.profile.trim() ? { asideProfile: args.profile.trim() } : {}),
+            }
+          : {}),
+      };
+      await writeFile(path.join(inlineDir, "job.json"), JSON.stringify(jobRecord), { mode: 0o600 });
+      mirrorBase.ownerSessionId = ownerSessionId;
+      mirrorBase.workerDir = inlineDir;
+      mirrorBase.workerPid = process.pid;
+    } catch {
+      inlineDir = null;
+    }
+  }
 
   if (backend === "ego") {
     const runDir = await mkdtemp(path.join(await usableTmpDir(deps.env), "rubato-agy-ego-"));
     const promptFile = path.join(runDir, "prompt.md");
     await writeFile(promptFile, prompt, { mode: 0o600 });
-    void notifyMirror("session-start", { id: mirrorId, backend: "ego", prompt });
+    void notifyMirror("session-start", mirrorBase);
     let status = "failed";
     let errorMessage;
     try {
@@ -393,19 +427,25 @@ async function runBrowserAgent(args, deps) {
     } finally {
       void notifyMirror("session-stop", { id: mirrorId, status, error: errorMessage });
       await rm(runDir, { recursive: true, force: true }).catch(() => {});
+      if (inlineDir) await rm(inlineDir, { recursive: true, force: true }).catch(() => {});
     }
   }
 
   if (typeof args.model === "string" && BLOCKED_ASIDE_MODELS.has(args.model)) {
+    if (inlineDir) await rm(inlineDir, { recursive: true, force: true }).catch(() => {});
     return toolResult("browser_agent: that model is not available on the configured Aside account.", true);
   }
   const aside = await deps.findExecutable("aside", deps.env);
-  if (!aside) return toolResult("browser_agent: `aside` CLI was not found on PATH, ~/.local/bin, or %LOCALAPPDATA%\\Aside\\CLI\\current.", true);
+  if (!aside) {
+    if (inlineDir) await rm(inlineDir, { recursive: true, force: true }).catch(() => {});
+    return toolResult("browser_agent: `aside` CLI was not found on PATH, ~/.local/bin, or %LOCALAPPDATA%\\Aside\\CLI\\current.", true);
+  }
 
   const cliArgs = [
     "exec",
     "--json",
     "--timeout=45m",
+    ...(inlineDir ? [`--title=${asideTitle}`] : []),
     ...opt("account", args.account),
     ...opt("host", args.host),
     ...opt("profile", args.profile),
@@ -414,7 +454,7 @@ async function runBrowserAgent(args, deps) {
     "--",
     prompt,
   ];
-  void notifyMirror("session-start", { id: mirrorId, backend: "aside", prompt, snapshotTabs: true });
+  void notifyMirror("session-start", { ...mirrorBase, snapshotTabs: true });
   let status = "failed";
   let asideSessionId;
   let errorMessage;
@@ -446,6 +486,7 @@ async function runBrowserAgent(args, deps) {
     return toolResult(truncate([`browser_agent failed: ${error.message}`, output].filter(Boolean).join("\n")), true);
   } finally {
     void notifyMirror("session-stop", { id: mirrorId, status, asideSessionId, error: errorMessage });
+    if (inlineDir) await rm(inlineDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
