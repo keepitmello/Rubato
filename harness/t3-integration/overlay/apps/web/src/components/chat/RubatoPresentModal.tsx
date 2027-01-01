@@ -86,7 +86,7 @@ export function useReadAtBottom(
       if (pending.current || acknowledged.current >= reading.asOf || !element.clientHeight ||
           element.scrollHeight - element.scrollTop - element.clientHeight > 2 ||
           !getDocumentActivity().focused || !getDocumentActivity().visible ||
-          document.querySelector("[data-rubato-progress-list]")) return;
+          document.querySelector("[data-rubato-progress-list], [data-rubato-proposal-modal]")) return;
       if (reading.unreadCount && !firstUnread(items, reading)) return;
       pending.current = true;
       void rubatoCompanion.markRead(environmentId, companionId, reading.asOf)
