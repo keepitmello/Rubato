@@ -28,6 +28,7 @@ import {
 } from "react";
 
 import { cn } from "../lib/utils";
+import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { primaryServerProvidersAtom } from "../state/server";
 import {
   type StatsAnswer,
@@ -151,7 +152,7 @@ function useStats(offsets: { readonly weekOffset: number; readonly monthOffset: 
     setError(null);
     setTick((value) => value + 1);
   };
-  return { answer, error, retry };
+  return { answer, error, retry, connected: environmentId !== null };
 }
 
 function useKnownModels(): KnownModel[] {
@@ -1324,7 +1325,7 @@ export function RubatoStatsPanel() {
       return next;
     });
   }, []);
-  const { answer, error, retry } = useStats({ weekOffset: offsets.week, monthOffset: offsets.month });
+  const { answer, error, retry, connected } = useStats({ weekOffset: offsets.week, monthOffset: offsets.month });
   const known = useKnownModels();
   const [mode, setMode] = useState<RhythmMode>("day");
   const [group, setGroup] = useState<EpisodeGroup | "All">("All");
@@ -1407,13 +1408,19 @@ export function RubatoStatsPanel() {
           </div>
         </div>
 
-        {error ? (
+        {!connected ? (
+          <p role="status" className="mt-10 text-sm text-muted-foreground">
+            {isLocalEnvironmentDisabled()
+              ? "To see stats from this computer, enable the local environment in Settings → Connections & Devices."
+              : "Connecting to environment…"}
+          </p>
+        ) : error ? (
           <div role="alert" className="mt-4 flex items-center gap-2 text-sm text-destructive-foreground">
             {error}
             <Button size="sm" variant="outline" onClick={retry}>Retry</Button>
           </div>
         ) : null}
-        {!error && (answer?.status === "scanning" || !answer) ? <Scanning progress={answer?.status === "scanning" ? answer.progress : null} /> : null}
+        {connected && !error && (answer?.status === "scanning" || !answer) ? <Scanning progress={answer?.status === "scanning" ? answer.progress : null} /> : null}
 
         {stats && !stats.firstDay ? <NoHistory /> : null}
 

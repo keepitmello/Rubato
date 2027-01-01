@@ -6,7 +6,9 @@ import { render } from "../../test/render";
 import { rubatoStats, type StatsPeriod, type StatsReady } from "../state/rubatoStats";
 import { RubatoStatsPanel } from "./RubatoStatsPage";
 
-vi.mock("./settings/RubatoMemorySettings", () => ({ useReadyEnvironmentId: () => "local" }));
+const connection = vi.hoisted(() => ({ ready: true, localDisabled: false }));
+vi.mock("./settings/RubatoMemorySettings", () => ({ useReadyEnvironmentId: () => (connection.ready ? "local" : null) }));
+vi.mock("../localEnvironment", () => ({ isLocalEnvironmentDisabled: () => connection.localDisabled }));
 vi.mock("../state/rubatoStats", () => ({ rubatoStats: { summary: async () => stats } }));
 
 const path = `/workspace/${"long-project-path".repeat(45)}`;
@@ -114,4 +116,33 @@ it("lets the user retry the same history period after its summary fails", async 
   await expect.poll(stepper).toContain("Oct 30");
   expect(summary.mock.calls.map(([, offsets]) => offsets?.monthOffset).filter(Boolean)).toEqual([1, 1]);
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("distinguishes remote-only mode and connection startup from a real scan", async () => {
+  using summary = vi.spyOn(rubatoStats, "summary")
+    .mockResolvedValueOnce({ status: "scanning", progress: { done: 1, total: 2 } })
+    .mockResolvedValue({ ...stats, firstDay: null });
+  connection.ready = false;
+  connection.localDisabled = true;
+  try {
+    await using screen = await render(<RubatoStatsPanel />);
+    expect(screen.container.textContent).toContain("enable the local environment");
+    expect(screen.container.textContent).not.toContain("Reading your session logs");
+    expect(summary).not.toHaveBeenCalled();
+
+    connection.localDisabled = false;
+    await screen.rerender(<RubatoStatsPanel />);
+    expect(screen.container.textContent).toContain("Connecting to environment…");
+    expect(screen.container.textContent).not.toContain("enable the local environment");
+    expect(summary).not.toHaveBeenCalled();
+
+    connection.ready = true;
+    await screen.rerender(<RubatoStatsPanel />);
+    await expect.poll(() => screen.container.textContent).toContain("1 of 2 files");
+    await expect.element(screen.getByText("Nothing to count yet")).toBeInTheDocument();
+    expect(summary.mock.calls.map(([environment]) => environment)).toEqual(["local", "local"]);
+  } finally {
+    connection.localDisabled = false;
+    connection.ready = true;
+  }
 });
