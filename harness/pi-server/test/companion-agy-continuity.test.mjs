@@ -782,3 +782,80 @@ test('transcriptPrompt does not neutralize on failed/evicted turns and warns whe
   assert.match(oversized.at(-1).text, /exceeded the inline history replay limit/);
   assert.match(oversized.at(-1).text, /session_read/);
 });
+
+test('session key ignores instanceId returned by resolveCompanionAgy so existing AGY checkpoints survive rewind', async (t) => {
+  const preUpdateAccount = { home: '/tmp/home', profile: '/tmp/profile', isolated: true, command: '/usr/bin/agy', model: 'gemini-helium' };
+  const updatedAccount = { instanceId: 'agy-rubato-lead-sub', ...preUpdateAccount };
+  const run = async (account, branchEntries, allEntries) => {
+    const recorded = [];
+    const opened = [];
+    const route = createCompanionAgyProvider({
+      account,
+      ordinary: true,
+      companionId: 'owner-1',
+      modelId: 'gemini-helium',
+      markResolved() {},
+      resolveAccount: async () => account,
+      createAssistantMessageEventStream: () => {
+        let end;
+        const result = new Promise(resolve => { end = resolve; });
+        return { push() {}, end, result };
+      },
+      getCurrentSystemPrompt: () => 'SYS',
+      sessionManager: {
+        getSessionId: () => 'owner-1',
+        getBranch: () => branchEntries,
+        getEntries: () => allEntries,
+        appendCustomEntry: (customType, data) => {
+          recorded.push({ id: `cp-${recorded.length}`, type: 'custom', customType, data });
+        },
+      },
+      open: async (opts) => {
+        opened.push({ sessionId: opts.sessionId, forkSessionId: opts.forkSessionId, forkMessageId: opts.forkMessageId });
+        return {
+          sessionId: opts.forkSessionId ? 'forked-sid' : 'orig-sid',
+          closed: false,
+          prompt: async (input) => {
+            input.onUpdate({ sessionUpdate: 'agent_message_chunk', messageId: 'step-2', content: { type: 'text', text: 'ok' } });
+            return { stopReason: 'end_turn', messageId: 'step-2' };
+          },
+          close() {},
+        };
+      },
+    });
+    t.after(() => route.close());
+    const stream = route.config.streamSimple(
+      route.config.models[0],
+      { messages: branchEntries.filter(e => e.type === 'message').map(e => e.message), tools: [] },
+      {
+        providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1:1/mcp', headers: [{ value: 'Bearer fixture' }], close() {} }),
+        providerExecuteTool: async () => ({}),
+        providerExecCwd: '/tmp/cwd',
+        providerNativeReadAllowed: () => true,
+      },
+    );
+    await stream.result;
+    return { recorded, opened };
+  };
+
+  const entries = [
+    { id: 'u1', type: 'message', message: { role: 'user', content: 'turn 1' } },
+    { id: 'a1', type: 'message', message: { role: 'assistant', provider: 'rubato-companion-acp-ordinary', model: 'gemini-helium', content: [{ type: 'text', text: 'reply 1' }] } },
+    { id: 'u2', type: 'message', message: { role: 'user', content: 'turn 2' } },
+  ];
+  // First turn using pre-update account shape (without instanceId) writes checkpoint key.
+  const first = await run(preUpdateAccount, [entries[0], entries[1]], [entries[0], entries[1]]);
+  const cp1 = first.recorded.find(e => e.data?.phase === 'ready');
+  assert.ok(cp1, 'expected ready checkpoint from pre-update run');
+
+  // Rewind branch after a later turn exists, now using updated account shape (with instanceId).
+  const cpLater = { id: 'cp-later', type: 'custom', customType: 'rubato.companion-agy-session', data: { ...cp1.data, submitted: 'u-later', forkMessageId: 'step-9' } };
+  const branchAfterRewind = [entries[0], entries[1], cp1, entries[2]];
+  const allEntries = [entries[0], entries[1], cp1, cpLater, entries[2]];
+  const second = await run(updatedAccount, branchAfterRewind, allEntries);
+  const cp2 = second.recorded.find(e => e.data?.phase === 'ready');
+  assert.ok(cp2, 'expected ready checkpoint from updated run');
+  assert.equal(cp2.data.key, cp1.data.key, 'checkpoint key must remain identical after adding instanceId');
+  assert.equal(second.opened.at(-1)?.forkSessionId, 'orig-sid', 'rewind should fork the existing native session instead of starting fresh');
+  assert.equal(second.opened.at(-1)?.forkMessageId, 'step-2');
+});

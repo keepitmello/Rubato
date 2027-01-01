@@ -1761,7 +1761,12 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 entry.details?.kind === 'create' && entry.details?.goal === true)
             ),
           );
-          const keyParts = [nativeRead ? READ_AGENT_CONFIG : MCP_AGENT_CONFIG, owner, selected, scheduled, ordinary,
+          // Keep checkpoint keys byte-for-byte compatible with pre-v0.2.61 sessions
+          // written before resolveCompanionAgy started returning `instanceId`.
+          const accountKey = selected && typeof selected === 'object' && Object.hasOwn(selected, 'instanceId')
+            ? (({ instanceId: _instanceId, ...rest }) => rest)(selected)
+            : selected;
+          const keyParts = [nativeRead ? READ_AGENT_CONFIG : MCP_AGENT_CONFIG, owner, accountKey, scheduled, ordinary,
             options.providerExecCwd, systemPrompt, edit, windowBoundary, choice, interveningOtherModel];
           if (goalActive) keyParts.push('goal');
           const key = digest(keyParts);
