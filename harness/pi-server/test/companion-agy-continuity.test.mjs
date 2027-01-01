@@ -705,3 +705,80 @@ test('transcriptPrompt neutralizes rollover read-directive on mid-window re-boot
   assert.match(midWindow[1].text, /Done with turn 1/);
   assert.equal(midWindow[2].text, 'Follow-up 1 hour later');
 });
+
+for (const ordinary of [true, false]) {
+  test(`ACP ordinary=${ordinary}: tool-result continuation after live steer reuses ready session and preserves trailing reminder`, async t => {
+    const { BYTE_NUDGE_TEXT, reminderMessage } = await import('../../rubato-pi/src/context-notes/reminder.mjs');
+    const f = fixture(t, { provider: { ordinary } });
+    const reply = await f.turn('Task');
+    assert.equal(reply.stopReason, 'stop');
+    const steeredId = f.sessionManager.user('Live steering note');
+    f.route.markSteered(steeredId);
+    f.sessionManager.message(reply);
+    f.sessionManager.message({ role: 'toolResult', toolCallId: 'tc-1', toolName: 'bash', content: [{ type: 'text', text: 'done' }] });
+    const byteReminder = reminderMessage({ data: { text: BYTE_NUDGE_TEXT } });
+    const resumed = await f.stream([...f.messages(), byteReminder]);
+    assert.equal(resumed.stopReason, 'stop');
+    assert.equal(f.opened.length, 1, 'keeps the ready live session without resetting');
+    assert.equal(f.prompts.length, 2);
+    assert.match(f.prompts[1][0].text, /Continue from the latest tool results/);
+    assert.equal(f.prompts[1][1]?.text, BYTE_NUDGE_TEXT);
+  });
+}
+
+test('transcriptPrompt does not neutralize on failed/evicted turns and warns when latest >180K result is omitted', () => {
+  const rolloverCarrier = {
+    role: 'user',
+    content: [
+      '<rubato_context_window_v1>',
+      JSON.stringify({
+        firstWindowId: '01first',
+        previousWindowId: '01prev',
+        windowId: '01curr',
+        number: 1,
+        hint: 'Fresh context window of an ongoing conversation (previous window 01prev). Before answering, read "handoff.md" with notes_read_file.',
+      }),
+      '</rubato_context_window_v1>',
+    ].join('\n'),
+  };
+  // Failed assistant turn must NOT neutralize the rollover carrier.
+  const failed = transcriptPrompt([
+    rolloverCarrier,
+    { role: 'user', content: 'First question' },
+    { role: 'assistant', stopReason: 'error', content: [] },
+    { role: 'user', content: 'Retry' },
+  ]);
+  assert.match(failed[0].text, /Before answering, read \\"handoff\.md\\"/);
+
+  // Companion new-window carrier (number=0, previousWindowId=null) DOES neutralize after a completed turn.
+  const compCarrier = {
+    role: 'user',
+    content: [
+      '<rubato_context_window_v1>',
+      JSON.stringify({
+        firstWindowId: '01first',
+        previousWindowId: null,
+        windowId: '01first',
+        number: 0,
+        hint: 'Fresh context window of an ongoing conversation. Before answering, read "handoff.md" with notes_read_file.',
+      }),
+      '</rubato_context_window_v1>',
+    ].join('\n'),
+  };
+  const compResumed = transcriptPrompt([
+    compCarrier,
+    { role: 'user', content: 'Start' },
+    { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Completed reply' }] },
+    { role: 'user', content: 'Next' },
+  ]);
+  assert.match(compResumed[0].text, /do not treat this as a fresh window rollover/);
+
+  // Single >180K tool result evicted completely must warn to use session_read, not claim it is "above".
+  const oversized = transcriptPrompt([
+    rolloverCarrier,
+    { role: 'user', content: 'Inspect giant output' },
+    { role: 'toolResult', toolName: 'bash', content: [{ type: 'text', text: 'Z'.repeat(200_000) }] },
+  ]);
+  assert.match(oversized.at(-1).text, /exceeded the inline history replay limit/);
+  assert.match(oversized.at(-1).text, /session_read/);
+});

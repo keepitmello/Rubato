@@ -377,7 +377,7 @@ function createEventBus() {
   };
 }
 
-async function flushMicrotasks(rounds = 8) {
+async function flushMicrotasks(rounds = 32) {
   for (let i = 0; i < rounds; i += 1) await Promise.resolve();
 }
 
@@ -708,6 +708,7 @@ async function createIntegratedNotesHarness(t, { model = AGY_MODEL, usageTokens 
     requireEngine: false,
     flushJournal: () => {},
     checkStorage: () => {},
+    handoffOptions: { loadModels: async () => [], runAgyTurn: async () => ({ code: 1, stdout: "" }) },
     Type: new Proxy({}, { get: () => (...args) => args[0] }),
   });
   attachAutoCompact(pi, { settingsManager: { getGlobalSettings: () => ({ compaction }) }, now, env });
@@ -1671,7 +1672,7 @@ test("wake-only companion window with zero user messages still saves at 25m idle
 
   // Step 1 at 25m idle: fires saveOnly checkpoint without rolling over.
   t.mock.timers.tick(AGY_PRE_EXPIRY_SAVE_MS);
-  await Promise.resolve();
+  await flushMicrotasks();
   assert.equal(h.sent.length, 1);
   assert.equal(h.sent[0].msg.customType, "rubato-context-checkpoint-request");
   assert.equal(h.sent[0].msg.details?.saveOnly, true);

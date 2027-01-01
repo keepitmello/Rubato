@@ -294,7 +294,7 @@ test("a new request that overflows the window before any note covers it still re
   assert.equal(f.c.window.number,1); assert.equal(f.sent.length,0); assert.equal(f.abort.signal.aborted,false);
   const hint=decodeBootstrap(f.c.bootstrap).hint;
   assert.match(hint,/Now rewrite question two around the payment work\./);
-  assert.match(hint,/session_read sessionId="current"/);
+  assert.match(hint,/session_read \{sessionId:"current", entryId:/);
   assert.ok(hint.includes(`"${CHECKPOINT_NOTE}"`),"the earlier note is still listed");
 });
 test("past the target line a repair turn that writes no note at all still cuts", async(t)=>{
@@ -735,7 +735,8 @@ test("new_context tool contract stays concise and states handoff compilation and
   assert.ok(tool);
   assert.ok(tool.description.length <= 280, `tool description should stay concise (${tool.description.length} chars)`);
   assert.match(tool.description, /handoff\.md/);
-  assert.match(tool.description, /compiles/i);
+  assert.match(tool.description, /compiles handoff\.md/i);
+  assert.match(tool.description, /fallback/i);
   assert.doesNotMatch(tool.description, /non-management/i);
-  assert.match(tool.description, /continues in the fresh window/i);
+  assert.match(tool.description, /commits and continues/i);
 });

@@ -23,6 +23,8 @@ import { installNativeLiveProgress } from './native-live-progress.mjs';
 import { archiveSessionFile, DEFAULT_KEEP_WINDOWS, DEFAULT_TRIGGER_WINDOWS } from './session-archive.mjs';
 
 const AGY_ROUTE = Symbol('rubato.hosted.agy-route');
+const AGY_INSTANCE_ID_SYMBOL = Symbol.for('rubato.contextNotes.agyInstanceId');
+const ROLLOVER_FOR_MODEL_SWITCH = Symbol.for('rubato.contextNotes.rolloverForModelSwitch');
 const AGY_DISPOSE = Symbol('rubato.hosted.agy-dispose');
 const AGY_STEER_SUB = Symbol('rubato.hosted.agy-steer-sub');
 const AGY_USER_STEER = Symbol('rubato.hosted.agy-user-steer');
@@ -528,7 +530,34 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
       throw error;
     }
     attachAgyRuntimeLifecycle(runtime, nextRoute);
+    if (runtime.session.sessionManager) {
+      if (account?.instanceId) runtime.session.sessionManager[AGY_INSTANCE_ID_SYMBOL] = account.instanceId;
+      else delete runtime.session.sessionManager[AGY_INSTANCE_ID_SYMBOL];
+    }
     return { provider, id: modelId, contextWindow: model.contextWindow, selection };
+  }
+
+  async function preflightCompanionModel(runtime, selection, env, scheduled) {
+    if (!selection) return;
+    const modelRuntime = runtime.services.modelRuntime;
+    const agySelection = scheduled ? selection : normalizeCompanionAgySelection(selection);
+    const account = await resolveCompanionAgy(agySelection, env);
+    if (account) return;
+    const split = selection.model.indexOf('/');
+    if (split < 1) throw new Error('Select a valid companion model');
+    const provider = selection.model.slice(0, split);
+    const modelId = selection.model.slice(split + 1);
+    if (provider.startsWith(COMPANION_AGY_PROVIDER)) throw new Error('Select the Antigravity account, not its internal route');
+    const model = modelRuntime.getModel(provider, modelId);
+    if (!model) throw new Error(`Companion model is unavailable: ${selection.model}`);
+    const registry = runtime.session.modelRegistry ?? runtime.services.modelRegistry;
+    if (typeof registry?.hasConfiguredAuth === 'function' && !registry.hasConfiguredAuth(model)) {
+      throw new Error(`No API key or auth configured for companion model: ${selection.model}`);
+    }
+    if (typeof registry?.getApiKey === 'function' && typeof registry?.hasConfiguredAuth !== 'function') {
+      const key = await registry.getApiKey(model).catch(() => null);
+      if (!key) throw new Error(`No API key or auth configured for companion model: ${selection.model}`);
+    }
   }
   if (typeof createCliRuntimeFactory !== 'function') throw new Error('Build does not expose the canonical CLI runtime factory');
   let sessionHost;
@@ -790,12 +819,24 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
                   try { previousSelection = validModelSelection(previous.data); }
                   catch { /* A malformed marker must not prevent its own replacement. */ }
                 } else previousSelection = companionModelSelection(metadata.companionId, scope.env);
+                // Preflight and validate the target model BEFORE committing any window rollover.
+                await preflightCompanionModel(runtime, selection, scope.env);
+                const modelSwitchRollover = freshContext
+                  ? runtime.session.sessionManager?.[ROLLOVER_FOR_MODEL_SWITCH]
+                  : undefined;
+                let hasNotesHook = typeof modelSwitchRollover === 'function';
+                if (hasNotesHook) {
+                  const rolled = await modelSwitchRollover('model-switch');
+                  if (!rolled?.applied) {
+                    throw new Error(`Could not roll context window before switching model: ${rolled?.reason ?? 'busy'}`);
+                  }
+                }
                 const result = await configureSessionModel(runtime, metadata, selection, scope.env);
                 companionSelection = selection;
                 if (JSON.stringify(selection) !== JSON.stringify(previousSelection) || freshContext)
                   runtime.session.sessionManager.appendCustomEntry(COMPANION_MODEL_ENTRY, selection);
                 runtime[AGY_RESTORE_ERROR] = undefined;
-                if (freshContext) {
+                if (freshContext && !hasNotesHook) {
                   appendFreshCompanionWindow(runtime.session);
                 }
                 return transport.output({ id: command.id, type: 'response', command: command.type, success: true, data: result });

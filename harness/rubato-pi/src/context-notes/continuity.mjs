@@ -244,8 +244,10 @@ export function userHistoryNote(branch, at, receiver = {}, { budget } = {}) {
   const saved = branch.slice(0, at).findLast(e => e.customType === NOTE_ENTRY &&
     (e.data?.path === CHECKPOINT_NOTE || e.data?.path === LEGACY_CHECKPOINT_NOTE) &&
     (!details.checkpointEntryId || details.checkpointEntryId === e.id));
+  const covered = details.compiledAtCut === true ||
+    (details.checkpointEntryId && saved && saved.id === details.checkpointEntryId && details.uncovered !== true);
   const missingCheckpoint = details.source === SOURCE &&
-    (details.reason === "hard" || !saved || saved.id !== details.checkpointEntryId);
+    (!covered && (details.reason === "hard" || !saved || saved.id !== details.checkpointEntryId));
   const noWorkingNote = details.source !== SOURCE && !saved;
   const parts = [
     "# Prior conversation exchanges (read-only, oldest first)",

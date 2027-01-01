@@ -89,9 +89,58 @@ test('account selection uses the configured official binary, not an arbitrary pr
   }));
   const env = { HOME: home, RUBATO_T3_STATE_DIR: state };
   assert.deepEqual(await resolveCompanionAgy({ instanceId: 'agy', model: HYDROGEN }, env),
-    { home, profile: path.join(home, '.gemini'), isolated: false, command: '/official/agy', model: HYDROGEN });
+    { instanceId: 'agy', home, profile: path.join(home, '.gemini'), isolated: false, command: '/official/agy', model: HYDROGEN });
   await assert.rejects(resolveCompanionAgy({ instanceId: 'other', model: HYDROGEN }, env), /not configured/);
   assert.equal(await resolveCompanionAgy({ instanceId: 'rubato', model: 'anthropic/other' }, env), null);
+});
+
+test('real resolveCompanionAgy returns isolated secondary instanceId and preserves it in handoff fallback', async t => {
+  const { compileHandoff, AGY_INSTANCE_ID_SYMBOL } = await import('../../rubato-pi/src/context-notes/handoff.mjs');
+  const home = await mkdtemp(path.join(tmpdir(), 'rb-agy-sub-fallback-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const state = path.join(home, 'state');
+  await mkdir(state, { recursive: true });
+  await writeFile(path.join(state, 'settings.json'), JSON.stringify({
+    providerInstances: {
+      'agy-rubato-lead-main': {
+        enabled: true, driver: 'antigravity', displayName: 'main',
+        config: { binaryPath: '/official/agy' },
+        environment: [{ name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' }],
+      },
+      'agy-rubato-lead-sub': {
+        enabled: true, driver: 'antigravity', displayName: 'sub',
+        config: { binaryPath: '/official/agy' },
+        environment: [
+          { name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' },
+          { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' },
+        ],
+      },
+    },
+  }));
+  const env = { HOME: home, RUBATO_T3_STATE_DIR: state };
+  const account = await resolveCompanionAgy({ instanceId: 'agy-rubato-lead-sub', model: 'gemini-4-neon' }, env);
+  assert.equal(account.instanceId, 'agy-rubato-lead-sub');
+  assert.equal(account.isolated, true);
+  const calls = [];
+  const res = await compileHandoff({
+    branch: [{ id: 'u1', type: 'message', message: { role: 'user', rubatoOrigin: 'person', content: 'Check account' } }],
+    receiver: { companion: true },
+    env,
+    loadModels: async () => [],
+    ctx: {
+      sessionManager: { [AGY_INSTANCE_ID_SYMBOL]: account.instanceId },
+      model: { provider: 'rubato-companion-acp-segno', api: 'rubato-companion-acp', id: account.model },
+    },
+    runAgyTurn: async (opts) => {
+      calls.push(opts.model);
+      return {
+        code: 0,
+        stdout: '## Confirmed direction & constraints\n- Keep sub [item_id=u1]\n## Discarded paths & failed attempts\n- None\n## Verified facts & context\n- Isolated\n## Open threads & next step\n- Done',
+      };
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.deepEqual(calls, ['agy/agy-rubato-lead-sub/gemini-4-neon']);
 });
 
 test('official account routes distinguish the CLI login from an isolated profile without claiming an expired login', async t => {

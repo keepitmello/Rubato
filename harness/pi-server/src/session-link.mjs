@@ -42,10 +42,10 @@ import {
   normalizeAutoCompactSettings,
   sessionAutoCompactEnabled,
 } from '../../pi-runtime/features/compaction/auto-compact.mjs';
-import { assertCheckpointFresh } from '../../rubato-pi/src/context-notes/checkpoint.mjs';
+import { selectReadyCheckpoint } from '../../rubato-pi/src/context-notes/checkpoint.mjs';
 import { SUMMARY_MODE, historyNotesEnabled } from '../../rubato-pi/src/context-notes/config.mjs';
 import { defaultContextModeForModel, recordedModeFromBranch } from '../../rubato-pi/src/context-notes/mode-policy.mjs';
-import { CHECKPOINT_NOTE, LEGACY_CHECKPOINT_NOTE, NOTE_ENTRY, branchWindow, lastUserId, notePath } from '../../rubato-pi/src/context-notes/protocol.mjs';
+import { branchWindow, lastUserId } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { readAuthoritativeBranch } from '../../rubato-pi/src/context-notes/history-source.mjs';
 import { stripTerminalT3Context } from '../../rubato-pi/src/context-notes/continuity.mjs';
 import { branchOf, createInspector, isAgentId, mergeLiveEntries, projectEntriesForSearch, readEntries, readLiveEntries, turnAround, windowTurn, INSPECT_LIMITS } from './session-inspect.mjs';
@@ -349,15 +349,6 @@ function agyCacheView(activityAt, nowMs) {
   return { state: 'cold' };
 }
 
-function isCheckpointNoteEntry(entry) {
-  if (entry?.type !== 'custom' || entry.customType !== NOTE_ENTRY) return false;
-  try {
-    const resolved = notePath(entry.data?.path);
-    return resolved === CHECKPOINT_NOTE || resolved === LEGACY_CHECKPOINT_NOTE;
-  }
-  catch { return false; }
-}
-
 /**
  * Mirrors auto-compact.mjs `before_agent_start` + ContextNotesController `rollOnReturn`:
  * returns true only when delivering a message right now will deterministically switch to
@@ -386,17 +377,7 @@ export function willRollOnReturnForBranch(branch, model, { env = process.env, co
   const window = branchWindow(branch);
   const userId = lastUserId(branch);
   if (!window?.windowId) return false;
-  const noteEntry = branch.findLast(isCheckpointNoteEntry);
-  if (!noteEntry) return false;
-  if (noteEntry.data?.windowId !== window.windowId) return false;
-  if ((noteEntry.data?.throughUserId ?? null) !== userId) return false;
-  if (!String(noteEntry.data?.text ?? '').trim()) return false;
-  try {
-    assertCheckpointFresh(branch, { id: noteEntry.id });
-    return true;
-  } catch {
-    return false;
-  }
+  return Boolean(selectReadyCheckpoint(branch, { windowId: window.windowId, userId }));
 }
 
 /**
