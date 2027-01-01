@@ -13,6 +13,7 @@ const LOCAL_RUNTIME_FILES = Object.freeze([
   "dispatch-reminder.mjs",
   "external-dig-reminder.mjs",
   "source-clues.mjs",
+  "apps-tool.mjs",
 ]);
 const COMPANION_RUNTIME_FILES = Object.freeze([
   "registry.mjs",
@@ -41,6 +42,12 @@ export const files = Object.freeze([
     path: `rubato-features/companion-home/${name}`,
     sourcePath: fileURLToPath(new URL(`../../../companion/${name}`, import.meta.url)),
   })),
+  Object.freeze({
+    target: "runtime",
+    version: VERSION,
+    path: "rubato-features/companion-home/device-client.mjs",
+    sourcePath: fileURLToPath(new URL("../../../t3-integration/src/device-client.mjs", import.meta.url)),
+  }),
 ]);
 
 export const companionHomeFeature = Object.freeze({ id: "companion-home", patches, files });

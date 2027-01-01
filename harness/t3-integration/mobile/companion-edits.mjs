@@ -77,6 +77,8 @@ export const mobileCompanionOverlays = [
   `${companions}/roomDelivery.ts`,
   `${companions}/RoomPresentation.tsx`,
   `${companions}/roomDelivery.test.tsx`,
+  `${companions}/RoomApps.tsx`,
+  `${companions}/RoomApps.test.tsx`,
   `${companions}/RoomLaunchCard.tsx`,
   `${companions}/RoomLeadsSheet.tsx`,
   `${companions}/RoomLeadsSheet.test.tsx`,

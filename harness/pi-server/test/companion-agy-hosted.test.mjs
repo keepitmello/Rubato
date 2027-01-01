@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createCompanion } from '../../companion/manage.mjs';
@@ -8,6 +8,8 @@ import { loadHostedRuntime, settleCompanionRetry } from '../src/hosted-runtime.m
 import { checkCompanionSettlement } from './fixtures/companion-settlement.mjs';
 import { SessionClient } from '../src/client.mjs';
 import { HYDROGEN, COMPANION_MODEL_ENTRY } from '../src/companion-agy.mjs';
+import { COMPANION_APPS_TOOL } from '../../pi-runtime/features/companion-home/apps-tool.mjs';
+import { buildPromptsInto } from '../../prompts/manifest.mjs';
 
 test('switch waits for cancelled retry to settle but never aborts an active turn', async () => {
   const calls = [];
@@ -33,11 +35,14 @@ const otherModel = 'gemini-4-neon';
 test('the hosted companion keeps its ACP connection across turns and wakes, resumes after restart, and preserves explicit model changes',
   { skip: !candidate, timeout: 45_000 }, async t => {
     const root = await mkdtemp('/tmp/rbagy-');
+    const prompts = path.join(root, 'prompts');
+    await buildPromptsInto(path.dirname(defaultsDir), path.join(prompts, '.build'));
+    await cp(defaultsDir, path.join(prompts, 'companion'), { recursive: true });
     const env = {
       HOME: root, RUBATO_COMPANIONS_FILE: path.join(root, 'companions.json'),
       RUBATO_DEFAULT_COMPANION_HOME: path.join(root, 'segno'),
       RUBATO_T3_STATE_DIR: path.join(root, 't3'), PI_OFFLINE: '1',
-      RUBATO_PROMPTS_DIR: path.dirname(defaultsDir),
+      RUBATO_PROMPTS_DIR: prompts,
     };
     const before = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
     Object.assign(process.env, env);
@@ -135,7 +140,7 @@ async function forCommand() {
     let observed = await waitForTurn(1);
     assert.match(observed.text, /First message in the room\./);
     assert.equal(observed.model, HYDROGEN);
-    for (const name of ['reply', 'companion_settings', 'tool_search', 'call_tool']) {
+    for (const name of ['reply', 'companion_settings', COMPANION_APPS_TOOL, 'tool_search', 'call_tool']) {
       assert.ok(observed.tools.includes(name), `Missing native companion tool: ${name}`);
     }
     const discovered = JSON.parse(observed.discovered.content[0].text).tools;

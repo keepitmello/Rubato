@@ -8,6 +8,7 @@ const root = process.argv[2], exposure = process.argv[3] ?? "direct";
 const sdk = await import(pathToFileURL(join(root, "node_modules/@earendil-works/pi-coding-agent/dist/index.js")));
 const { createRubatoExtensionFactories, createRubatoChildExtensionFactories, createStockTaskRunnerFactories } = await import(pathToFileURL(join(root, "rubato-features/rubato-components/bootstrap.mjs")));
 const childRuntime = await import(pathToFileURL(join(root, "rubato-features/child-runtime/stock-rpc-runtime.mjs")));
+const { COMPANION_APPS_TOOL } = await import(pathToFileURL(join(root, "rubato-features/companion-home/apps-tool.mjs")));
 // The host parent deliberately has the opposite memory exposure. Session cwd,
 // not process cwd, must select both tool configuration and local storage.
 const cwd = join(process.cwd(), "session-cwd"), agentDir = process.env.PI_CODING_AGENT_DIR;
@@ -84,7 +85,7 @@ try {
   // A task child works with the lead's tools. The only differences are the ones stated here:
   // memory is bound to the lead's identity, team management is the lead's, and Agent is a team
   // member's (a plain subagent is at the depth limit).
-  const leadOnly = ["agent_allocation_note", "memory", "memory_apply_patch", "memory_read", "memory_search", "schedule", "mcp__rubato-memory_memory", "mcp__rubato-memory_memory_apply_patch", "team_create", "team_add_member", "team_replace_member", "team_delete", "team_send",
+  const leadOnly = [COMPANION_APPS_TOOL, "agent_allocation_note", "memory", "memory_apply_patch", "memory_read", "memory_search", "schedule", "mcp__rubato-memory_memory", "mcp__rubato-memory_memory_apply_patch", "team_create", "team_add_member", "team_replace_member", "team_delete", "team_send",
     "team_shutdown_request", "team_approve_shutdown", "team_reject_shutdown",
     "team_task_create", "team_task_get", "team_task_list", "team_task_update"];
   const agentFamily = ["Agent", "AgentSend", "AgentCancel", "AgentPause"];

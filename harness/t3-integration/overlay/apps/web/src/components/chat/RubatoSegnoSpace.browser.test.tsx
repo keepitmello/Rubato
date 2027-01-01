@@ -2,6 +2,7 @@ import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import type { ReactNode } from "react";
 import "~/index.css";
 import "~/rubatoPolish.css";
@@ -27,6 +28,12 @@ const FALLBACK_ART_SVG =
 const artDataUrl = (import.meta.env.VITE_RUBATO_SEGNO_ART_URL as string | undefined) || FALLBACK_ART_SVG;
 const captureScreenshots = Boolean(import.meta.env.VITE_RUBATO_SCREENSHOTS);
 
+const tools = vi.fn();
+vi.mock("../../state/session", async original => ({
+  ...(await original<typeof import("../../state/session")>()),
+  readPreparedConnection: () => ({ httpBaseUrl: window.location.origin }),
+}));
+
 const heldMessages = [
   { id: "h1", text: "내일 오전 미팅 일정 10시로 확정해서 메일 보낼까요?", createdAt: "2026-12-28T09:00:00Z", to: { name: "도윤", chatId: "1" } },
   { id: "h2", text: "시연 자료 최신 버전 링크도 같이 첨부해 두었습니다.", createdAt: "2026-12-28T09:05:00Z", to: { name: "지민", chatId: "2" } },
@@ -51,7 +58,7 @@ vi.mock("../../state/rubatoCompanion", async (original) => {
         ],
         finished: [],
         dismissed: [],
-        held: heldMessages,
+        held: tools.getMockImplementation() ? [] : heldMessages,
       }),
       art: async () => ({ art: { url: artDataUrl, version: 1 } }),
     },
@@ -107,7 +114,8 @@ vi.mock("../../state/rubatoSidebarCompanionWork", () => ({
 
 vi.mock("../../state/rubatoHttp", async (original) => ({
   ...(await original<typeof import("../../state/rubatoHttp")>()),
-  postRubato: async (_env: unknown, route: string, action: string) => {
+  postRubato: async (_env: unknown, route: string, action: string, input: unknown) => {
+    if (action === "apps") return tools(input) ?? { apps: [] };
     if (route.includes("call") || action === "calls") return { calls: [] };
     if (action === "presentations") return { presentations: [], readThrough: null };
     if (action === "proposals") return { proposals: [], waking: false };
@@ -335,4 +343,97 @@ it("keeps an unsent records answer when the room narrows, reopens as an overlay 
   await page.viewport(1440, 900);
   await expect.poll(() => panel()?.dataset.mode).toBe("docked");
   await expect.poll(() => answer()?.value).toBe("Friday at 2");
+});
+
+it("opens a room tool from chat or the launcher, preserves the stage and draft, and bridges the active frame only", async () => {
+  const environmentId = EnvironmentId.make("local");
+  const threadId = ThreadId.make("segno-thread");
+  const ref = scopeThreadRef(environmentId, threadId);
+  const draft = useComposerDraftStore.getState();
+  draft.setPrompt(ref, "메모");
+  const app = { id: "lunch", name: "점심 지도", description: "가 보고 싶은 곳 3곳", icon: "🗺️", mode: "server", permissions: ["message"], status: "running", pinned: false };
+  const html = `<script>
+    parent.postMessage({type:'rubato-app',id:'1',method:'theme',params:{}}, '*');
+    onmessage = ({data}) => {
+      const theme = data.theme || data.result;
+      if (theme?.mode) parent.postMessage({type:'rubato-app',id:'2',method:'message',params:{text:theme.mode+':'+theme.locale}}, '*');
+    };
+  </script>`;
+  tools.mockImplementation(({ action, pinned }) => {
+    if (action === "open") return { app, url: `data:text/html,${encodeURIComponent(html)}` };
+    if (action === "pin") app.pinned = pinned;
+    if (action === "list") return { apps: [{ ...app }] };
+    return { result: true };
+  });
+  const entries = sampleEntries.slice(0, 3).map((entry, i) => entry.kind === "message" ? {
+    ...entry, message: { ...entry.message, role: i ? "assistant" as const : "user" as const,
+      text: ["우리 자주 가는 동네 맛집을 지도에 모아 보고 싶어.", "지난번에 이야기한 세 곳을 넣었어요. 갈 때마다 한 곳씩 더해 봐요.", "[[rubato-app:lunch]]"][i]! },
+  } : entry);
+  const root = document.documentElement;
+  root.classList.remove("dark");
+  localStorage.setItem("rubato:segno-panel", "closed");
+  await setUiLanguage("ko");
+  applyThemePalette("ocean", "light");
+  onTestFinished(async () => {
+    tools.mockReset();
+    draft.setPrompt(ref, "");
+    localStorage.clear();
+    root.classList.remove("dark");
+    applyThemePalette("ocean", "light");
+    await setUiLanguage("en");
+  });
+  await page.viewport(1230, 740);
+  await using screen = await render(<MockRoomShell><RubatoSegnoChat entries={entries} working={false} cwd={undefined}
+    environmentId={environmentId} bottomInset={72} threadId={threadId} threadKey={scopedThreadKey(ref)} /></MockRoomShell>, { locale: "ko" });
+  const one = (selector: string) => document.querySelector<HTMLElement>(selector);
+  const click = async (selector: string) => {
+    await expect.poll(() => one(selector)).toBeTruthy();
+    await page.elementLocator(one(selector)!).click();
+  };
+  const capture = async (name: string) => {
+    if (!captureScreenshots) return;
+    await document.fonts.ready;
+    await page.screenshot({ path: `tools-${name}.png` });
+  };
+  const launcher = "header [data-rubato-app-launcher]";
+  const runner = "[data-rubato-app-window]";
+  const card = "[data-rubato-app-card]";
+  await expect.poll(() => screen.container.querySelector(card)?.textContent).toContain(app.name);
+  await expect.poll(() => one("[data-rubato-segno-art][data-shown]")).toBeTruthy();
+  expect(one(launcher)?.title).toBe("새 도구");
+  await capture("card-light-ko");
+  await click(launcher);
+  await expect.poll(() => one("[data-rubato-app-list]")?.textContent).toContain(app.name);
+  await click('[data-rubato-app-row] button[aria-pressed="false"]');
+  await expect.poll(() => one('[data-rubato-app-row] button[aria-pressed="true"]')).toBeTruthy();
+  await capture("launcher-light-ko");
+  await click("[data-rubato-app-row] button");
+  const delivered = (text: string) => tools.mock.calls.some(([input]) => input.action === "host" && input.params.text === text);
+  await expect.poll(() => one(`${runner} iframe`)).toBeTruthy();
+  await expect.poll(() => delivered("light:ko")).toBe(true);
+  const clearOfArt = () => one(runner)!.getBoundingClientRect().right <= one("[data-rubato-segno-state]")!.getBoundingClientRect().left;
+  expect(clearOfArt()).toBe(true);
+  await capture("runner-light-ko");
+  const frame = one(`${runner} iframe`);
+  await click(`${runner} [aria-label="전체 화면으로 보기"]`);
+  expect(one(runner)!.getBoundingClientRect().width).toBeGreaterThanOrEqual(1228);
+  await click(`${runner} [aria-label="전체 화면 종료"]`);
+  expect(one(`${runner} iframe`)).toBe(frame);
+  root.classList.add("dark");
+  applyThemePalette("nocturne", "dark");
+  await page.viewport(960, 540);
+  await expect.poll(() => delivered("dark:ko")).toBe(true);
+  await expect.poll(clearOfArt).toBe(true);
+  await capture("runner-dark-ko");
+  await click(`${runner} [aria-label="새로고침"]`);
+  await expect.poll(() => tools.mock.calls.filter(([input]) => input.action === "open").length).toBe(2);
+  await click(`${runner} [aria-label="도구 다시 시작하기"]`);
+  await expect.poll(() => tools.mock.calls.some(([input]) => input.action === "restart")).toBe(true);
+  await click(`${runner} [aria-label="닫기"]`);
+  expect(one(launcher)?.title).toBe("내 도구");
+  await capture("card-dark-ko");
+  await click(card);
+  await click(`${runner} [aria-label="변경 요청하기"]`);
+  expect(draft.getComposerDraft(ref)?.prompt).toContain("메모\n\n‘점심 지도’");
+  expect(one(runner)).toBeNull();
 });

@@ -28,6 +28,7 @@ import { resolveLiveModelGuide } from "../session-link/model-guide-runtime.mjs";
 import { createSessionLinkFactories, installModelGuideRuntime } from "../session-link/index.mjs";
 import { createCompanionMessengerFactories } from "../companion-messenger/index.mjs";
 import { createCompanionHomeFactories } from "../companion-home/index.mjs";
+import { createCompanionAppsFactory } from "../companion-home/apps-tool.mjs";
 import { createCompanionCallFactories } from "../companion-home/call.mjs";
 import { createAdapterHookFactories } from "../adapter-hooks/index.mjs";
 import { createRemoteSurfaceFactories } from "../remote-surface/index.mjs";
@@ -119,6 +120,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
       { name: "rubato-todo", factory: createTodoExtension() },
       { name: "rubato-goal", factory: createGoalExtension({ agentDir, env }) },
       ...createSessionLinkFactories({ sessionLink, companion: false, env, externalBridge: true }),
+      createCompanionAppsFactory(env),
       ...createAdapterHookFactories().filter((item) => item.name !== "rubato-measurement"),
       { name: "rubato-bash-timeout", factory: createBashTimeoutExtension() },
       { name: "rubato-gui-command-guard", factory: createGuiCommandGuardExtension() },
@@ -169,6 +171,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
     // The companion follows the conversations it starts through the messages they send it, so it
     // gets no tool that waits on one (harness/prompts/companion/tools.pi.md).
     ...createSessionLinkFactories({ sessionLink, companion: env.RUBATO_PI_ROLE === "companion", env }),
+    createCompanionAppsFactory(env),
     // The companion's only way out to a messenger; the message is queued and held for approval
     // unless it is addressed to the person (harness/companion/messenger).
     ...(env.RUBATO_PI_ROLE === "companion" ? createCompanionMessengerFactories({ sessionLink,

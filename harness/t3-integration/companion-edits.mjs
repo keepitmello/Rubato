@@ -19,6 +19,9 @@ export const companionOverlays = [
   'apps/server/src/RubatoExternalQueue.ts',
   'apps/server/src/RubatoExternalLeads.ts',
   'apps/server/src/RubatoCompanion.ts',
+  'apps/server/src/RubatoCompanionApps.ts',
+  'apps/server/src/RubatoCompanionApps.test.ts',
+  'packages/shared/src/rubatoCompanionApps.ts',
   'apps/server/src/RubatoCompanionEvents.ts',
   'apps/server/src/RubatoCompanionTimeline.ts',
   'apps/server/src/RubatoCompanionTimeline.test.ts',
@@ -61,6 +64,7 @@ export const companionOverlays = [
   'apps/web/src/components/chat/rubatoCompanionRoomLayout.ts',
   'apps/web/src/components/chat/rubatoCompanionRoomLayout.test.ts',
   'apps/web/src/components/chat/RubatoSegnoSpace.tsx',
+  'apps/web/src/components/chat/RubatoCompanionApps.tsx',
   'apps/web/src/components/chat/RubatoSegnoSpace.css',
   'apps/web/src/components/chat/RubatoSegnoSpace.test.ts',
   'apps/web/src/components/chat/RubatoSegnoSpace.browser.test.tsx',
@@ -127,7 +131,18 @@ export const companionEdits = {
       '  rubatoShowCompanionLeads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n' +
       '  rubatoCompanionHostEnvironmentId: Schema.optionalKey(TrimmedNonEmptyString),\n'],
   ],
+  // The app proxy owns its sandbox CORS headers and forwards app-specific preflight requests.
+  'apps/server/src/http.ts': [
+    ['          if (path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)) return httpEffect;',
+      '          if (path?.startsWith("/rubato/companion-apps/")) return httpEffect;\n'],
+  ],
+  'apps/server/src/device/DeviceHubProxy.ts': [
+    ['const proxyWebSocket = Effect.fn("DeviceHubProxy.proxyWebSocket")',
+      'export const proxyWebSocket = Effect.fn("DeviceHubProxy.proxyWebSocket")', 'replace'],
+  ],
   'packages/shared/package.json': [
+    ['    "./delimitedPreview": "./src/delimitedPreview.ts",\n',
+      '    "./rubatoCompanionApps": "./src/rubatoCompanionApps.ts",\n'],
     ['    "./delimitedPreview": "./src/delimitedPreview.ts",\n',
       '    "./rubatoProposal": "./src/rubatoProposal.ts",\n    "./rubatoRoomDelivery": {\n      "types": "./src/rubatoRoomDelivery.ts",\n      "import": "./src/rubatoRoomDelivery.ts"\n    },\n'],
     ['    "./delimitedPreview": "./src/delimitedPreview.ts",\n',

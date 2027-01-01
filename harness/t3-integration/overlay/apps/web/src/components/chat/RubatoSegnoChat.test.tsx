@@ -52,6 +52,7 @@ vi.mock("../ui/tooltip", () => ({
   TooltipPopup: () => null,
 }));
 
+const { RoomApps } = await import("./RubatoCompanionApps");
 const { RubatoSegnoChat } = await import("./RubatoSegnoChat");
 const { RubatoSegnoSpace } = await import("./RubatoSegnoSpace");
 
@@ -272,7 +273,24 @@ it("puts a conversation Segno launched below the reply it led to, and a committe
   expect(host.querySelector("[data-testid='work-card']")!.getAttribute("data-session")).toBe("S2");
 });
 
+it("opens a companion's tool card while leaving the same text in the person's message alone", () => {
+  const app = { id: "lunch", name: "Lunch map", version: "1", description: "Saved places", icon: "map",
+    mode: "static" as const, pinned: false, lastOpenedAt: null, status: "ready" as const, permissions: [] };
+  const marker = `[[rubato-app:${app.id}]]`;
+  const open = vi.fn();
+  act(() => root.render(<RoomApps.Provider value={{ apps: [app], open, active: false }}>
+    <RubatoSegnoChat entries={[entry("a", "user", 0, marker), entry("b", "assistant", 1, marker)]}
+      working={false} cwd={undefined} bottomInset={80} threadId="segno-thread" />
+  </RoomApps.Provider>));
+  expect(host.querySelector('[data-side="me"]')?.textContent).toContain(marker);
+  const cards = host.querySelectorAll<HTMLButtonElement>("[data-rubato-app-card]");
+  expect(cards).toHaveLength(1);
+  act(() => cards[0]!.click());
+  expect(open).toHaveBeenCalledWith(app);
+});
+
 it("draws the latest three days under their names, one more near the top, and back to an undrawn turn", () => {
+  vi.setSystemTime(new Date(2026, 10, 15)); // Same-year day labels omit the year.
   const at = (date: number, hour: number) => new Date(2026, 10, date, hour).toISOString();
   const said = (id: string, role: "user" | "assistant", when: string) =>
     ({ kind: "message", id, createdAt: when, message: { id, role, text: id, createdAt: when, streaming: false } }) as unknown as TimelineEntry;

@@ -8,6 +8,7 @@
 // Short paragraphs can arrive separately; structured replies stay together on both app surfaces
 // (packages/shared rubatoReplyBubbles.ts).
 import { rubatoVoiceDisplay, type ChatAttachment } from "@t3tools/contracts";
+import { appReplyParts } from "@t3tools/shared/rubatoCompanionApps";
 import { replyBubbleGapMs, replyBubbles } from "@t3tools/shared/rubatoReplyBubbles";
 import type { PresentationCard } from "@t3tools/shared/rubatoRoomDelivery";
 
@@ -163,7 +164,7 @@ const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Dat
 function parseRoomMessage(message: RoomMessageInput) {
   const side: RoomSide = message.role === "user" ? "me" : "companion";
   const { words, files } = splitFileLines(side === "me" ? personText(message.text) : message.text.trim());
-  const parts = side === "companion" && !message.streaming ? replyBubbles(words) : [];
+  const parts = side === "companion" && !message.streaming ? replyBubbles(words).flatMap(appReplyParts) : [];
   return {
     kind: "message" as const, at: Date.parse(message.createdAt), side, message, text: words, files,
     voiced: side === "me" && rubatoVoiceDisplay(message.text).voiced,

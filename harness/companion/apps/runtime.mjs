@@ -1,0 +1,545 @@
+import { spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, watch as fsWatch, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { allocatePort, buildSpawnOptions, createLogBuffer, killProcessTree, killProcessTreeSync, waitForHealth } from './runtime-process.mjs';
+
+const MANIFEST = 'rubato-app.json';
+const STATE = '.state.json';
+const ARCHIVE = '.archive';
+const MODES = ['static', 'server', 'url'];
+const ACTIONS = new Set(['list', 'get', 'validate', 'start', 'stop', 'restart', 'pin', 'open', 'logs', 'remove']);
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const CTRL_RE = /[\u0000-\u001f\u007f]/;
+const DRIVE_RE = /^[a-zA-Z]:/;
+const runtimes = new Map();
+const liveProcs = new Set();
+let exitHooked = false;
+
+const fail = (msg, status = 400, code) => Object.assign(new Error(msg), { status, ...(code ? { code } : {}) });
+const real = (p) => { try { return realpathSync(p); } catch { return null; } };
+const validSlug = (v) => typeof v === 'string' && SLUG_RE.test(v);
+
+export function isInsideRealDir(root, target, platform = process.platform) {
+  const lib = platform === 'win32' ? path.win32 : path.posix;
+  const a = lib.resolve(root), b = lib.resolve(target);
+  const rel = lib.relative(platform === 'win32' ? a.toLowerCase() : a, platform === 'win32' ? b.toLowerCase() : b);
+  return rel === '' || (!rel.startsWith('..') && !lib.isAbsolute(rel));
+}
+
+function staysInside(root, target) {
+  const realRoot = real(root) ?? path.resolve(root);
+  const rel = path.relative(path.resolve(root), path.resolve(target));
+  if (!rel) return true;
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  let cur = path.resolve(root);
+  for (const part of rel.split(path.sep)) {
+    if (!part) continue;
+    cur = path.join(cur, part);
+    let st;
+    try { st = lstatSync(cur); } catch (e) { return e?.code === 'ENOENT'; }
+    if (!st.isSymbolicLink()) continue;
+    const targetReal = real(cur);
+    if (!targetReal || !isInsideRealDir(realRoot, targetReal)) return false;
+  }
+  return true;
+}
+
+export function staticFile(root, decodedRelativePath) {
+  if (typeof root !== 'string' || !path.isAbsolute(root)) throw fail('Static root must be absolute', 400, 'ERR_INVALID_ROOT');
+  if (typeof decodedRelativePath !== 'string' || decodedRelativePath.includes('\0')) throw fail('Invalid path', 400, 'ERR_INVALID_PATH');
+  const realRoot = real(root);
+  if (!realRoot || !statSync(realRoot).isDirectory()) throw fail('Static root unavailable', 404, 'ENOENT');
+
+  let raw = decodedRelativePath;
+  if (DRIVE_RE.test(raw) || raw.startsWith('\\\\') || raw.startsWith('//') || raw.startsWith('\\')) throw fail('Absolute path forbidden', 403, 'EACCES');
+  if (raw.startsWith('/')) {
+    raw = raw.slice(1);
+    if (raw.startsWith('/') || raw.startsWith('\\') || DRIVE_RE.test(raw)) throw fail('Absolute path forbidden', 403, 'EACCES');
+  }
+  const parts = [];
+  for (const seg of raw.split(/[\\/]/)) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..' || DRIVE_RE.test(seg)) throw fail('Path traversal forbidden', 403, 'EACCES');
+    parts.push(seg);
+  }
+  if (!parts.length) parts.push('index.html');
+  const first = parts[0].toLowerCase();
+  if ((first === MANIFEST || first === 'data') && existsSync(path.join(realRoot, MANIFEST))) {
+    throw fail(`Access to private path "${parts[0]}" is forbidden`, 403, 'EACCES');
+  }
+
+  let candidate = path.resolve(realRoot, ...parts);
+  if (raw.endsWith('/') || raw.endsWith('\\')) candidate = path.join(candidate, 'index.html');
+  let resolved = real(candidate);
+  if (!resolved) throw fail(`File not found: ${decodedRelativePath}`, 404, 'ENOENT');
+  if (!isInsideRealDir(realRoot, resolved)) throw fail('Path escapes static root', 403, 'EACCES');
+  if (statSync(resolved).isDirectory()) {
+    resolved = real(path.join(resolved, 'index.html'));
+    if (!resolved) throw fail(`File not found: ${decodedRelativePath}`, 404, 'ENOENT');
+    if (!isInsideRealDir(realRoot, resolved)) throw fail('Index escapes static root', 403, 'EACCES');
+  }
+  // An internal link in a root-layout app must not turn its private data into an asset.
+  const resolvedFirst = path.relative(realRoot, resolved).split(path.sep)[0].toLowerCase();
+  if ((resolvedFirst === MANIFEST || resolvedFirst === 'data') && existsSync(path.join(realRoot, MANIFEST)))
+    throw fail('Private app file', 403, 'EACCES');
+  if (!statSync(resolved).isFile()) throw fail(`Not a file: ${decodedRelativePath}`, 404, 'ENOENT');
+  return resolved;
+}
+
+function loadApp(appsDir, slug) {
+  const appDir = path.join(appsDir, slug);
+  const meta = { id: slug, name: slug, description: '', icon: '', mode: 'static', version: '0.0.0', permissions: [] };
+  const bad = (error, root = appDir) => ({ ok: false, error, meta, paths: { appDir, root, data: path.join(appDir, 'data') } });
+  if (!validSlug(slug)) return bad(`Invalid app folder slug "${slug}"`);
+  const realApps = real(appsDir), realApp = real(appDir);
+  if (!realApps || !realApp || !staysInside(path.dirname(appsDir), appDir) || lstatSync(appDir).isSymbolicLink() || !isInsideRealDir(realApps, realApp) || !statSync(realApp).isDirectory()) {
+    return bad(`App directory "${slug}" is invalid or escapes apps/`);
+  }
+  const manifestPath = path.join(realApp, MANIFEST);
+  const realManifest = real(manifestPath);
+  if (!realManifest || !isInsideRealDir(realApp, realManifest) || !statSync(realManifest).isFile()) return bad(`Missing or invalid ${MANIFEST}`);
+
+  let raw;
+  try { raw = JSON.parse(readFileSync(realManifest, 'utf8')); } catch (e) { return bad(`Invalid ${MANIFEST}: ${e.message}`); }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad(`${MANIFEST} must be a JSON object`);
+
+  if (typeof raw.name === 'string' && raw.name.trim()) meta.name = raw.name.trim();
+  if (typeof raw.description === 'string') meta.description = raw.description.trim();
+  if (typeof raw.icon === 'string') meta.icon = raw.icon.trim();
+  if (MODES.includes(raw.mode)) meta.mode = raw.mode;
+  if (typeof raw.version === 'string' && raw.version.trim()) meta.version = raw.version.trim();
+
+  // Optional app/ code dir and data/ private dir must remain inside realApp.
+  let root = realApp;
+  const nested = path.join(realApp, 'app');
+  try {
+    if (lstatSync(nested).isSymbolicLink()) return bad('app/ must be a code directory, not a link');
+    const rn = real(nested);
+    if (!rn || !isInsideRealDir(realApp, rn) || !statSync(rn).isDirectory()) return bad('Invalid app/ directory');
+    root = rn;
+  } catch (e) { if (e?.code !== 'ENOENT') return bad(`Invalid app/ directory: ${e.message}`); }
+
+  const data = path.join(realApp, 'data');
+  try {
+    if (lstatSync(data).isSymbolicLink()) return bad('data/ must be a private directory, not a link');
+    const rd = real(data);
+    if (!rd || !isInsideRealDir(realApp, rd) || !statSync(rd).isDirectory()) return bad('Invalid data/ directory');
+  } catch (e) { if (e?.code !== 'ENOENT') return bad(`Invalid data/ directory: ${e.message}`); }
+
+  const paths = { appDir: realApp, root, data };
+  const err = (msg) => ({ ok: false, error: msg, meta, paths });
+  if (typeof raw.id !== 'string' || raw.id.trim() !== slug) return err(`Manifest id "${raw.id ?? ''}" must match folder slug "${slug}"`);
+  if (typeof raw.name !== 'string' || !raw.name.trim() || CTRL_RE.test(raw.name)) return err('Field "name" must be a non-empty string');
+  if (!MODES.includes(raw.mode)) return err(`Field "mode" must be one of ${MODES.join(', ')}`);
+  if (raw.permissions !== undefined) {
+    if (!Array.isArray(raw.permissions) || raw.permissions.some((p) => typeof p !== 'string' || !p.trim())) {
+      return err('Field "permissions" must be an array of non-empty strings');
+    }
+    meta.permissions = [...new Set(raw.permissions.map((p) => p.trim()))];
+  }
+  if (raw.source !== undefined && raw.source !== null && typeof raw.source !== 'string' && (typeof raw.source !== 'object' || Array.isArray(raw.source))) {
+    return err('Field "source" must be a string or object');
+  }
+
+  const spec = { ...meta, source: raw.source };
+  if (meta.mode === 'static') {
+    try { staticFile(root, 'index.html'); } catch (e) { return err(`Static app requires index.html: ${e.message}`); }
+  } else if (meta.mode === 'server') {
+    if (typeof raw.command !== 'string' || !raw.command.trim() || CTRL_RE.test(raw.command)) return err('Server app requires a non-empty "command" string');
+    const hc = raw.healthcheck ?? '/';
+    if (typeof hc !== 'string' || !hc.startsWith('/') || hc.startsWith('//') || /\s/.test(hc) || CTRL_RE.test(hc)) {
+      return err('Field "healthcheck" must be a path starting with a single "/"');
+    }
+    const idle = raw.idleSeconds ?? 300;
+    if (typeof idle !== 'number' || !Number.isFinite(idle) || idle < 0) return err('Field "idleSeconds" must be a finite number >= 0');
+    Object.assign(spec, { command: raw.command.trim(), healthcheck: hc, healthcheckExplicit: raw.healthcheck !== undefined, idleSeconds: idle });
+  } else {
+    let parsed;
+    try { parsed = new URL(String(raw.url ?? '')); } catch { return err('Field "url" must be a valid URL'); }
+    if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) return err('Field "url" must use http: or https:');
+    spec.url = parsed.toString();
+  }
+  return { ok: true, meta, spec, paths };
+}
+
+function readState(home) {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(home, 'apps', STATE), 'utf8'));
+    const apps = {};
+    if (raw?.apps && typeof raw.apps === 'object') {
+      for (const [id, v] of Object.entries(raw.apps)) {
+        if (!validSlug(id) || !v || typeof v !== 'object') continue;
+        apps[id] = { pinned: v.pinned === true, lastOpenedAt: typeof v.lastOpenedAt === 'string' ? v.lastOpenedAt : null };
+      }
+    }
+    return apps;
+  } catch { return {}; }
+}
+
+function writeState(home, apps) {
+  const appsDir = path.join(home, 'apps');
+  const file = path.join(appsDir, STATE);
+  if (!staysInside(home, file)) throw fail('State path escapes companion home', 403, 'EACCES');
+  mkdirSync(appsDir, { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ version: 1, apps }, null, 2) + '\n', { mode: 0o600 });
+  try { renameSync(tmp, file); } catch (e) { try { rmSync(tmp, { force: true }); } catch {} throw e; }
+}
+
+async function archiveApp(home, appsDir, slug) {
+  const appDir = path.join(appsDir, slug);
+  if (!staysInside(home, appDir)) throw fail('Refusing to archive path outside home', 403, 'EACCES');
+  const st = lstatSync(appDir);
+  if (st.isSymbolicLink() || !st.isDirectory()) throw fail(`Cannot archive non-directory "${slug}"`, 403, 'EACCES');
+  const archRoot = path.join(appsDir, ARCHIVE);
+  if (!staysInside(home, archRoot)) throw fail('Archive path escapes home', 403, 'EACCES');
+  mkdirSync(archRoot, { recursive: true, mode: 0o700 });
+  const dest = path.join(archRoot, `${slug}-${new Date().toISOString().replace(/[-:.]/g, '')}-${randomBytes(4).toString('hex')}`);
+  for (let i = 0; i < 6; i += 1) {
+    try { renameSync(appDir, dest); return dest; } catch (e) {
+      if (i === 5 || !['EBUSY', 'EPERM', 'EACCES'].includes(e?.code)) throw e;
+      await delay(50 * (i + 1));
+    }
+  }
+}
+
+function ensureExitHook() {
+  if (exitHooked) return;
+  exitHooked = true;
+  process.on('exit', () => {
+    for (const p of liveProcs) killProcessTreeSync(p.pid, { env: p.env });
+    liveProcs.clear();
+  });
+}
+
+function createRuntime(home, key) {
+  const appsDir = path.join(home, 'apps');
+  const entries = new Map();
+  const state = readState(home);
+  let disposed = false;
+  let watcher = null, watchTarget = null, watchTimer = null;
+  const subWatchers = new Map();
+
+  const getState = (id) => Object.hasOwn(state, id) ? state[id] : { pinned: false, lastOpenedAt: null };
+  const patchState = (id, patch) => {
+    const cur = getState(id);
+    const next = { pinned: patch.pinned ?? cur.pinned, lastOpenedAt: patch.lastOpenedAt !== undefined ? patch.lastOpenedAt : cur.lastOpenedAt };
+    if (!next.pinned && next.lastOpenedAt === null) delete state[id]; else state[id] = next;
+    writeState(home, state);
+  };
+  const getEntry = (id) => {
+    let e = entries.get(id);
+    if (!e) {
+      e = { id, logs: createLogBuffer(), proc: null, live: null, port: null, status: 'stopped', error: undefined, busy: 0, lastAt: 0, idleTimer: null, idleSeconds: 0, starting: null, abort: null, stopping: false, chain: Promise.resolve(), gen: 0 };
+      entries.set(id, e);
+    }
+    return e;
+  };
+  const appExists = (id) => { try { const s = lstatSync(path.join(appsDir, id)); return s.isDirectory() || s.isSymbolicLink(); } catch { return false; } };
+  const readApp = (id) => { if (!appExists(id)) throw fail(`App "${id}" not found`, 404, 'ENOENT'); return loadApp(appsDir, id); };
+  const exclusive = (e, fn) => { const p = e.chain.then(fn, fn); e.chain = p.catch(() => {}); return p; };
+  const clearIdle = (e) => { if (e.idleTimer) { clearTimeout(e.idleTimer); e.idleTimer = null; } };
+  const scheduleIdle = (e) => {
+    clearIdle(e);
+    if (disposed || e.status !== 'running' || e.busy > 0 || !(e.idleSeconds > 0)) return;
+    const ms = Math.max(10, Math.round(e.idleSeconds * 1_000));
+    e.idleTimer = setTimeout(() => {
+      e.idleTimer = null;
+      if (disposed || e.status !== 'running' || e.busy > 0) return;
+      if (Date.now() - e.lastAt < ms - 5) return scheduleIdle(e);
+      e.logs.pushLine(`[runtime] idle for ${e.idleSeconds}s; stopping`);
+      void stopEntry(e.id).catch(() => {});
+    }, Math.max(10, ms - Math.max(0, Date.now() - e.lastAt)));
+    e.idleTimer.unref?.();
+  };
+  const shape = (v, e) => {
+    const st = getState(v.meta.id);
+    const app = { ...v.meta, pinned: st.pinned, lastOpenedAt: st.lastOpenedAt, permissions: [...v.meta.permissions] };
+    if (!v.ok) return { ...app, status: 'error', error: v.error };
+    if (v.spec.mode !== 'server') return { ...app, status: 'ready' };
+    app.status = e ? e.status : 'stopped';
+    if (app.status === 'error' && e?.error) app.error = e.error;
+    return app;
+  };
+  const listSlugs = () => {
+    try {
+      return readdirSync(appsDir, { withFileTypes: true })
+        .filter((d) => !d.name.startsWith('.') && (d.isDirectory() || d.isSymbolicLink()) && existsSync(path.join(appsDir, d.name, MANIFEST)))
+        .map((d) => d.name);
+    } catch (e) { if (e?.code === 'ENOENT') return []; throw e; }
+  };
+
+  function closeWatch() {
+    clearTimeout(watchTimer); watchTimer = null;
+    try { watcher?.close(); } catch {}
+    watcher = null; watchTarget = null;
+    for (const w of subWatchers.values()) try { w.close(); } catch {}
+    subWatchers.clear();
+  }
+  function onWatch(name) {
+    if (disposed) return;
+    const head = name ? String(name).split(/[\\/]/)[0] : '';
+    if (head === ARCHIVE || head.startsWith(STATE)) return;
+    clearTimeout(watchTimer);
+    watchTimer = setTimeout(() => {
+      watchTimer = null;
+      if (disposed) return;
+      if ((watchTarget === 'home' && existsSync(appsDir)) || (watchTarget === 'apps' && !existsSync(appsDir))) ensureWatch();
+      else if (watchTarget === 'apps') syncSubWatchers();
+      for (const [id, e] of entries) {
+        if (!e.proc && !e.starting) continue;
+        const current = appExists(id) && loadApp(appsDir, id);
+        if (!current?.ok || current.spec.mode !== 'server') {
+          e.logs.pushLine('[runtime] server manifest unavailable; stopping');
+          void stopEntry(id).catch(() => {});
+        }
+      }
+    }, 50);
+    watchTimer.unref?.();
+  }
+  function syncSubWatchers() {
+    const slugs = new Set(listSlugs());
+    for (const [id, w] of subWatchers) if (!slugs.has(id)) { try { w.close(); } catch {} subWatchers.delete(id); }
+    for (const id of slugs) {
+      if (subWatchers.has(id)) continue;
+      try {
+        const w = fsWatch(path.join(appsDir, id), (_, file) => { if (!file || file === MANIFEST) onWatch(id); });
+        w.on('error', () => { try { w.close(); } catch {} subWatchers.delete(id); }).unref?.();
+        subWatchers.set(id, w);
+      } catch {}
+    }
+  }
+  function ensureWatch() {
+    if (disposed) return;
+    const want = existsSync(appsDir) ? 'apps' : existsSync(home) ? 'home' : null;
+    if (!want) return closeWatch();
+    if (watchTarget === want && watcher) return;
+    closeWatch();
+    try {
+      if (want === 'apps') {
+        // Watch just the app roots, not databases, build outputs or dependency trees.
+        watcher = fsWatch(appsDir, (_ev, f) => onWatch(f));
+        syncSubWatchers();
+      } else {
+        watcher = fsWatch(home, (_ev, f) => { if (!f || String(f) === 'apps') onWatch(f); });
+      }
+      watchTarget = want;
+      watcher.on('error', closeWatch).unref?.();
+    } catch { closeWatch(); }
+  }
+
+  async function spawnServer(e, v, ac) {
+    ensureExitHook();
+    if (!staysInside(home, v.paths.data) || !staysInside(v.paths.appDir, v.paths.data)) throw fail('Data dir escapes app', 403, 'EACCES');
+    mkdirSync(v.paths.data, { recursive: true, mode: 0o700 });
+    const dataDir = realpathSync(v.paths.data);
+    const port = await allocatePort();
+    if (ac.signal.aborted) throw fail('Startup aborted', 409, 'ABORT_ERR');
+
+    const gen = ++e.gen;
+    const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1', RUBATO_APP_DATA: dataDir };
+    const startIdx = e.logs.list().length;
+    e.logs.pushLine(`[runtime] starting "${v.spec.command}" on http://127.0.0.1:${port}`);
+
+    let exited = false, exitInfo = { code: null, signal: null, error: null };
+    const child = spawn(v.spec.command, buildSpawnOptions({ cwd: v.paths.root, env }));
+    const live = child.pid > 0 ? { pid: child.pid, env } : null;
+    e.proc = child; e.port = port; e.idleSeconds = v.spec.idleSeconds; e.live = live;
+    if (live) liveProcs.add(live);
+
+    child.stdout?.on('data', (c) => e.logs.pushChunk('stdout', c));
+    child.stderr?.on('data', (c) => e.logs.pushChunk('stderr', c));
+    const closed = new Promise((r) => child.once('close', r));
+    child.once('error', (error) => { exited = true; exitInfo.error = error; e.logs.pushLine(`[runtime] spawn error: ${error.message}`); });
+    child.once('exit', (code, signal) => {
+      exited = true; exitInfo = { code, signal, error: exitInfo.error };
+      // Reap any detached grandchildren left behind if the server exited on its own.
+      if (child.pid > 0) killProcessTreeSync(child.pid, { env });
+      e.logs.flush();
+      e.logs.pushLine(`[runtime] exited (code=${code}, signal=${signal})`);
+      if (e.gen === gen) {
+        if (live) liveProcs.delete(live);
+        e.live = null; e.proc = null; e.port = null; clearIdle(e);
+        if (e.status === 'running' && !e.stopping) {
+          e.status = 'error';
+          e.error = `Server exited unexpectedly (code=${code}, signal=${signal})`;
+        }
+      }
+    });
+
+    try {
+      await waitForHealth({ port, healthcheck: v.spec.healthcheck, explicit: v.spec.healthcheckExplicit, signal: ac.signal, isExited: () => exited, getExit: () => exitInfo, getTail: () => e.logs.list(20) });
+    } catch (err) {
+      await killProcessTree(child, { env });
+      if (exited) await Promise.race([closed, delay(150)]);
+      e.logs.flush();
+      if (e.gen === gen) { if (live) liveProcs.delete(live); e.live = null; e.proc = null; e.port = null; }
+      if (exited && !ac.signal.aborted && err.code !== 'ABORT_ERR') {
+        const tail = e.logs.list().slice(startIdx).slice(-5).join(' | ');
+        if (tail && !err.message.includes(tail)) throw new Error(`Server exited before healthy (code=${exitInfo.code}, signal=${exitInfo.signal}): ${tail}`);
+      }
+      throw err;
+    }
+    if (ac.signal.aborted || e.gen !== gen || exited) {
+      await killProcessTree(child, { env });
+      if (e.gen === gen) { if (live) liveProcs.delete(live); e.live = null; e.proc = null; e.port = null; }
+      throw fail('Startup aborted', 409, 'ABORT_ERR');
+    }
+    e.status = 'running'; e.error = undefined; e.stopping = false; e.lastAt = Date.now();
+    e.logs.pushLine(`[runtime] healthy on http://127.0.0.1:${port}`);
+    scheduleIdle(e);
+  }
+
+  function startEntry(id) {
+    const v = readApp(id);
+    if (!v.ok) throw fail(`App "${id}" is invalid: ${v.error}`, 400, 'ERR_INVALID_MANIFEST');
+    const e = getEntry(id);
+    if (v.spec.mode !== 'server') return Promise.resolve({ v, e });
+    if (e.status === 'running' && e.proc && e.port) {
+      e.lastAt = Date.now(); e.idleSeconds = v.spec.idleSeconds; scheduleIdle(e);
+      return Promise.resolve({ v, e });
+    }
+    if (e.starting && !e.abort?.signal.aborted) return e.starting;
+
+    const ac = new AbortController();
+    const p = exclusive(e, async () => {
+      if (ac.signal.aborted) throw fail('Startup aborted', 409, 'ABORT_ERR');
+      const fresh = readApp(id);
+      if (!fresh.ok) throw fail(`App "${id}" is invalid: ${fresh.error}`, 400, 'ERR_INVALID_MANIFEST');
+      if (fresh.spec.mode !== 'server') return { v: fresh, e };
+      if (e.status === 'running' && e.proc && e.port) {
+        e.lastAt = Date.now(); e.idleSeconds = fresh.spec.idleSeconds; scheduleIdle(e);
+        return { v: fresh, e };
+      }
+      clearIdle(e); e.status = 'starting'; e.error = undefined; e.stopping = false;
+      try { await spawnServer(e, fresh, ac); return { v: fresh, e }; }
+      catch (err) {
+        e.status = (err.code === 'ABORT_ERR' || ac.signal.aborted) ? 'stopped' : 'error';
+        e.error = e.status === 'error' ? err.message : undefined;
+        throw err;
+      }
+    }).finally(() => { if (e.starting === p) e.starting = null; if (e.abort === ac) e.abort = null; });
+    e.abort = ac; e.starting = p;
+    return p;
+  }
+
+  async function stopEntry(id) {
+    const e = entries.get(id);
+    if (!e) return;
+    e.stopping = true; clearIdle(e); e.abort?.abort();
+    await exclusive(e, async () => {
+      clearIdle(e);
+      if (e.proc) { await killProcessTree(e.proc, { env: e.live?.env ?? process.env }); e.logs.flush(); }
+      if (e.live) liveProcs.delete(e.live);
+      e.live = null; e.proc = null; e.port = null; e.status = 'stopped'; e.error = undefined; e.stopping = false;
+    });
+  }
+
+  async function run({ action, appId, pinned, tail } = {}) {
+    if (disposed) throw fail('Runtime disposed', 500, 'ERR_DISPOSED');
+    if (!ACTIONS.has(action)) throw fail(`Unknown action "${action}"`, 400, 'ERR_INVALID_ACTION');
+    ensureWatch();
+    if (action === 'list') {
+      const apps = listSlugs().map((s) => shape(loadApp(appsDir, s), entries.get(s)));
+      apps.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : (Date.parse(b.lastOpenedAt || 0) - Date.parse(a.lastOpenedAt || 0)) || a.id.localeCompare(b.id)));
+      return { apps };
+    }
+    if (!validSlug(appId)) throw fail(`Invalid app id "${appId}"`, 400, 'ERR_INVALID_APP_ID');
+    if (action === 'get' || action === 'validate') {
+      const v = readApp(appId);
+      return { app: shape(v, entries.get(appId)), ...(v.ok && { manifest: v.spec }) };
+    }
+    if (action === 'start') { const { v, e } = await startEntry(appId); return { app: shape(v, e) }; }
+    if (action === 'stop') {
+      if (!appExists(appId) && !entries.has(appId)) throw fail(`App "${appId}" not found`, 404, 'ENOENT');
+      await stopEntry(appId);
+      if (!appExists(appId)) {
+        const st = getState(appId);
+        return { app: { id: appId, name: appId, description: '', icon: '', mode: 'server', version: '0.0.0', pinned: st.pinned, lastOpenedAt: st.lastOpenedAt, permissions: [], status: 'stopped' } };
+      }
+      return { app: shape(readApp(appId), entries.get(appId)) };
+    }
+    if (action === 'restart') {
+      if (!appExists(appId) && !entries.has(appId)) throw fail(`App "${appId}" not found`, 404, 'ENOENT');
+      await stopEntry(appId);
+      const { v, e } = await startEntry(appId);
+      return { app: shape(v, e) };
+    }
+    if (action === 'pin') {
+      if (typeof pinned !== 'boolean') throw fail('pin requires boolean "pinned"', 400);
+      const v = readApp(appId);
+      patchState(appId, { pinned });
+      return { app: shape(v, entries.get(appId)) };
+    }
+    if (action === 'open') {
+      const v = readApp(appId);
+      if (!v.ok) throw fail(v.error, 400, 'ERR_INVALID_MANIFEST');
+      patchState(appId, { lastOpenedAt: new Date().toISOString() });
+      return { app: shape(v, entries.get(appId)) };
+    }
+    if (action === 'logs') {
+      if (!appExists(appId) && !entries.has(appId)) throw fail(`App "${appId}" not found`, 404, 'ENOENT');
+      return { logs: entries.get(appId)?.logs.list(tail) ?? [] };
+    }
+    if (!appExists(appId)) throw fail(`App "${appId}" not found`, 404, 'ENOENT');
+    await stopEntry(appId);
+    await archiveApp(home, appsDir, appId);
+    const e = entries.get(appId);
+    if (e) { clearIdle(e); e.logs.clear(); entries.delete(appId); }
+    const sw = subWatchers.get(appId); if (sw) { try { sw.close(); } catch {} subWatchers.delete(appId); }
+    patchState(appId, { pinned: false, lastOpenedAt: null });
+    return { removed: true };
+  }
+
+  async function target(appId) {
+    if (disposed) throw fail('Runtime disposed', 500, 'ERR_DISPOSED');
+    ensureWatch();
+    if (!validSlug(appId)) throw fail(`Invalid app id "${appId}"`, 400, 'ERR_INVALID_APP_ID');
+    const initial = readApp(appId);
+    if (!initial.ok) throw fail(`App "${appId}" is invalid: ${initial.error}`, 400, 'ERR_INVALID_MANIFEST');
+    const e = getEntry(appId);
+    e.busy += 1; e.lastAt = Date.now(); clearIdle(e);
+    let released = false;
+    const release = () => { if (!released) { released = true; e.busy = Math.max(0, e.busy - 1); e.lastAt = Date.now(); scheduleIdle(e); } };
+    try {
+      if (!staysInside(home, initial.paths.data) || !staysInside(initial.paths.appDir, initial.paths.data)) throw fail('Data dir escapes app', 403, 'EACCES');
+      mkdirSync(initial.paths.data, { recursive: true, mode: 0o700 });
+      const data = realpathSync(initial.paths.data);
+      let v = initial, url;
+      if (v.spec.mode === 'server') {
+        const started = await startEntry(appId);
+        v = started.v;
+        url = `http://127.0.0.1:${started.e.port}`;
+      } else if (v.spec.mode === 'url') url = v.spec.url;
+      const now = Date.now(), prev = getState(appId).lastOpenedAt;
+      if (!prev || now - Date.parse(prev) >= 5_000) try { patchState(appId, { lastOpenedAt: new Date(now).toISOString() }); } catch {}
+      e.lastAt = now;
+      return { mode: v.spec.mode, root: v.paths.root, data, ...(url ? { url } : {}), permissions: [...v.spec.permissions], release };
+    } catch (err) { release(); throw err; }
+  }
+
+  async function dispose() {
+    if (disposed) return;
+    disposed = true;
+    closeWatch();
+    await Promise.allSettled([...entries.keys()].map(stopEntry));
+    entries.clear();
+    if (runtimes.get(key) === api) runtimes.delete(key);
+  }
+
+  const api = { run, target, dispose };
+  return api;
+}
+
+export function runtimeFor(homeAbsoluteString) {
+  if (typeof homeAbsoluteString !== 'string' || !homeAbsoluteString.trim() || !path.isAbsolute(homeAbsoluteString)) {
+    throw new TypeError('runtimeFor requires an absolute companion home path string');
+  }
+  const resolved = path.resolve(homeAbsoluteString);
+  const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  let rt = runtimes.get(key);
+  if (!rt) { rt = createRuntime(resolved, key); runtimes.set(key, rt); }
+  return rt;
+}

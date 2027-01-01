@@ -1,3 +1,5 @@
+import { appLaunchId, appReplyParts } from "@t3tools/shared/rubatoCompanionApps";
+import { AppLaunchCard, RoomApps } from "./RubatoCompanionApps";
 import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
 import { roomFormat } from "../../state/rubatoRoomCache";
 // Segno's chat room (user f38c36a6): the thread drawn as a messenger, not as a work log. It stands
@@ -370,6 +372,8 @@ function Bubble({
       </div>
     );
   }
+  const appId = item.side === "segno" && !item.streaming ? appLaunchId(item.text) : null;
+  if (appId) return <div ref={observeRow} data-timeline-row-id={item.id}><AppLaunchCard id={appId} /></div>;
   const segnoSplit = item.side === "segno" ? splitHtmlFileLines(item.text) : null;
   const personFilesSplit = item.files ? splitHtmlFileLines(item.files) : null;
   const htmlFiles = segnoSplit ? segnoSplit.htmlFiles : (personFilesSplit?.htmlFiles ?? []);
@@ -472,7 +476,7 @@ const Bubbles = memo(function Bubbles({ writing, rewind, message, threadKey, bus
   const { item } = props;
   const edit = message?.role === "user" && threadKey ? { message, threadKey, busy } : undefined;
   const onRewind = rewind ? () => rewind(item.id as MessageId) : undefined;
-  const parts = item.side === "segno" && !item.streaming ? replyBubbles(item.text) : [];
+  const parts = item.side === "segno" && !item.streaming ? replyBubbles(item.text).flatMap(appReplyParts) : [];
   // Only words said just now are typed out; a room drawn again shows older ones whole.
   const [shown, setShown] = useState(() =>
     props.enter && Date.now() - item.at < TYPED_WITHIN_MS ? 1 : Number.POSITIVE_INFINITY,
@@ -762,7 +766,7 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
   const lane = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const opened = useRef(false);
-  useReadAtBottom(scroller, environmentId, companionId, delivery.reading, items);
+  useReadAtBottom(scroller, environmentId, companionId, use(RoomApps)?.active ? null : delivery.reading, items);
   const needsSnapOnVisible = useRef(false);
   const lastScrollTop = useRef(0);
   const lastScrollHeight = useRef(0);

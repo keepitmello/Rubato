@@ -16,6 +16,7 @@ import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
 import { appThreadOfSession, piSessionOfThread, rubatoBridge, threadOfPiSession } from "./provider/RubatoPiSessions.ts";
 import type { ProviderInstanceRegistry } from "./provider/ProviderInstanceRegistry.ts";
 import type { PiBridge } from "./provider/Drivers/RubatoPiDriver.ts";
+import { companionAppsRoute } from "./RubatoCompanionApps.ts";
 import { installTimeline, readTimeline, registerRoom } from "./RubatoCompanionTimeline.ts";
 import { queueBackfill, runTimelineJob } from "./RubatoCompanionTimelineWorker.ts";
 import { rubatoCompanionLeadSessions } from "./provider/RubatoPiInventory.ts";
@@ -45,7 +46,7 @@ export const timelineIdleMs = (sql: SqlClient.SqlClient) =>
     JOIN rubato_companion_rooms r ON p.thread_id=r.thread_id WHERE p.due IS NOT NULL
   `.pipe(Effect.map(([row]) => Math.max(500, Math.min(30, row?.seconds ?? 30) * 1000)));
 
-export const rubatoCompanionRouteLayer = Layer.unwrap(
+const roomRoute = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -253,3 +254,5 @@ const segnoSaid = Effect.fn("RubatoCompanion.segnoSaid")(function* (request: Htt
       { status: 500 },
     ),
   ));
+
+export const rubatoCompanionRouteLayer = Layer.merge(roomRoute, companionAppsRoute);

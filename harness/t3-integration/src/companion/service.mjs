@@ -408,6 +408,22 @@ export function createCompanionService(options = {}) {
         invalid(() => messenger.writeDecision(input.id, input.decision,
           { by: 'app', ...(input.text === undefined ? {} : { text: input.text }) }, env));
         return { telegram: messenger.messengerStatus(env) };
+      case 'apps': {
+        const { manageApps } = await import('./apps.mjs');
+        try {
+          return await manageApps(env, input, async message => {
+            const { sessionId } = companion.readState(env);
+            await (options.withEngine ?? withEngine)(env, async client => {
+              const rooms = companionConversations(await client.list(), env.RUBATO_COMPANION_ID || 'segno');
+              if (!rooms.includes(sessionId)) throw new Error('No current companion room');
+              await client.attach(sessionId);
+              await client.command({ type: 'prompt', message, streamingBehavior: 'followUp' });
+            });
+          });
+        } catch (error) {
+          throw new CompanionRequestError(400, 'app-error', error.message);
+        }
+      }
       case 'presentations':
         return listPresentations(env);
       case 'presentation': {

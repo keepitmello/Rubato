@@ -190,6 +190,7 @@
     "apps/server/src/auth/replayMarkers.ts": "e6870f5345effe5128ed8a58be60cfefbb794b41404435fbebb601238e6fe885",
     "apps/server/src/cli/thread.test.ts": "c4774da598795ddfe8df06a3caa345ddf602fcb99889b53bc1a2a67ff44ca483",
     "apps/server/src/cli/thread.ts": "b7b938958690075fbca310f279d7e76d14af60ed749ebe70c3d1c871ce0c7151",
+    "apps/server/src/device/DeviceHubProxy.ts": "7767efedf0521b636af29ba670f0313815eeb80a66bc91ea1403260915c7f9c6",
     "apps/server/src/environment/ServerEnvironment.test.ts": "a2c6bb43b992608dc66aa1a0f38b81dcb12bb7e639f5413eb5e9856324533c0b",
     "apps/server/src/environment/ServerEnvironment.ts": "a788c2cca6f73649e605b47aa5525de99185c0286bfe5dcec31ac5434226cd84",
     "apps/server/src/http.ts": "d9b193ada5a32994c29333c51f31f139d8adeca68ab33aa83eb1dd54188e9685",

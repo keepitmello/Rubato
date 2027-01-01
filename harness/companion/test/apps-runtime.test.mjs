@@ -1,0 +1,558 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isInsideRealDir, runtimeFor, staticFile } from '../apps/runtime.mjs';
+import {
+  buildSpawnOptions,
+  createLogBuffer,
+  killProcessTree,
+  windowsTaskkillCandidates,
+} from '../apps/runtime-process.mjs';
+
+function makeHome(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rubato-apps-runtime-'));
+  const home = path.join(dir, 'companion');
+  mkdirSync(home, { recursive: true });
+  t.after(async () => {
+    const rt = runtimeFor(home);
+    await rt.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return { dir, home, appsDir: path.join(home, 'apps') };
+}
+
+function writeApp(appsDir, slug, manifest, files = {}) {
+  const appDir = path.join(appsDir, slug);
+  mkdirSync(appDir, { recursive: true });
+  if (manifest !== null) {
+    writeFileSync(
+      path.join(appDir, 'rubato-app.json'),
+      typeof manifest === 'string' ? manifest : JSON.stringify(manifest, null, 2),
+    );
+  }
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(appDir, rel);
+    mkdirSync(path.dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  }
+  return appDir;
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+async function waitFor(fn, { timeoutMs = 5_000, intervalMs = 40 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let lastErr;
+  while (Date.now() < deadline) {
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch (err) {
+      lastErr = err;
+    }
+    await delay(intervalMs);
+  }
+  throw lastErr ?? new Error(`Condition not met within ${timeoutMs}ms`);
+}
+
+test('runtimeFor validates path and caches singleton per normalized home', async (t) => {
+  assert.throws(() => runtimeFor(''), TypeError);
+  assert.throws(() => runtimeFor('relative/path'), TypeError);
+  assert.throws(() => runtimeFor(null), TypeError);
+
+  const { home } = makeHome(t);
+  const a = runtimeFor(home);
+  const b = runtimeFor(`${home}${path.sep}.`);
+  assert.equal(a, b);
+  await a.dispose();
+  const c = runtimeFor(home);
+  assert.notEqual(a, c);
+});
+
+test('staticFile resolves safe files, rejects traversal/symlinks/private root files', (t) => {
+  const base = mkdtempSync(path.join(tmpdir(), 'rubato-static-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+
+  const outside = path.join(base, 'outside');
+  const root = path.join(base, 'site');
+  mkdirSync(path.join(root, 'assets'), { recursive: true });
+  mkdirSync(path.join(root, 'sub'), { recursive: true });
+  mkdirSync(outside, { recursive: true });
+
+  writeFileSync(path.join(root, 'index.html'), '<h1>Home</h1>');
+  writeFileSync(path.join(root, 'assets', 'app.js'), 'console.log(1);');
+  writeFileSync(path.join(root, 'sub', 'index.html'), '<h1>Sub</h1>');
+  writeFileSync(path.join(root, 'sub', 'real.txt'), 'ok');
+  writeFileSync(path.join(outside, 'secret.txt'), 'nope');
+  mkdirSync(path.join(root, 'empty-dir'), { recursive: true });
+  mkdirSync(path.join(root, 'data'), { recursive: true });
+  writeFileSync(path.join(root, 'data', 'chart.json'), '{}');
+
+  symlinkSync(path.join(outside, 'secret.txt'), path.join(root, 'escape-file.txt'));
+  symlinkSync(outside, path.join(root, 'escape-dir'));
+  symlinkSync(path.join(outside, 'missing.txt'), path.join(root, 'dangling.txt'));
+  symlinkSync(path.join(root, 'sub', 'real.txt'), path.join(root, 'internal-link.txt'));
+
+  const realRoot = realpathSync(root);
+  assert.equal(staticFile(root, ''), path.join(realRoot, 'index.html'));
+  assert.equal(staticFile(root, '/'), path.join(realRoot, 'index.html'));
+  assert.equal(staticFile(root, 'index.html'), path.join(realRoot, 'index.html'));
+  assert.equal(staticFile(root, '/index.html'), path.join(realRoot, 'index.html'));
+  assert.equal(staticFile(root, './assets/app.js'), path.join(realRoot, 'assets', 'app.js'));
+  assert.equal(staticFile(root, 'sub/'), path.join(realRoot, 'sub', 'index.html'));
+  assert.equal(staticFile(root, 'sub'), path.join(realRoot, 'sub', 'index.html'));
+  assert.equal(staticFile(root, 'internal-link.txt'), path.join(realRoot, 'sub', 'real.txt'));
+  // Plain folder without rubato-app.json allows data/.
+  assert.equal(staticFile(root, 'data/chart.json'), path.join(realRoot, 'data', 'chart.json'));
+
+  const badCases = [
+    '../outside/secret.txt',
+    'sub/../../outside/secret.txt',
+    '..\\outside\\secret.txt',
+    '/../outside/secret.txt',
+    '//etc/passwd',
+    '\\\\server\\share\\file',
+    'C:\\Windows\\win.ini',
+    'C:/Windows/win.ini',
+    'index.html\0.png',
+    'escape-file.txt',
+    'escape-dir/secret.txt',
+    'dangling.txt',
+    'empty-dir',
+    'does-not-exist.html',
+  ];
+  for (const rel of badCases) {
+    assert.throws(() => staticFile(root, rel), `expected throw for ${JSON.stringify(rel)}`);
+  }
+  assert.throws(() => staticFile('relative-root', 'index.html'));
+  assert.throws(() => staticFile(root, null));
+
+  // Once rubato-app.json exists at root, private root files are blocked.
+  writeFileSync(path.join(root, 'rubato-app.json'), '{}');
+  assert.throws(() => staticFile(root, 'rubato-app.json'), (err) => err.status === 403);
+  assert.throws(() => staticFile(root, 'data/chart.json'), (err) => err.status === 403);
+  symlinkSync(path.join(root, 'data', 'chart.json'), path.join(root, 'alias.json'));
+  assert.throws(() => staticFile(root, 'alias.json'), (err) => err.status === 403);
+  assert.throws(() => staticFile(root, 'data'), (err) => err.status === 403);
+  assert.equal(staticFile(root, 'assets/app.js'), path.join(realRoot, 'assets', 'app.js'));
+});
+
+test('discovery, validation, app shape, and manifest repair work cleanly', async (t) => {
+  const { home, appsDir, dir } = makeHome(t);
+  const rt = runtimeFor(home);
+
+  // Missing apps/ dir returns empty list.
+  assert.deepEqual(await rt.run({ action: 'list' }), { apps: [] });
+
+  // Wait for fs.watch transition when apps/ is created later.
+  writeApp(appsDir, 'map-app', {
+    id: 'map-app',
+    name: 'Food Map',
+    description: 'Saved places',
+    icon: 'map-pin',
+    mode: 'static',
+    version: '1.2.3',
+    permissions: ['companion.read', 'companion.read', 'clipboard'],
+    source: 'local',
+  }, {
+    'app/index.html': '<!doctype html><html><body>map</body></html>',
+    'data/private.json': '{"secret":true}',
+  });
+
+  writeApp(appsDir, 'root-static', {
+    id: 'root-static',
+    name: 'Root Static',
+    mode: 'static',
+  }, {
+    'index.html': '<h1>Root</h1>',
+  });
+
+  writeApp(appsDir, 'ext-docs', {
+    id: 'ext-docs',
+    name: 'Docs Link',
+    mode: 'url',
+    url: 'https://example.com/docs',
+    permissions: ['notify'],
+  });
+
+  // Ignored folders: hidden and missing manifest.
+  mkdirSync(path.join(appsDir, '.hidden'), { recursive: true });
+  writeFileSync(path.join(appsDir, '.hidden', 'rubato-app.json'), '{"id":".hidden"}');
+  mkdirSync(path.join(appsDir, 'staging-only'), { recursive: true });
+
+  // Invalid manifests.
+  writeApp(appsDir, 'bad-mismatch', { id: 'other-id', name: 'Mismatch', mode: 'static' }, { 'index.html': 'ok' });
+  writeApp(appsDir, 'bad-url', { id: 'bad-url', name: 'Bad URL', mode: 'url', url: 'javascript:alert(1)' });
+  writeApp(appsDir, 'bad-static', { id: 'bad-static', name: 'No Index', mode: 'static' });
+  writeApp(appsDir, 'bad-server', { id: 'bad-server', name: 'Bad Cmd', mode: 'server', command: '' });
+  writeApp(appsDir, 'bad-health', { id: 'bad-health', name: 'Bad Health', mode: 'server', command: 'node -v', healthcheck: 'no-slash' });
+  writeApp(appsDir, 'bad-idle', { id: 'bad-idle', name: 'Bad Idle', mode: 'server', command: 'node -v', idleSeconds: -5 });
+  writeApp(appsDir, 'bad-json', '{not valid json');
+
+  // Escaping app/ symlink.
+  const outsideDir = path.join(dir, 'outside-code');
+  mkdirSync(outsideDir, { recursive: true });
+  writeFileSync(path.join(outsideDir, 'index.html'), '<h1>escaped</h1>');
+  const escapeAppDir = writeApp(appsDir, 'bad-symlink', { id: 'bad-symlink', name: 'Escape', mode: 'static' });
+  symlinkSync(outsideDir, path.join(escapeAppDir, 'app'));
+
+  const { apps } = await rt.run({ action: 'list' });
+  const byId = new Map(apps.map((a) => [a.id, a]));
+
+  assert.equal(byId.has('.hidden'), false);
+  assert.equal(byId.has('staging-only'), false);
+
+  assert.deepEqual(byId.get('map-app'), {
+    id: 'map-app',
+    name: 'Food Map',
+    description: 'Saved places',
+    icon: 'map-pin',
+    mode: 'static',
+    version: '1.2.3',
+    pinned: false,
+    lastOpenedAt: null,
+    permissions: ['companion.read', 'clipboard'],
+    status: 'ready',
+  });
+  assert.equal('error' in byId.get('map-app'), false);
+  assert.equal(byId.get('root-static').status, 'ready');
+  assert.equal(byId.get('ext-docs').status, 'ready');
+
+  for (const id of ['bad-mismatch', 'bad-url', 'bad-static', 'bad-server', 'bad-health', 'bad-idle', 'bad-json', 'bad-symlink']) {
+    const app = byId.get(id);
+    assert.ok(app, `expected ${id} in list`);
+    assert.equal(app.status, 'error', `${id} should be error`);
+    assert.equal(typeof app.error, 'string');
+    assert.ok(app.error.length > 0);
+  }
+
+  // validate does not throw on invalid manifest, and repair flips status immediately.
+  const validatedBad = await rt.run({ action: 'validate', appId: 'bad-static' });
+  assert.equal(validatedBad.app.status, 'error');
+  await assert.rejects(() => rt.run({ action: 'start', appId: 'bad-static' }));
+
+  writeFileSync(path.join(appsDir, 'bad-static', 'index.html'), '<h1>Fixed</h1>');
+  const validatedGood = await rt.run({ action: 'validate', appId: 'bad-static' });
+  assert.equal(validatedGood.app.status, 'ready');
+  assert.equal('error' in validatedGood.app, false);
+
+  // target() checks exact shape for static (with app/) and root static and url.
+  const mapTarget = await rt.target('map-app');
+  assert.equal(mapTarget.mode, 'static');
+  assert.equal(mapTarget.root, path.join(realpathSync(path.join(appsDir, 'map-app')), 'app'));
+  assert.equal(mapTarget.data, path.join(realpathSync(path.join(appsDir, 'map-app')), 'data'));
+  assert.equal('url' in mapTarget, false);
+  assert.deepEqual(mapTarget.permissions, ['companion.read', 'clipboard']);
+  assert.equal(typeof mapTarget.release, 'function');
+  mapTarget.release();
+  mapTarget.release(); // idempotent
+
+  const urlTarget = await rt.target('ext-docs');
+  assert.equal(urlTarget.mode, 'url');
+  assert.equal(urlTarget.url, 'https://example.com/docs');
+  urlTarget.release();
+
+  // Invalid slug / missing app errors.
+  await assert.rejects(() => rt.run({ action: 'get', appId: '../escape' }), (err) => err.status === 400);
+  await assert.rejects(() => rt.run({ action: 'get', appId: 'missing-app' }), (err) => err.status === 404);
+});
+
+test('pin and recents persist across runtime instances and drive sort order', async (t) => {
+  const { home, appsDir } = makeHome(t);
+  writeApp(appsDir, 'alpha', { id: 'alpha', name: 'Alpha', mode: 'static' }, { 'index.html': 'a' });
+  writeApp(appsDir, 'beta', { id: 'beta', name: 'Beta', mode: 'static' }, { 'index.html': 'b' });
+  writeApp(appsDir, 'gamma', { id: 'gamma', name: 'Gamma', mode: 'static' }, { 'index.html': 'c' });
+
+  const rt1 = runtimeFor(home);
+  await assert.rejects(() => rt1.run({ action: 'pin', appId: 'alpha', pinned: 'yes' }), (err) => err.status === 400);
+
+  await rt1.run({ action: 'open', appId: 'alpha' });
+  await delay(20);
+  await rt1.run({ action: 'open', appId: 'beta' });
+  await rt1.run({ action: 'pin', appId: 'gamma', pinned: true });
+  await rt1.dispose();
+
+  const rt2 = runtimeFor(home);
+  const { apps } = await rt2.run({ action: 'list' });
+  assert.deepEqual(apps.map((a) => a.id), ['gamma', 'beta', 'alpha']);
+  assert.equal(apps[0].pinned, true);
+  assert.ok(apps[1].lastOpenedAt);
+  assert.ok(apps[2].lastOpenedAt);
+});
+
+test('server lifecycle: env, cwd, healthcheck, logs, concurrency, busy hold, idle sleep, restart, grandchild cleanup, remove archive', async (t) => {
+  const { home, appsDir } = makeHome(t);
+
+  const serverScript = `
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const dataDir = process.env.RUBATO_APP_DATA;
+const countFile = path.join(dataDir, 'spawns.log');
+fs.appendFileSync(countFile, String(process.pid) + '\\n');
+
+// Spawn a grandchild process to verify full process-tree cleanup on stop.
+const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 10000)'], { stdio: 'ignore' });
+fs.writeFileSync(path.join(dataDir, 'grandchild.pid'), String(grandchild.pid));
+
+let ready = false;
+setTimeout(() => { ready = true; }, 180);
+
+const server = http.createServer((req, res) => {
+  if (req.url === '/health') {
+    res.writeHead(ready ? 200 : 503);
+    res.end(ready ? 'ok' : 'warming');
+    return;
+  }
+  if (req.url === '/crash') {
+    console.error('boom-before-exit');
+    res.writeHead(200);
+    res.end('bye');
+    setTimeout(() => process.exit(42), 20);
+    return;
+  }
+  console.log('hit ' + req.url);
+  console.error('warn ' + req.url);
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({
+    pid: process.pid,
+    cwd: process.cwd(),
+    host: process.env.HOST,
+    port: process.env.PORT,
+    dataDir,
+    tag: process.env.TEST_TAG || 'v1',
+  }));
+});
+
+server.listen(Number(process.env.PORT), process.env.HOST, () => {
+  console.log('listening on ' + process.env.HOST + ':' + process.env.PORT);
+});
+process.on('SIGTERM', () => {
+  try { grandchild.kill('SIGTERM'); } catch {}
+  server.close(() => process.exit(0));
+});
+`;
+
+  writeApp(appsDir, 'srv-app', {
+    id: 'srv-app',
+    name: 'Test Server',
+    mode: 'server',
+    command: `node server.js`,
+    healthcheck: '/health',
+    idleSeconds: 0.4,
+    permissions: ['companion.message'],
+  }, {
+    'app/server.js': serverScript,
+  });
+
+  const rt = runtimeFor(home);
+  const initial = await rt.run({ action: 'get', appId: 'srv-app' });
+  assert.equal(initial.app.status, 'stopped');
+
+  // Concurrent target() calls coalesce to a single spawn and hold busy refcount.
+  const targets = await Promise.all([
+    rt.target('srv-app'),
+    rt.target('srv-app'),
+    rt.target('srv-app'),
+  ]);
+  const url = targets[0].url;
+  assert.ok(url && url.startsWith('http://127.0.0.1:'));
+  assert.equal(targets[1].url, url);
+  assert.equal(targets[2].url, url);
+
+  const expectedRoot = realpathSync(path.join(appsDir, 'srv-app', 'app'));
+  const expectedData = realpathSync(path.join(appsDir, 'srv-app', 'data'));
+  assert.equal(targets[0].root, expectedRoot);
+  assert.equal(targets[0].data, expectedData);
+
+  const info = await (await fetch(`${url}/info`)).json();
+  assert.equal(info.cwd, expectedRoot);
+  assert.equal(info.host, '127.0.0.1');
+  assert.equal(info.dataDir, expectedData);
+  assert.equal(info.tag, 'v1');
+
+  const spawns = readFileSync(path.join(expectedData, 'spawns.log'), 'utf8').trim().split('\n');
+  assert.equal(spawns.length, 1, 'concurrent starts must spawn only once');
+  const firstPid = Number(spawns[0]);
+  const grandchildPid = Number(readFileSync(path.join(expectedData, 'grandchild.pid'), 'utf8'));
+
+  // Logs captured stdout and stderr.
+  await waitFor(async () => {
+    const { logs } = await rt.run({ action: 'logs', appId: 'srv-app' });
+    return logs.some((l) => l.includes('hit /info')) && logs.some((l) => l.includes('[stderr] warn /info'));
+  });
+
+  // Busy hold prevents idle auto-sleep (idleSeconds=0.4).
+  await delay(650);
+  assert.equal((await rt.run({ action: 'get', appId: 'srv-app' })).app.status, 'running');
+
+  // Releasing 2 of 3 holds still keeps it busy.
+  targets[0].release();
+  targets[1].release();
+  targets[1].release(); // duplicate release must not drop count below 1
+  await delay(650);
+  assert.equal((await rt.run({ action: 'get', appId: 'srv-app' })).app.status, 'running');
+
+  // Releasing final hold allows idle auto-sleep.
+  targets[2].release();
+  await waitFor(async () => (await rt.run({ action: 'get', appId: 'srv-app' })).app.status === 'stopped', { timeoutMs: 4_000 });
+  assert.equal(pidAlive(firstPid), false);
+  assert.equal(pidAlive(grandchildPid), false);
+
+  // Restart reloads updated manifest command.
+  const manifestPath = path.join(appsDir, 'srv-app', 'rubato-app.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.command = 'TEST_TAG=v2 node server.js';
+  manifest.idleSeconds = 0; // disable auto-sleep
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+
+  const restarted = await rt.run({ action: 'restart', appId: 'srv-app' });
+  assert.equal(restarted.app.status, 'running');
+  const t2 = await rt.target('srv-app');
+  const info2 = await (await fetch(`${t2.url}/info`)).json();
+  assert.equal(info2.tag, 'v2');
+  const secondPid = info2.pid;
+  const secondGrandchildPid = Number(readFileSync(path.join(expectedData, 'grandchild.pid'), 'utf8'));
+  assert.notEqual(secondPid, firstPid);
+  t2.release();
+
+  // Unexpected crash sets status to error and keeps logs.
+  await fetch(`${t2.url}/crash`);
+  await waitFor(async () => (await rt.run({ action: 'get', appId: 'srv-app' })).app.status === 'error');
+  const { logs: crashLogs } = await rt.run({ action: 'logs', appId: 'srv-app' });
+  assert.ok(crashLogs.some((l) => l.includes('boom-before-exit')));
+  assert.equal(pidAlive(secondPid), false);
+  await waitFor(() => !pidAlive(secondGrandchildPid), { timeoutMs: 2_000 });
+
+  // Remove stops server and archives safely preserving app/ and data/.
+  await rt.run({ action: 'start', appId: 'srv-app' });
+  const t3 = await rt.target('srv-app');
+  const thirdInfo = await (await fetch(`${t3.url}/info`)).json();
+  t3.release();
+  await rt.run({ action: 'pin', appId: 'srv-app', pinned: true });
+
+  const removed = await rt.run({ action: 'remove', appId: 'srv-app' });
+  assert.deepEqual(removed, { removed: true });
+  assert.equal(pidAlive(thirdInfo.pid), false);
+  assert.equal(existsSync(path.join(appsDir, 'srv-app')), false);
+  assert.deepEqual(await rt.run({ action: 'list' }), { apps: [] });
+
+  const archiveEntries = readdirSync(path.join(appsDir, '.archive'));
+  assert.equal(archiveEntries.length, 1);
+  const archived = path.join(appsDir, '.archive', archiveEntries[0]);
+  assert.equal(existsSync(path.join(archived, 'app', 'server.js')), true);
+  assert.equal(existsSync(path.join(archived, 'data', 'spawns.log')), true);
+
+  const stateJson = JSON.parse(readFileSync(path.join(appsDir, '.state.json'), 'utf8'));
+  assert.equal('srv-app' in stateJson.apps, false);
+});
+
+test('server early exit captures stderr and stop aborts slow startup promptly', async (t) => {
+  const { home, appsDir } = makeHome(t);
+  writeApp(appsDir, 'crash-boot', {
+    id: 'crash-boot',
+    name: 'Crash Boot',
+    mode: 'server',
+    command: `node -e "console.error('fatal-config-error'); process.exit(7)"`,
+  });
+  writeApp(appsDir, 'slow-boot', {
+    id: 'slow-boot',
+    name: 'Slow Boot',
+    mode: 'server',
+    command: `node -e "setInterval(() => {}, 10000)"`,
+  });
+
+  const rt = runtimeFor(home);
+  await assert.rejects(() => rt.run({ action: 'start', appId: 'crash-boot' }), /fatal-config-error/);
+  const failed = await rt.run({ action: 'get', appId: 'crash-boot' });
+  assert.equal(failed.app.status, 'error');
+  assert.match(failed.app.error, /fatal-config-error/);
+  const { logs } = await rt.run({ action: 'logs', appId: 'crash-boot' });
+  assert.ok(logs.some((l) => l.includes('[stderr] fatal-config-error')));
+
+  const startPromise = rt.run({ action: 'start', appId: 'slow-boot' });
+  await delay(120);
+  const stopResult = await rt.run({ action: 'stop', appId: 'slow-boot' });
+  assert.equal(stopResult.app.status, 'stopped');
+  await assert.rejects(() => startPromise, (err) => err.code === 'ABORT_ERR');
+});
+
+test('log buffer bounds lines, chars, and flushes partial chunks cleanly', () => {
+  const buf = createLogBuffer({ maxLines: 5, maxChars: 40, maxLine: 12 });
+  buf.pushChunk('stdout', Buffer.from('hello '));
+  buf.pushChunk('stdout', Buffer.from('world\nsecond'));
+  buf.pushChunk('stderr', Buffer.from('oops\n'));
+  buf.flush();
+  assert.deepEqual(buf.list(), ['hello world', '[stderr] oop…', 'second']);
+  assert.deepEqual(buf.list(2), ['[stderr] oop…', 'second']);
+  assert.deepEqual(buf.list(0), []);
+
+  for (let i = 0; i < 10; i += 1) buf.pushLine(`line-${i}`);
+  assert.ok(buf.list().length <= 5);
+  buf.clear();
+  assert.deepEqual(buf.list(), []);
+});
+
+test('Windows path, spawn options, and taskkill tree termination helpers', async () => {
+  assert.equal(isInsideRealDir('C:\\Users\\Me\\apps\\demo', 'c:\\users\\me\\apps\\demo\\index.html', 'win32'), true);
+  assert.equal(isInsideRealDir('C:\\Users\\Me\\apps\\demo', 'c:\\users\\me\\apps\\other\\index.html', 'win32'), false);
+
+  const winOpts = buildSpawnOptions({ cwd: 'C:\\app', env: { PORT: '1' }, platform: 'win32' });
+  assert.equal(winOpts.shell, true);
+  assert.equal(winOpts.detached, false);
+  assert.equal(winOpts.windowsHide, true);
+
+  const posixOpts = buildSpawnOptions({ cwd: '/app', env: { PORT: '1' }, platform: 'linux' });
+  assert.equal(posixOpts.shell, true);
+  assert.equal(posixOpts.detached, true);
+
+  const candidates = windowsTaskkillCandidates({ SystemRoot: 'C:\\Windows', WINDIR: 'D:\\Win' });
+  assert.deepEqual(candidates, [
+    'C:\\Windows\\System32\\taskkill.exe',
+    'D:\\Win\\System32\\taskkill.exe',
+    'taskkill.exe',
+  ]);
+
+  const fakeChild = new EventEmitter();
+  fakeChild.pid = 4321;
+  fakeChild.exitCode = null;
+  fakeChild.signalCode = null;
+  fakeChild.kill = () => { throw new Error('should not fallback when taskkill succeeds'); };
+
+  const calls = [];
+  await killProcessTree(fakeChild, {
+    platform: 'win32',
+    env: { SystemRoot: 'C:\\Windows' },
+    graceMs: 100,
+    runSync: (cmd, args) => {
+      calls.push([cmd, args]);
+      fakeChild.exitCode = 1;
+      fakeChild.emit('exit', 1, null);
+      return { status: 0 };
+    },
+  });
+  assert.deepEqual(calls, [['C:\\Windows\\System32\\taskkill.exe', ['/F', '/T', '/PID', '4321']]]);
+});

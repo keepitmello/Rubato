@@ -649,6 +649,8 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
     for (const instance of yield* registry.value.listInstances) {
       const bridge: PiBridge | undefined = rubatoBridgeFor(instance);
       if (!bridge) continue;
+      bridge.roomThread = (sessionId) =>
+        runPromise(appThreadOfSession(sessionId).pipe(Effect.provideService(SqlClient.SqlClient, sql.value)));
       bridge.boundSession = (threadId: string) =>
         runPromise(piSessionOfThread(threadId).pipe(Effect.provideService(SqlClient.SqlClient, sql.value)));
       if (Option.isSome(orchestrator)) {

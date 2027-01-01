@@ -191,6 +191,7 @@ export interface PiBridge {
   readonly resumedSessions?: Set<string>;
   /** Sessions a thread of this server shows; the inventory leaves them to that thread. */
   readonly claimed: Set<string>;
+  roomThread?: (sessionId: string) => Promise<string | null>;
   boundSession?: (threadId: string) => Promise<{readonly sessionId: string; readonly serverId: string | null} | null>;
   isPeerDelegation?: (threadId: string) => Promise<boolean>;
   openRpc(options: {threadId: string; cwd: string; onRecord: (record: PiRpcRecord) => void;

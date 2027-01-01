@@ -131,3 +131,30 @@
 [data-rubato-segno-chat] [data-rubato-speed-label] {
   display: none;
 }
+
+/* Stay inside the measured room track until the person explicitly expands the tool. */
+[data-rubato-app-window] {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  height: min(860px, calc(100% - 64px));
+  container-type: inline-size;
+  z-index: 141;
+  border: 0.5px solid var(--rb-hairline-strong);
+  border-radius: var(--rb-radius-pop);
+  box-shadow: var(--rb-shadow-pop);
+}
+[data-rubato-app-window][data-full] {
+  position: fixed;
+  inset: 0;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  transform: none;
+}
+[data-rubato-app-window] > header.dropdown-glass {
+  border-radius: 0;
+  border: 0;
+  border-bottom: 0.5px solid var(--rb-hairline);
+  box-shadow: none;
+}

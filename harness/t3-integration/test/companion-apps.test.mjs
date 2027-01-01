@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import vm from 'node:vm';
+import { runtimeFor } from '../../companion/apps/runtime.mjs';
+import { writeState } from '../../companion/companion.mjs';
+import { RubatoPiBridge } from '../src/bridge.mjs';
+import { serveApp } from '../src/companion/apps.mjs';
+import { createCompanionService, handleCompanionRequest } from '../src/companion/service.mjs';
+
+const get = (url, init) => serveApp(new Request(new URL(url, 'http://local'), init));
+async function setup(t, spec = {}) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'mini-app-'));
+  const home = path.join(dir, 'home');
+  const env = { HOME: dir, RUBATO_COMPANION_HOME: home, RUBATO_SCHEDULE_HOME: path.join(dir, 'schedule') };
+  const root = path.join(home, 'apps', 'places');
+  await mkdir(path.join(root, 'app'), { recursive: true });
+  await writeFile(path.join(root, 'rubato-app.json'), JSON.stringify({ id: 'places', name: 'Places', mode: 'static', ...spec }));
+  await writeFile(path.join(root, 'app/index.html'), '<h1>Places</h1>');
+  writeState({ sessionId: 'room' }, env);
+  const messages = [];
+  const service = createCompanionService({ env, withEngine: (_, work) => work({
+    list: async () => [{ sessionId: 'room', companion: true }], attach: async id => assert.equal(id, 'room'),
+    command: async cmd => messages.push(cmd),
+  }) });
+  t.after(async () => { await runtimeFor(home).dispose(); await rm(dir, { recursive: true, force: true }); });
+  const post = async (action, values = {}) => {
+    const response = await handleCompanionRequest(service, new Request('http://local/rubato/companion/apps', {
+      method: 'POST', body: JSON.stringify({ action, appId: 'places', companionId: 'segno', ...values }),
+    }));
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error.message);
+    return data;
+  };
+  const open = async () => {
+    const { url } = await post('open');
+    const redirect = await get(url);
+    assert.equal(redirect.status, 303);
+    assert.equal((await get(url)).status, 401);
+    return { base: redirect.headers.get('location'), cookie: redirect.headers.get('set-cookie').split(';')[0] };
+  };
+  return { post, messages, home, open, root, dir };
+}
+
+test('room launch, scoped tickets, opaque frame assets and active session revocation', async t => {
+  const { post, open, home } = await setup(t);
+  const cards = [];
+  const bridge = new RubatoPiBridge({ sessionStateDir: home, appendSessionMessage: async (...args) => cards.push(args) });
+  t.after(() => bridge.close());
+  bridge.directoryRows = async () => [{ sessionId: 'room', companion: true }];
+  bridge.roomThread = async id => id === 'room' ? 'the-room' : null;
+  bridge.backfillDetached = async () => {};
+  const receipt = await post('launch');
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0][0], 'the-room');
+  assert.equal(cards[0][1].id, receipt.messageId);
+  assert.equal(cards[0][1].text, '[[rubato-app:places]]');
+  assert.equal(cards[0][1].context.records[0].kind, 'rubato-said');
+  const { base, cookie } = await open();
+  const preflight = await get(base + 'api', { method: 'OPTIONS', headers: {
+    origin: 'null', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type,x-client',
+  } });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'null');
+  assert.equal(preflight.headers.get('access-control-allow-headers'), 'content-type,x-client');
+  assert.equal((await get(base.replace('segno', 'other'))).status, 401);
+  assert.equal((await get(base.replace('places', 'other'))).status, 401);
+  assert.equal(await (await get(base)).text(), '<h1>Places</h1>');
+  assert.equal((await get('/rubato/companion-apps/segno/places/', { headers: { cookie } })).status, 200);
+  assert.equal((await get(base + '..%2fdata%2fprivate')).status, 404);
+  await post('remove');
+  assert.equal((await get(base)).status, 401);
+});
+
+test('two companion homes can use the same app id without sharing tickets, files or pins', async t => {
+  const { post, dir, open } = await setup(t);
+  const other = path.join(dir, 'garden');
+  const folder = path.join(other, 'apps', 'places');
+  await mkdir(path.join(dir, '.rubato'), { recursive: true });
+  await writeFile(path.join(dir, '.rubato/companions.json'), JSON.stringify({ companions: [
+    { id: 'garden', title: 'Garden', memoryAgent: 'garden', home: other },
+  ] }));
+  await mkdir(folder, { recursive: true });
+  await writeFile(path.join(folder, 'rubato-app.json'), JSON.stringify({ id: 'places', name: 'Garden', mode: 'static' }));
+  await writeFile(path.join(folder, 'index.html'), 'Garden');
+  const runtime = runtimeFor(other);
+  t.after(() => runtime.dispose());
+  const scope = { companionId: 'garden' };
+  await post('pin', { ...scope, pinned: true });
+  assert.equal((await post('get')).app.pinned, false);
+  const { url } = await post('open', scope);
+  const redirect = await get(url);
+  const base = redirect.headers.get('location');
+  assert.equal(await (await get(base)).text(), 'Garden');
+  assert.equal((await get(base.replace('garden', 'segno'))).status, 401);
+  assert.equal(await (await get((await open()).base)).text(), '<h1>Places</h1>');
+});
+
+test('host file stores, scheduled messages and room input are scoped and persisted', async t => {
+  const permissions = ['home.write', 'memory.read', 'memory.write', 'message', 'schedule.create', 'schedule.list'];
+  const { post, messages, home } = await setup(t, { permissions });
+  const host = async (method, params) => (await post('host', { method, params })).result;
+  await host('home.write', { path: 'notes/n.md', text: 'note' });
+  assert.equal(await readFile(path.join(home, 'notes/n.md'), 'utf8'), 'note');
+  await assert.rejects(host('home.read', { path: 'notes/n.md' }), /Permission/);
+  await assert.rejects(host('data.read', { path: '../app/index.html' }), /relative/);
+  for (const store of ['memory', 'data']) {
+    await host(`${store}.write`, { path: 'entry.md', text: store });
+    assert.equal(await host(`${store}.read`, { path: 'entry.md' }), store);
+  }
+  await host('message', { text: 'Add this place' });
+  assert.match(messages[0].message, /Add this place/);
+  await host('schedule.create', { name: 'Daily', prompt: 'Update the list', schedule: { kind: 'daily', time: '09:00' } });
+  assert.equal((await host('schedule.list'))[0].name, 'Daily');
+});
+
+test('proxy starts a real local server and forwards HTTP streams; URL targets never see gateway credentials', async t => {
+  const local = await setup(t, { mode: 'server', command: 'node server.mjs', healthcheck: '/health' });
+  await writeFile(path.join(local.root, 'app/server.mjs'), `import http from 'node:http';
+    http.createServer((req,res) => { if(req.url === '/health') return res.end('ready'); req.pipe(res); })
+      .listen(Number(process.env.PORT), process.env.HOST);`);
+  const { base } = await local.open();
+  assert.equal(await (await get(base + 'echo', { method: 'POST', body: 'hello' })).text(), 'hello');
+  const socket = await get(base + 'chat?q=1', { headers: { upgrade: 'websocket' } });
+  assert.match(socket.socket, /^ws:\/\/127\.0\.0\.1:\d+\/chat\?q=1$/);
+  socket.release();
+  const upstream = createServer((req, res) => res.end(JSON.stringify({ path: req.url, headers: req.headers })));
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const external = await setup(t, { mode: 'url', url: `http://127.0.0.1:${upstream.address().port}/base?start=true` });
+  const session = await external.open();
+  assert.equal((await (await get(session.base)).json()).path, '/base?start=true');
+  const seen = await (await get(session.base + 'list?q=abc', { headers: {
+    cookie: session.cookie, authorization: 'Bearer private', referer: 'http://local/private',
+  } })).json();
+  assert.equal(seen.path, '/base/list?q=abc');
+  for (const key of ['cookie', 'authorization', 'referer']) assert.equal(seen.headers[key], undefined);
+});
+
+test('optional SDK delivers theme changes and RPC results on desktop and React Native', async () => {
+  const script = await (await get('/rubato/companion-apps/_sdk.js')).text();
+  for (const mobile of [false, true]) {
+    const window = new EventTarget(), document = new EventTarget();
+    const dispatch = data => (mobile ? document : window).dispatchEvent(new MessageEvent('message', { data }));
+    const reply = ({ id, method }) => dispatch({ type: 'rubato-result', id, result: method === 'theme' ? { mode: 'dark' } : 'ok' });
+    window.parent = { postMessage: reply };
+    if (mobile) window.ReactNativeWebView = { postMessage: text => reply(JSON.parse(text)) };
+    vm.runInNewContext(script, { window, document, clearTimeout, setTimeout });
+    const colors = [];
+    const unsubscribe = window.RubatoApp.onTheme(theme => colors.push(theme.mode));
+    assert.equal(await window.RubatoApp.request('data.read', { path: 'x' }), 'ok');
+    dispatch({ type: 'rubato-theme', theme: { mode: 'light' } });
+    unsubscribe();
+    assert.deepEqual(colors, ['dark', 'light']);
+  }
+});

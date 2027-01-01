@@ -18,6 +18,7 @@ import { createAgySpeedTracker, defaultAgySpeedStateDir } from '../../t3-integra
 import { SCHEDULED_AGY_EFFORTS, defaultAgyThinkingLevel } from './scheduled-agy.mjs';
 import { hasToolHook } from '../../pi-runtime/features/tool-policy/hooks.mjs';
 import { isUnattendedEnv, REPORT_BROKEN_ENV_TOOL } from '../../pi-runtime/features/prompt-rules/broken-env.mjs';
+import { COMPANION_APPS_TOOL } from '../../pi-runtime/features/companion-home/apps-tool.mjs';
 import { computerUseSupportedOnPlatform } from '../../pi-runtime/features/media-tools/src/research/computer-use-config.mjs';
 
 export const COMPANION_AGY_PROVIDER = 'rubato-companion-acp';
@@ -134,12 +135,12 @@ const COMPANION_CORE_TOOLS = Object.freeze([
   'reply', 'present', 'tool_search', 'memory_search', 'memory_read', 'companion_search', 'read', 'edit', 'write', 'bash',
   'browser_agent',
   'session_create', 'session_send', 'session_list', 'session_search', 'session_read', 'session_stop',
-  'companion_commit', 'companion_settings', 'call_say', 'call_pass',
+  'companion_commit', 'companion_settings', COMPANION_APPS_TOOL, 'call_say', 'call_pass',
 ]);
 const SESSION_CORE_TOOLS = Object.freeze([
   'tool_search', 'memory_search', 'memory_read', 'read', 'edit', 'write', 'apply_patch', 'bash', 'eval',
   'grep', 'find', 'ls', 'browser_agent', 'Agent', 'TaskOutput', 'team_create', 'todo',
-  'session_list', 'session_search', 'session_read',
+  'session_list', 'session_search', 'session_read', COMPANION_APPS_TOOL,
 ]);
 
 /**

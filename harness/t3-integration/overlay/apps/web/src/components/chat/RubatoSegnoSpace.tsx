@@ -1,3 +1,5 @@
+import type { CompanionApp } from "@t3tools/shared/rubatoCompanionApps";
+import { AppLauncher, AppRunner, RoomApps } from "./RubatoCompanionApps";
 import { workTarget } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
 import { retainEqual } from "../../state/rubatoRoomCache";
@@ -424,6 +426,10 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
   const [panelPreferredOpen, setPanelPreferredOpen] = useSegnoPanelOpen();
   const [panelOverlayOpen, setPanelOverlayOpen] = useState(false);
   const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
+  const [apps, setApps] = useState<CompanionApp[]>();
+  const [activeApp, setActiveApp] = useState<CompanionApp>();
+  const hiddenRoom = useContext(HiddenThreadContext);
+  const tools = useMemo(() => ({ apps, open: setActiveApp, active: !!activeApp }), [apps, activeApp]);
   const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
   const attachRoot = useCallback((node: HTMLDivElement | null) => {
     rootRef.current = node;
@@ -469,6 +475,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
     : "size-8 bg-card text-muted-foreground shadow-xs";
   const roomControls = (
     <>
+      {environmentId && <AppLauncher key={`${environmentId}:${companionId}`} room={{ environmentId, companionId }} className={actionButtonClass} setApps={setApps} />}
       {showTasksPopoverButton ? (
         <Popover>
           <PopoverTrigger
@@ -520,6 +527,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
       } as CSSProperties)
     : undefined;
   return (
+    <RoomApps.Provider value={tools}>
     <CompanionSpace.Provider value={identity}>
     <CompanionOverlayHostContext.Provider value={overlayHost}>
     <CompanionHeaderActionsSlotContext.Provider value={setHeaderActionsHost}>
@@ -565,6 +573,11 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
         <div className="absolute top-[3.4rem] right-3 z-20 flex gap-1.5">{roomControls}</div>
       )}
     </div>
+    {activeApp && overlayHost && environmentId && !hiddenRoom && (
+      <AppRunner room={{ environmentId, companionId }} app={activeApp} container={overlayHost}
+        width={layout.showArt ? layout.artLeft : layout.spaceWidth} threadId={choice?.threadId ?? null}
+        close={() => setActiveApp(undefined)} />
+    )}
     {/* Do not mount a never-opened panel. After the first visit, hiding it pauses
         its effects without losing the answer being edited when the room narrows. */}
     {panelVisible || panelVisited ? (
@@ -584,6 +597,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
     </CompanionHeaderActionsSlotContext.Provider>
     </CompanionOverlayHostContext.Provider>
     </CompanionSpace.Provider>
+    </RoomApps.Provider>
   );
 }
 
