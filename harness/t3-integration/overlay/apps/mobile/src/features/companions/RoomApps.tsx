@@ -3,12 +3,22 @@
 // card, fullscreen WebView (one-use ticket reload + 401 recovery + tweak draft), and app-sdk.js bridge.
 import { MenuView, type MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { appGlyph, type CompanionApp, type CompanionAppRequest, type CompanionAppResponse, type CompanionAppTheme } from "@t3tools/shared/rubatoCompanionApps";
+import {
+  appGlyph,
+  type CompanionApp,
+  type CompanionAppOpenParams,
+  type CompanionAppRequest,
+  type CompanionAppResponse,
+  type CompanionAppTheme,
+  type CompanionAppsListResult,
+  type CompanionTab,
+  type CompanionTabsResult,
+} from "@t3tools/shared/rubatoCompanionApps";
 import * as Clipboard from "expo-clipboard";
 import Storage from "expo-sqlite/kv-store";
 import { useLocale } from "gt-react-native";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
@@ -22,9 +32,25 @@ import { awaitPrepared, postRubato } from "./rubatoHttp";
 
 const KO = {
   title: "미니앱",
+  tabChat: "대화",
+  tabApps: "미니앱",
+  customizeTabs: "탭 구성",
+  currentTabs: "현재 탭",
+  addTab: "탭에 추가",
+  addToTopTabs: "상단 탭에 추가",
+  removeFromTopTabs: "상단 탭에서 빼기",
+  defaultTab: "시작 탭",
+  setDefaultTab: "시작 탭으로 설정",
+  renameTab: "이름 바꾸기",
+  save: "저장",
+  moveUp: "앞으로 이동",
+  moveDown: "뒤로 이동",
+  removeTab: "탭에서 빼기",
+  tabUpdateFailed: "탭 구성을 저장할 수 없어요. 다시 시도해 보세요.",
+  tabsHint: "컴패니언에게 탭 구성을 부탁할 수도 있어요.",
+  expand: "전체 화면으로 보기",
   newApps: "새 미니앱",
   pinned: "고정됨",
-  recent: "최근 사용",
   empty: "필요한 기능을 컴패니언에게 이야기해 보세요. 함께 만든 미니앱이 여기에 표시돼요.",
   missing: "더 이상 사용할 수 없는 미니앱이에요.",
   offline: "미니앱 상태를 확인할 수 없어요.",
@@ -60,9 +86,25 @@ const KO = {
 
 const EN: Record<keyof typeof KO, string> = {
   title: "Mini apps",
+  tabChat: "Chat",
+  tabApps: "Mini apps",
+  customizeTabs: "Customize tabs",
+  currentTabs: "Current tabs",
+  addTab: "Add tab",
+  addToTopTabs: "Add to top tabs",
+  removeFromTopTabs: "Remove from top tabs",
+  defaultTab: "Default tab",
+  setDefaultTab: "Set as default tab",
+  renameTab: "Rename",
+  save: "Save",
+  moveUp: "Move earlier",
+  moveDown: "Move later",
+  removeTab: "Remove tab",
+  tabUpdateFailed: "Could not save tab layout. Try again.",
+  tabsHint: "You can also ask your companion to arrange tabs.",
+  expand: "Expand to full screen",
   newApps: "New mini apps",
   pinned: "Pinned",
-  recent: "Recently used",
   empty: "Tell your companion what you need. Mini apps you make together will appear here.",
   missing: "This mini app is no longer available.",
   offline: "Could not check mini apps.",
@@ -107,6 +149,113 @@ const GROUP_RADIUS = Platform.OS === "android" ? MOBILE_SHAPE.group.android : MO
 const MAX_BRIDGE_BYTES = 10 * 1024 * 1024;
 const BLOCKED_SCHEMES = new Set(["javascript:", "vbscript:", "file:"]);
 const SEEN_STORAGE_PREFIX = "rubato.mini-apps.seen.v1:";
+const DEFAULT_CHAT_TAB: CompanionTab = { id: "chat", kind: "chat", label: "Chat" };
+const DEFAULT_APPS_TAB: CompanionTab = { id: "apps", kind: "apps", label: "Mini apps" };
+
+export function resolveCompanionTabs(
+  rawTabs: readonly CompanionTab[] | undefined,
+  apps: readonly CompanionApp[],
+  rawDefaultTab?: string,
+): { readonly tabs: CompanionTab[]; readonly defaultTab: string } {
+  const seen = new Set<string>();
+  const tabs: CompanionTab[] = [];
+  if (Array.isArray(rawTabs) && rawTabs.length > 0) {
+    for (const tab of rawTabs) {
+      if (!tab || typeof tab.id !== "string" || !tab.id.trim() || seen.has(tab.id)) continue;
+      if (tab.kind !== "chat" && tab.kind !== "apps" && tab.kind !== "app") continue;
+      if (tab.kind === "app" && (typeof tab.appId !== "string" || !tab.appId.trim())) continue;
+      seen.add(tab.id);
+      tabs.push({
+        id: tab.id,
+        kind: tab.kind,
+        label: typeof tab.label === "string" ? tab.label : "",
+        ...(tab.appId ? { appId: tab.appId } : {}),
+        ...(tab.icon ? { icon: tab.icon } : {}),
+      });
+    }
+  } else {
+    tabs.push(DEFAULT_CHAT_TAB);
+    if (apps.length > 0) tabs.push(DEFAULT_APPS_TAB);
+  }
+  if (!tabs.some((tab) => tab.kind === "chat")) {
+    tabs.unshift(DEFAULT_CHAT_TAB);
+  }
+  const chatId = tabs.find((tab) => tab.kind === "chat")!.id;
+  const defaultTab = rawDefaultTab && tabs.some((tab) => tab.id === rawDefaultTab) ? rawDefaultTab : chatId;
+  return { tabs, defaultTab };
+}
+
+export function displayTabLabel(tab: CompanionTab, apps: readonly CompanionApp[], t: Copy): string {
+  const trimmed = tab.label?.trim() ?? "";
+  if (tab.kind === "chat") {
+    return !trimmed || trimmed === "Chat" || trimmed === "대화" ? t("tabChat") : trimmed;
+  }
+  if (tab.kind === "apps") {
+    return !trimmed || trimmed === "Mini apps" || trimmed === "Apps" || trimmed === "미니앱" ? t("tabApps") : trimmed;
+  }
+  return trimmed || apps.find((app) => app.id === tab.appId)?.name || tab.appId || "";
+}
+
+export function isAppInTabs(tabs: readonly CompanionTab[], appId: string): boolean {
+  return tabs.some((tab) => tab.kind === "app" && tab.appId === appId);
+}
+
+export function addAppTab(tabs: readonly CompanionTab[], defaultTab: string, app: CompanionApp): CompanionTabsResult {
+  if (isAppInTabs(tabs, app.id)) return { tabs: [...tabs], defaultTab };
+  const id = tabs.some((tab) => tab.id === app.id) ? `app-${app.id}` : app.id;
+  const next: CompanionTab = {
+    id,
+    kind: "app",
+    label: app.name,
+    appId: app.id,
+    ...(app.icon ? { icon: app.icon } : {}),
+  };
+  return { tabs: [...tabs, next], defaultTab };
+}
+
+export function removeAppTab(tabs: readonly CompanionTab[], defaultTab: string, appId: string): CompanionTabsResult {
+  const nextTabs = tabs.filter((tab) => !(tab.kind === "app" && tab.appId === appId));
+  const chatId = nextTabs.find((tab) => tab.kind === "chat")?.id ?? "chat";
+  return {
+    tabs: nextTabs,
+    defaultTab: nextTabs.some((tab) => tab.id === defaultTab) ? defaultTab : chatId,
+  };
+}
+
+export function addAppsGridTab(tabs: readonly CompanionTab[], defaultTab: string): CompanionTabsResult {
+  if (tabs.some((tab) => tab.kind === "apps")) return { tabs: [...tabs], defaultTab };
+  const next = [...tabs];
+  const chatIndex = next.findIndex((tab) => tab.kind === "chat");
+  next.splice(chatIndex >= 0 ? chatIndex + 1 : 0, 0, DEFAULT_APPS_TAB);
+  return { tabs: next, defaultTab };
+}
+
+export function removeTabById(tabs: readonly CompanionTab[], defaultTab: string, tabId: string): CompanionTabsResult {
+  const target = tabs.find((tab) => tab.id === tabId);
+  if (!target || target.kind === "chat") return { tabs: [...tabs], defaultTab };
+  const nextTabs = tabs.filter((tab) => tab.id !== tabId);
+  const chatId = nextTabs.find((tab) => tab.kind === "chat")?.id ?? "chat";
+  return {
+    tabs: nextTabs,
+    defaultTab: nextTabs.some((tab) => tab.id === defaultTab) ? defaultTab : chatId,
+  };
+}
+
+export function renameTab(tabs: readonly CompanionTab[], tabId: string, label: string): CompanionTab[] {
+  const trimmed = label.trim();
+  if (!trimmed) return [...tabs];
+  return tabs.map((tab) => (tab.id === tabId ? { ...tab, label: trimmed } : tab));
+}
+
+export function moveTab(tabs: readonly CompanionTab[], tabId: string, delta: -1 | 1): CompanionTab[] {
+  const index = tabs.findIndex((tab) => tab.id === tabId);
+  const target = index + delta;
+  if (index < 0 || target < 0 || target >= tabs.length) return [...tabs];
+  const next = [...tabs];
+  const [item] = next.splice(index, 1);
+  next.splice(target, 0, item!);
+  return next;
+}
 
 function isLocalApp(app: CompanionApp): boolean {
   const source = (app as CompanionApp & { source?: unknown }).source;
@@ -229,6 +378,8 @@ function writeSeenIds(key: string, set: Set<string>): void {
 
 export function useRoomApps(environmentId: EnvironmentId | null, companionId: string, visible: boolean) {
   const [apps, setApps] = useState<readonly CompanionApp[]>([]);
+  const [rawTabs, setRawTabs] = useState<readonly CompanionTab[] | undefined>(undefined);
+  const [rawDefaultTab, setRawDefaultTab] = useState<string | undefined>(undefined);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -237,6 +388,8 @@ export function useRoomApps(environmentId: EnvironmentId | null, companionId: st
 
   useEffect(() => {
     setApps([]);
+    setRawTabs(undefined);
+    setRawDefaultTab(undefined);
     setLoaded(false);
     setFailed(false);
   }, [key]);
@@ -245,9 +398,16 @@ export function useRoomApps(environmentId: EnvironmentId | null, companionId: st
     if (!visible || !environmentId) return;
     return startRoomPoll(3_000, async (signal) => {
       try {
-        const { apps: next = [] } = await appsPost<{ apps?: CompanionApp[] }>(environmentId, companionId, "list", {}, signal, 6_000);
+        const result = await appsPost<Partial<CompanionAppsListResult>>(environmentId, companionId, "list", {}, signal, 6_000);
         if (signal.aborted) return false;
+        const next = result.apps ?? [];
         setApps((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
+        if (Array.isArray(result.tabs)) {
+          setRawTabs((old) => (JSON.stringify(old) === JSON.stringify(result.tabs) ? old : result.tabs));
+        } else {
+          setRawTabs(undefined);
+        }
+        setRawDefaultTab(typeof result.defaultTab === "string" ? result.defaultTab : undefined);
         setLoaded(true);
         setFailed(false);
       } catch {
@@ -277,6 +437,32 @@ export function useRoomApps(environmentId: EnvironmentId | null, companionId: st
   }, [key, apps]);
 
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
+  const resolved = useMemo(
+    () => resolveCompanionTabs(rawTabs, apps, rawDefaultTab),
+    [rawTabs, apps, rawDefaultTab],
+  );
+  const setTabs = useCallback(async (nextTabs: CompanionTab[], nextDefaultTab?: string) => {
+    if (!environmentId) return;
+    const prevTabs = rawTabs;
+    const prevDefault = rawDefaultTab;
+    setRawTabs(nextTabs);
+    if (nextDefaultTab !== undefined) setRawDefaultTab(nextDefaultTab);
+    try {
+      const result = await appsPost<CompanionTabsResult>(
+        environmentId,
+        companionId,
+        "set_tabs",
+        { tabs: nextTabs, ...(nextDefaultTab !== undefined ? { defaultTab: nextDefaultTab } : {}) },
+      );
+      if (Array.isArray(result?.tabs)) setRawTabs(result.tabs);
+      if (typeof result?.defaultTab === "string") setRawDefaultTab(result.defaultTab);
+      refresh();
+    } catch (error) {
+      setRawTabs(prevTabs);
+      setRawDefaultTab(prevDefault);
+      throw error;
+    }
+  }, [environmentId, companionId, rawTabs, rawDefaultTab, refresh]);
   const pin = useCallback(async (appId: string, pinned: boolean) => {
     if (!environmentId) return;
     await appsPost(environmentId, companionId, "pin", { appId, pinned });
@@ -296,10 +482,14 @@ export function useRoomApps(environmentId: EnvironmentId | null, companionId: st
     if (!environmentId) return;
     await appsPost(environmentId, companionId, "remove", { appId });
     setApps((old) => old.filter((app) => app.id !== appId));
+    if (isAppInTabs(resolved.tabs, appId)) {
+      const next = removeAppTab(resolved.tabs, resolved.defaultTab, appId);
+      await setTabs(next.tabs, next.defaultTab).catch(() => undefined);
+    }
     refresh();
-  }, [environmentId, companionId, refresh]);
+  }, [environmentId, companionId, resolved.tabs, resolved.defaultTab, setTabs, refresh]);
 
-  return { apps, loaded, failed, unseen, seenIds, markSeen, refresh, pin, stop, restart, remove };
+  return { apps, tabs: resolved.tabs, defaultTab: resolved.defaultTab, loaded, failed, unseen, seenIds, markSeen, refresh, setTabs, pin, stop, restart, remove };
 }
 
 export function AppLaunchCard({
@@ -355,25 +545,30 @@ export function AppLaunchCard({
   );
 }
 
-export function RoomAppsSheetContent(props: {
+export function RoomAppsGrid(props: {
   readonly apps: readonly CompanionApp[];
+  readonly tabs: readonly CompanionTab[];
+  readonly defaultTab: string;
   readonly loaded: boolean;
   readonly failed: boolean;
   readonly seenIds: ReadonlySet<string>;
-  readonly maxListHeight: number;
+  readonly topInset?: number;
+  readonly bottomInset?: number;
   readonly onOpen: (appId: string) => void;
+  readonly onSaveTabs: (nextTabs: CompanionTab[], nextDefaultTab?: string) => Promise<void>;
   readonly onPin: (app: CompanionApp, pinned: boolean) => Promise<void>;
   readonly onStop?: (app: CompanionApp) => Promise<void>;
   readonly onRestart: (app: CompanionApp) => Promise<void>;
   readonly onRemove: (app: CompanionApp) => Promise<void>;
   readonly onRetry: () => void;
-  readonly onClose: () => void;
 }) {
   const t = useAppsCopy();
   const theme = useUniwindTheme();
   const [busy, setBusy] = useState(false);
-  const pinned = props.apps.filter((app) => app.pinned);
-  const recent = props.apps.filter((app) => !app.pinned);
+  const ordered = useMemo(
+    () => [...props.apps].sort((a, b) => Number(b.pinned) - Number(a.pinned)),
+    [props.apps],
+  );
 
   async function act(fn: () => Promise<void>) {
     if (busy) return;
@@ -394,91 +589,324 @@ export function RoomAppsSheetContent(props: {
     ]);
   }
 
-  function renderGroup(label: string, rows: readonly CompanionApp[]) {
+  const paddingTop = (props.topInset ?? 0) + 12;
+  const paddingBottom = (props.bottomInset ?? 0) + 24;
+
+  if (props.failed && !ordered.length) {
     return (
-      <View className="gap-1.5">
-        <Text accessibilityRole="header" className="px-1 text-xs font-semibold text-foreground-muted">{label}</Text>
-        <View className="overflow-hidden bg-grouped-card" style={{ borderRadius: GROUP_RADIUS, borderWidth: StyleSheet.hairlineWidth, borderColor: theme["--color-border-subtle"] }}>
-          {rows.map((app, index) => {
-            const statusColor = app.status === "error" ? theme["--color-danger-foreground"] : app.status === "running" || app.status === "starting" ? theme["--color-primary-text"] : theme["--color-foreground-muted"];
+      <View className="flex-1 items-center justify-center gap-3 bg-screen px-6" style={{ paddingTop, paddingBottom }}>
+        <Text className="text-center text-sm text-foreground-muted">{t("loadFailed")}</Text>
+        <Pressable accessibilityRole="button" onPress={props.onRetry} className="min-h-11 justify-center rounded-xl bg-secondary px-5 py-2">
+          <Text className="font-semibold text-secondary-foreground">{t("retry")}</Text>
+        </Pressable>
+      </View>
+    );
+  }
+  if (!props.loaded && !ordered.length) {
+    return (
+      <View className="flex-1 items-center justify-center bg-screen" style={{ paddingTop, paddingBottom }}>
+        <ActivityIndicator />
+      </View>
+    );
+  }
+  if (!ordered.length) {
+    return (
+      <View className="flex-1 items-center justify-center bg-screen px-8" style={{ paddingTop, paddingBottom }}>
+        <Text className="text-center text-sm text-foreground-muted">{t("empty")}</Text>
+      </View>
+    );
+  }
+
+  const rows: Array<readonly CompanionApp[]> = [];
+  for (let i = 0; i < ordered.length; i += 2) {
+    rows.push(ordered.slice(i, i + 2));
+  }
+
+  return (
+    <ScrollView
+      className="flex-1 bg-screen"
+      contentContainerStyle={{ paddingTop, paddingBottom, paddingHorizontal: 16, gap: 12 }}
+      showsVerticalScrollIndicator={false}
+    >
+      {rows.map((pair, rowIndex) => (
+        <View key={pair[0]?.id ?? rowIndex} className="flex-row gap-3">
+          {pair.map((app) => {
+            const inTabs = isAppInTabs(props.tabs, app.id);
+            const isRunning = app.status === "running" || app.status === "starting";
+            const isError = app.status === "error";
             const canRestart = app.mode === "server";
-            const canStop = Boolean(props.onStop) && app.mode === "server" && (app.status === "running" || app.status === "starting");
+            const canStop = Boolean(props.onStop) && app.mode === "server" && isRunning;
             const description = app.description?.trim();
-            const errorDetail = app.status === "error" ? app.error?.trim() : undefined;
+            const errorDetail = isError ? app.error?.trim() : undefined;
             const actions: Array<MenuAction & { readonly id: string }> = [
+              { id: "tab", title: t(inTabs ? "removeFromTopTabs" : "addToTopTabs"), image: inTabs ? "rectangle.badge.minus" : "rectangle.badge.plus" },
               { id: "pin", title: t(app.pinned ? "unpin" : "pin"), image: app.pinned ? "pin.slash" : "pin" },
               ...(canStop ? [{ id: "stop", title: t("stop"), image: "stop.circle" }] : []),
               ...(canRestart ? [{ id: "restart", title: t("restart"), image: "arrow.clockwise" }] : []),
               { id: "remove", title: t("remove"), image: "trash", attributes: { destructive: true } },
             ];
             const handle = (event: string) => {
-              if (event === "pin") void act(() => props.onPin(app, !app.pinned));
+              if (event === "tab") {
+                const next = inTabs
+                  ? removeAppTab(props.tabs, props.defaultTab, app.id)
+                  : addAppTab(props.tabs, props.defaultTab, app);
+                void act(() => props.onSaveTabs(next.tabs, next.defaultTab));
+              } else if (event === "pin") void act(() => props.onPin(app, !app.pinned));
               else if (event === "stop" && props.onStop) void act(() => props.onStop!(app));
               else if (event === "restart") void act(() => props.onRestart(app));
               else if (event === "remove") confirmRemove(app);
             };
             return (
-              <View key={app.id} style={{ borderTopWidth: index ? StyleSheet.hairlineWidth : 0, borderTopColor: theme["--color-border-subtle"] }}>
-                <View className="flex-row items-center">
+              <View
+                key={app.id}
+                className="min-w-0 flex-1 bg-card p-3.5"
+                style={{ borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: theme["--color-border-subtle"] }}
+              >
+                <View className="flex-row items-start justify-between gap-1">
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`${app.name}, ${t(app.status)}`}
-                    accessibilityActions={actions.map((a) => ({ name: a.id, label: a.title }))}
-                    onAccessibilityAction={(e) => handle(e.nativeEvent.actionName)}
+                    accessibilityLabel={`${app.name}, ${t("open")}`}
                     disabled={busy}
                     onPress={() => props.onOpen(app.id)}
-                    className="min-h-14 flex-1 flex-row items-center gap-3 py-2.5 pl-4 pr-1 active:opacity-70"
+                    className="size-12 items-center justify-center rounded-xl bg-secondary active:opacity-75"
                   >
-                    <AppIcon icon={app.icon} size={20} />
-                    <View className="min-w-0 flex-1 gap-0.5">
-                      <View className="flex-row flex-wrap items-center gap-x-2">
-                        <Text className="shrink font-semibold text-foreground" numberOfLines={2}>{app.name}</Text>
-                        {!props.seenIds.has(app.id) ? <Text className="text-xs font-semibold text-primary-text">{t("newTag")}</Text> : null}
-                      </View>
-                      {description ? <Text className="text-xs text-foreground-muted" numberOfLines={1}>{description}</Text> : null}
-                      <Text className="text-xs" style={{ color: statusColor }} numberOfLines={1}>{t(app.status)}</Text>
-                      {errorDetail ? <Text className="text-xs text-danger-foreground" numberOfLines={1}>{errorDetail}</Text> : null}
-                    </View>
+                    <AppIcon icon={app.icon} size={24} />
                   </Pressable>
-                  <MenuView actions={actions} onPressAction={({ nativeEvent }) => handle(nativeEvent.event)}>
-                    <Pressable accessibilityRole="button" accessibilityLabel={t("more")} className="size-11 shrink-0 items-center justify-center active:opacity-60">
-                      <SymbolView name="ellipsis" size={16} tintColorClassName="text-foreground-muted" />
-                    </Pressable>
-                  </MenuView>
+                  <View className="flex-row items-center">
+                    {isRunning || isError ? (
+                      <View
+                        className={isError ? "bg-danger" : "bg-primary"}
+                        style={{ width: 7, height: 7, borderRadius: 3.5, marginRight: 2 }}
+                      />
+                    ) : null}
+                    <MenuView actions={actions} onPressAction={({ nativeEvent }) => handle(nativeEvent.event)}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${app.name} ${t("more")}`}
+                        className="-mr-2 -mt-2 size-11 items-center justify-center active:opacity-60"
+                      >
+                        <SymbolView name="ellipsis" size={16} tintColorClassName="text-foreground-muted" />
+                      </Pressable>
+                    </MenuView>
+                  </View>
                 </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${app.name}, ${t(app.status)}`}
+                  accessibilityActions={actions.map((a) => ({ name: a.id, label: a.title }))}
+                  onAccessibilityAction={(e) => handle(e.nativeEvent.actionName)}
+                  disabled={busy}
+                  onPress={() => props.onOpen(app.id)}
+                  className="mt-3 min-h-11 justify-start gap-0.5 active:opacity-75"
+                >
+                  <View className="flex-row flex-wrap items-center gap-x-1.5">
+                    <Text className="shrink font-semibold text-foreground" numberOfLines={2}>{app.name}</Text>
+                    {!props.seenIds.has(app.id) ? <Text className="text-xs font-semibold text-primary-text">{t("newTag")}</Text> : null}
+                  </View>
+                  {description ? <Text className="text-xs text-foreground-muted" numberOfLines={2}>{description}</Text> : null}
+                  {isRunning ? <Text className="mt-1 text-xs font-medium text-primary-text" numberOfLines={1}>{t(app.status)}</Text> : null}
+                  {isError ? <Text className="mt-1 text-xs text-danger-foreground" numberOfLines={1}>{errorDetail || t("error")}</Text> : null}
+                </Pressable>
               </View>
             );
           })}
+          {pair.length === 1 ? <View className="flex-1" /> : null}
         </View>
-      </View>
-    );
+      ))}
+    </ScrollView>
+  );
+}
+
+export function RoomTabsEditorContent(props: {
+  readonly apps: readonly CompanionApp[];
+  readonly tabs: readonly CompanionTab[];
+  readonly defaultTab: string;
+  readonly maxListHeight: number;
+  readonly onSaveTabs: (nextTabs: CompanionTab[], nextDefaultTab?: string) => Promise<void>;
+  readonly onSelectTab: (tabId: string) => void;
+  readonly onClose: () => void;
+}) {
+  const t = useAppsCopy();
+  const theme = useUniwindTheme();
+  const [busy, setBusy] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftLabel, setDraftLabel] = useState("");
+
+  async function commit(nextTabs: CompanionTab[], nextDefaultTab?: string) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await props.onSaveTabs(nextTabs, nextDefaultTab);
+    } catch {
+      Alert.alert(t("tabUpdateFailed"));
+    } finally {
+      setBusy(false);
+    }
   }
+
+  const hasAppsTab = props.tabs.some((tab) => tab.kind === "apps");
+  const addableApps = props.apps.filter((app) => !isAppInTabs(props.tabs, app.id));
 
   return (
     <View>
       <View className="flex-row items-center justify-between gap-2 pb-1">
-        <Text accessibilityRole="header" className="min-w-0 flex-1 text-lg font-semibold text-foreground" numberOfLines={1}>{t("title")}</Text>
+        <Text accessibilityRole="header" className="min-w-0 flex-1 text-lg font-semibold text-foreground" numberOfLines={1}>{t("customizeTabs")}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel={t("close")} className="size-11 shrink-0 items-end justify-center" onPress={props.onClose}>
           <SymbolView name="chevron.down" size={16} tintColor={theme["--color-foreground-muted"]} />
         </Pressable>
       </View>
-      {props.failed && !props.apps.length ? (
-        <View className="items-center gap-3 px-4 py-8">
-          <Text className="text-center text-sm text-foreground-muted">{t("loadFailed")}</Text>
-          <Pressable accessibilityRole="button" onPress={props.onRetry} className="min-h-11 justify-center rounded-xl bg-secondary px-5 py-2">
-            <Text className="font-semibold text-secondary-foreground">{t("retry")}</Text>
-          </Pressable>
+      <ScrollView style={{ flexShrink: 1, maxHeight: props.maxListHeight }} contentContainerStyle={{ paddingBottom: 8, gap: 14 }}>
+        <View className="gap-1.5">
+          <Text accessibilityRole="header" className="px-1 text-xs font-semibold text-foreground-muted">{t("currentTabs")}</Text>
+          <View className="overflow-hidden bg-grouped-card" style={{ borderRadius: GROUP_RADIUS, borderWidth: StyleSheet.hairlineWidth, borderColor: theme["--color-border-subtle"] }}>
+            {props.tabs.map((tab, index) => {
+              const matchedApp = tab.kind === "app" ? props.apps.find((a) => a.id === tab.appId) : undefined;
+              const isDefault = tab.id === props.defaultTab;
+              const isEditing = editingId === tab.id;
+              return (
+                <View key={tab.id} style={{ borderTopWidth: index ? StyleSheet.hairlineWidth : 0, borderTopColor: theme["--color-border-subtle"] }}>
+                  {isEditing ? (
+                    <View className="min-h-12 flex-row items-center gap-2 px-3 py-1.5">
+                      <TextInput
+                        value={draftLabel}
+                        onChangeText={setDraftLabel}
+                        autoFocus
+                        returnKeyType="done"
+                        onSubmitEditing={() => {
+                          const val = draftLabel.trim();
+                          setEditingId(null);
+                          if (val) void commit(renameTab(props.tabs, tab.id, val), props.defaultTab);
+                        }}
+                        style={{ flex: 1, minHeight: 36, color: theme["--color-foreground"] }}
+                      />
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t("save")}
+                        className="min-h-11 justify-center px-3"
+                        onPress={() => {
+                          const val = draftLabel.trim();
+                          setEditingId(null);
+                          if (val) void commit(renameTab(props.tabs, tab.id, val), props.defaultTab);
+                        }}
+                      >
+                        <Text className="font-semibold text-primary-text">{t("save")}</Text>
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <View className="min-h-12 flex-row items-center pl-4 pr-1">
+                      <View className="min-w-0 flex-1 flex-row items-center gap-2 py-2">
+                        {tab.kind === "app" ? <AppIcon icon={tab.icon ?? matchedApp?.icon} size={18} /> : null}
+                        <Text className="min-w-0 flex-1 font-medium text-foreground" numberOfLines={1}>
+                          {displayTabLabel(tab, props.apps, t)}
+                        </Text>
+                      </View>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t(isDefault ? "defaultTab" : "setDefaultTab")}
+                        accessibilityState={{ selected: isDefault }}
+                        disabled={busy}
+                        onPress={() => void commit([...props.tabs], tab.id)}
+                        className="size-11 items-center justify-center active:opacity-60"
+                      >
+                        <SymbolView name="house" size={16} tintColor={isDefault ? theme["--color-primary-text"] : theme["--color-foreground-muted"]} />
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t("renameTab")}
+                        disabled={busy}
+                        onPress={() => { setEditingId(tab.id); setDraftLabel(displayTabLabel(tab, props.apps, t)); }}
+                        className="size-11 items-center justify-center active:opacity-60"
+                      >
+                        <SymbolView name="pencil" size={15} tintColorClassName="text-foreground-muted" />
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t("moveUp")}
+                        disabled={busy || index === 0}
+                        onPress={() => void commit(moveTab(props.tabs, tab.id, -1), props.defaultTab)}
+                        className="size-11 items-center justify-center active:opacity-60"
+                        style={index === 0 ? { opacity: 0.35 } : undefined}
+                      >
+                        <SymbolView name="chevron.up" size={14} tintColorClassName="text-foreground-muted" />
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t("moveDown")}
+                        disabled={busy || index === props.tabs.length - 1}
+                        onPress={() => void commit(moveTab(props.tabs, tab.id, 1), props.defaultTab)}
+                        className="size-11 items-center justify-center active:opacity-60"
+                        style={index === props.tabs.length - 1 ? { opacity: 0.35 } : undefined}
+                      >
+                        <SymbolView name="chevron.down" size={14} tintColorClassName="text-foreground-muted" />
+                      </Pressable>
+                      {tab.kind !== "chat" ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={t("removeTab")}
+                          disabled={busy}
+                          onPress={() => {
+                            const next = removeTabById(props.tabs, props.defaultTab, tab.id);
+                            void commit(next.tabs, next.defaultTab);
+                          }}
+                          className="size-11 items-center justify-center active:opacity-60"
+                        >
+                          <SymbolView name="xmark" size={14} tintColorClassName="text-foreground-muted" />
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+          </View>
         </View>
-      ) : !props.loaded && !props.apps.length ? (
-        <View className="items-center py-10"><ActivityIndicator /></View>
-      ) : !props.apps.length ? (
-        <Text className="px-4 py-8 text-center text-sm text-foreground-muted">{t("empty")}</Text>
-      ) : (
-        <ScrollView style={{ flexShrink: 1, maxHeight: props.maxListHeight }} contentContainerStyle={{ paddingBottom: 8, gap: 14 }}>
-          {pinned.length ? renderGroup(t("pinned"), pinned) : null}
-          {recent.length ? renderGroup(t("recent"), recent) : null}
-        </ScrollView>
-      )}
+
+        <View className="gap-1.5">
+          <Text accessibilityRole="header" className="px-1 text-xs font-semibold text-foreground-muted">{t("addTab")}</Text>
+          {!hasAppsTab || addableApps.length > 0 ? (
+            <View className="overflow-hidden bg-grouped-card" style={{ borderRadius: GROUP_RADIUS, borderWidth: StyleSheet.hairlineWidth, borderColor: theme["--color-border-subtle"] }}>
+              {!hasAppsTab ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => {
+                    const next = addAppsGridTab(props.tabs, props.defaultTab);
+                    void commit(next.tabs, next.defaultTab);
+                  }}
+                  className="min-h-12 flex-row items-center gap-3 px-4 py-2.5 active:opacity-70"
+                >
+                  <SymbolView name="square.grid.2x2" size={18} tintColorClassName="text-primary-text" />
+                  <Text className="min-w-0 flex-1 font-medium text-foreground">{t("tabApps")}</Text>
+                  <SymbolView name="plus" size={15} tintColorClassName="text-primary-text" />
+                </Pressable>
+              ) : null}
+              {addableApps.map((app, index) => (
+                <Pressable
+                  key={app.id}
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => {
+                    const next = addAppTab(props.tabs, props.defaultTab, app);
+                    void commit(next.tabs, next.defaultTab).then(() => {
+                      const added = next.tabs.find((tab) => tab.kind === "app" && tab.appId === app.id);
+                      if (added) props.onSelectTab(added.id);
+                      props.onClose();
+                    });
+                  }}
+                  className="min-h-12 flex-row items-center gap-3 px-4 py-2.5 active:opacity-70"
+                  style={{ borderTopWidth: index > 0 || !hasAppsTab ? StyleSheet.hairlineWidth : 0, borderTopColor: theme["--color-border-subtle"] }}
+                >
+                  <AppIcon icon={app.icon} size={18} />
+                  <Text className="min-w-0 flex-1 font-medium text-foreground" numberOfLines={1}>{app.name}</Text>
+                  <SymbolView name="plus" size={15} tintColorClassName="text-primary-text" />
+                </Pressable>
+              ))}
+            </View>
+          ) : (
+            <Text className="px-2 py-2 text-xs text-foreground-muted">{t("tabsHint")}</Text>
+          )}
+        </View>
+      </ScrollView>
     </View>
   );
 }
@@ -487,6 +915,15 @@ export function RoomAppViewer(props: {
   readonly environmentId: EnvironmentId;
   readonly companionId: string;
   readonly app: CompanionApp;
+  readonly presentation?: "modal" | "inline";
+  readonly topInset?: number;
+  readonly bottomInset?: number;
+  readonly tabs?: readonly CompanionTab[];
+  readonly defaultTab?: string;
+  readonly onSaveTabs?: (nextTabs: CompanionTab[], nextDefaultTab?: string) => Promise<void>;
+  readonly onOpenApp?: (params: CompanionAppOpenParams) => boolean;
+  readonly onTabsChanged?: () => void;
+  readonly onExpandFullscreen?: () => void;
   readonly onClose: () => void;
   readonly onTweak: (draftText: string) => void;
   readonly onPin: (app: CompanionApp, pinned: boolean) => Promise<void>;
@@ -494,7 +931,24 @@ export function RoomAppViewer(props: {
   readonly onRestart: (app: CompanionApp) => Promise<void>;
   readonly onRemove: (app: CompanionApp) => Promise<void>;
 }) {
-  const { environmentId, companionId, app, onClose, onTweak, onPin, onStop, onRestart, onRemove } = props;
+  const {
+    environmentId,
+    companionId,
+    app,
+    presentation = "modal",
+    tabs,
+    defaultTab,
+    onSaveTabs,
+    onOpenApp,
+    onTabsChanged,
+    onExpandFullscreen,
+    onClose,
+    onTweak,
+    onPin,
+    onStop,
+    onRestart,
+    onRemove,
+  } = props;
   const t = useAppsCopy();
   const locale = useLocale();
   const insets = useSafeAreaInsets();
@@ -592,6 +1046,15 @@ export function RoomAppViewer(props: {
     try {
       const { method } = req;
       if (method === "theme") return reply({ result: themeRef.current });
+      if (method === "apps.open") {
+        const appId = typeof params.appId === "string" ? params.appId.trim() : "";
+        if (!appId) return reply({ error: "Missing appId" });
+        const mode = params.mode === "split" || params.mode === "tab" || params.mode === "fullscreen" ? params.mode : undefined;
+        if (!onOpenApp) return reply({ error: "App navigation unavailable" });
+        const opened = onOpenApp({ appId, ...(mode ? { mode } : {}) });
+        if (!opened) return reply({ error: "Mini app not found" });
+        return reply({ result: true });
+      }
       if (!isLocalApp(app) && method !== "data.read" && method !== "data.write" && !app.permissions.includes(method)) {
         return reply({ error: "Not allowed" });
       }
@@ -618,15 +1081,18 @@ export function RoomAppViewer(props: {
         if (params.draft === true) { onTweak(params.text); onClose(); return reply({ result: true }); }
       }
       const { result } = await appsPost<{ result: unknown }>(environmentId, companionId, "host", { appId: app.id, method, params });
+      if (method === "tabs.set") onTabsChanged?.();
       reply({ result });
     } catch (cause) {
       reply({ error: errorMessage(cause) });
     }
-  }, [src, app, companionId, environmentId, onTweak, onClose, send]);
+  }, [src, app, companionId, environmentId, onOpenApp, onTabsChanged, onTweak, onClose, send]);
 
   const canRestart = app.mode === "server";
   const canStop = Boolean(onStop) && app.mode === "server" && (app.status === "running" || app.status === "starting");
+  const inTabs = tabs ? isAppInTabs(tabs, app.id) : false;
   const menuActions: MenuAction[] = [
+    ...(tabs && onSaveTabs ? [{ id: "tab", title: t(inTabs ? "removeFromTopTabs" : "addToTopTabs"), image: inTabs ? "rectangle.badge.minus" : "rectangle.badge.plus" }] : []),
     { id: "pin", title: t(app.pinned ? "unpin" : "pin"), image: app.pinned ? "pin.slash" : "pin" },
     ...(canStop ? [{ id: "stop", title: t("stop"), image: "stop.circle" }] : []),
     ...(canRestart ? [{ id: "restart", title: t("restart"), image: "arrow.clockwise" }] : []),
@@ -645,35 +1111,54 @@ export function RoomAppViewer(props: {
     void onRestart(app).then(() => setTick((n) => n + 1)).catch(() => Alert.alert(t("updateFailed")));
   };
 
-  return (
-    <Modal visible presentationStyle="fullScreen" animationType="slide" onRequestClose={onClose}>
-      <View className="flex-1 bg-sheet-solid" style={{ paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }}>
-        <View className="min-h-12 flex-row items-center gap-1 border-border px-2 py-1" style={{ borderBottomWidth: StyleSheet.hairlineWidth }}>
+  const isInline = presentation === "inline";
+  const containerStyle = isInline
+    ? { paddingTop: props.topInset ?? 0, paddingBottom: props.bottomInset ?? 0 }
+    : { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right };
+
+  const body = (
+    <View className="flex-1 bg-sheet-solid" style={containerStyle}>
+      <View className="min-h-11 flex-row items-center gap-1 border-border px-2 py-0.5" style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderTopWidth: isInline ? StyleSheet.hairlineWidth : 0 }}>
+        {!isInline ? (
           <Pressable accessibilityRole="button" accessibilityLabel={t("close")} onPress={onClose} className="size-11 shrink-0 items-center justify-center">
             <SymbolView name="xmark" size={18} tintColorClassName="text-foreground" />
           </Pressable>
-          <Text className="min-w-0 flex-1 px-1 font-semibold text-foreground" numberOfLines={1}>{app.name}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("reload")} onPress={manualReload} className="size-11 shrink-0 items-center justify-center">
-            <SymbolView name="arrow.clockwise" size={18} tintColorClassName="text-foreground" />
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("tweak")} onPress={() => tweak(failed)} className="size-11 shrink-0 items-center justify-center">
-            <SymbolView name="pencil" size={18} tintColorClassName="text-foreground" />
-          </Pressable>
-          <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => {
-            if (nativeEvent.event === "pin") void onPin(app, !app.pinned).catch(() => Alert.alert(t("updateFailed")));
-            else if (nativeEvent.event === "stop" && onStop) void onStop(app).then(onClose).catch(() => Alert.alert(t("updateFailed")));
-            else if (nativeEvent.event === "restart") restart();
-            else if (nativeEvent.event === "remove") Alert.alert(t("removeConfirm"), app.name, [
-              { text: t("cancel"), style: "cancel" },
-              { text: t("remove"), style: "destructive", onPress: () => void onRemove(app).then(onClose).catch(() => Alert.alert(t("updateFailed"))) },
-            ]);
-          }}>
-            <Pressable accessibilityRole="button" accessibilityLabel={t("more")} className="size-11 shrink-0 items-center justify-center">
-              <SymbolView name="ellipsis" size={18} tintColorClassName="text-foreground" />
-            </Pressable>
-          </MenuView>
+        ) : null}
+        <View className="min-w-0 flex-1 flex-row items-center gap-2 px-1">
+          {isInline ? <AppIcon icon={app.icon} size={16} /> : null}
+          <Text className="min-w-0 flex-1 font-semibold text-foreground" numberOfLines={1}>{app.name}</Text>
         </View>
-        <View className="flex-1 bg-sheet-solid">
+        <Pressable accessibilityRole="button" accessibilityLabel={t("tweak")} onPress={() => tweak(failed)} className="size-11 shrink-0 items-center justify-center">
+          <SymbolView name="pencil" size={17} tintColorClassName="text-foreground" />
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("reload")} onPress={manualReload} className="size-11 shrink-0 items-center justify-center">
+          <SymbolView name="arrow.clockwise" size={17} tintColorClassName="text-foreground" />
+        </Pressable>
+        {isInline && onExpandFullscreen ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={t("expand")} onPress={onExpandFullscreen} className="size-11 shrink-0 items-center justify-center">
+            <SymbolView name="arrow.up.left.and.arrow.down.right" size={16} tintColorClassName="text-foreground" />
+          </Pressable>
+        ) : null}
+        <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => {
+          if (nativeEvent.event === "tab" && tabs && onSaveTabs) {
+            const next = inTabs
+              ? removeAppTab(tabs, defaultTab ?? "chat", app.id)
+              : addAppTab(tabs, defaultTab ?? "chat", app);
+            void onSaveTabs(next.tabs, next.defaultTab).catch(() => Alert.alert(t("tabUpdateFailed")));
+          } else if (nativeEvent.event === "pin") void onPin(app, !app.pinned).catch(() => Alert.alert(t("updateFailed")));
+          else if (nativeEvent.event === "stop" && onStop) void onStop(app).then(onClose).catch(() => Alert.alert(t("updateFailed")));
+          else if (nativeEvent.event === "restart") restart();
+          else if (nativeEvent.event === "remove") Alert.alert(t("removeConfirm"), app.name, [
+            { text: t("cancel"), style: "cancel" },
+            { text: t("remove"), style: "destructive", onPress: () => void onRemove(app).then(onClose).catch(() => Alert.alert(t("updateFailed"))) },
+          ]);
+        }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("more")} className="size-11 shrink-0 items-center justify-center">
+            <SymbolView name="ellipsis" size={17} tintColorClassName="text-foreground" />
+          </Pressable>
+        </MenuView>
+      </View>
+      <View className="flex-1 bg-sheet-solid">
           {failed ? (
             <View className="flex-1 items-center justify-center gap-3 px-6">
               <Text className="text-center font-semibold text-foreground">{t("openFailed")}</Text>
@@ -749,8 +1234,14 @@ export function RoomAppViewer(props: {
               {starting ? <Text className="text-sm text-foreground-muted">{t("startingApp")}</Text> : null}
             </View>
           )}
-        </View>
       </View>
+    </View>
+  );
+
+  if (isInline) return body;
+  return (
+    <Modal visible presentationStyle="fullScreen" animationType="slide" onRequestClose={onClose}>
+      {body}
     </Modal>
   );
 }

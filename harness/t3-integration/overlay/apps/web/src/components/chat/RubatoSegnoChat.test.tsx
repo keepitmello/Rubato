@@ -536,7 +536,8 @@ it("keeps the stage intact behind a modal, without a second progress board over 
     await act(async () => popup.querySelector<HTMLButtonElement>("button")!.click());
     expect(host.querySelector("[data-rubato-segno-stage] img")).toBe(art);
     expect(api.choose).not.toHaveBeenCalled();
-    await act(async () => host.querySelector<HTMLButtonElement>("button[aria-label='Manage tasks']")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-rubato-room-more]")!.click());
+    await act(async () => document.querySelector<HTMLElement>("[data-rubato-room-menu-tasks]")!.click());
     expect(document.querySelector("[data-rubato-segno-panel]")?.textContent).toContain("Release");
   } finally {
     vi.unstubAllGlobals();

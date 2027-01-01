@@ -177,6 +177,50 @@ test('local apps have ungated host stores (read/write/list/delete/base64/colon/s
   const rhost = async (method, params) => (await remote.post('host', { method, params })).result;
   await rhost('home.write', { path: 'notes/ok.md', text: 'allowed' });
   await assert.rejects(rhost('home.read', { path: 'notes/ok.md' }), /Permission/);
+  await assert.rejects(rhost('apps.list', {}), /Permission/);
+  await assert.rejects(rhost('tabs.list', {}), /Permission/);
+  await assert.rejects(rhost('tabs.set', { defaultTab: 'chat' }), /Permission/);
+
+  // Local apps can read apps/tabs and update tabs via Host SDK methods.
+  const listed = await host('apps.list', {});
+  assert.equal(listed.apps.length, 1);
+  assert.equal(listed.apps[0].id, 'places');
+  assert.deepEqual(listed.tabs, [
+    { id: 'chat', kind: 'chat', label: 'Chat' },
+    { id: 'apps', kind: 'apps', label: 'Mini apps' },
+  ]);
+  assert.equal(listed.defaultTab, 'chat');
+  assert.deepEqual(await host('tabs.list', {}), { tabs: listed.tabs, defaultTab: 'chat' });
+
+  const customTabs = [
+    { id: 'places', kind: 'app', label: 'Places', appId: 'places', icon: '📍' },
+    { id: 'chat', kind: 'chat', label: 'Chat' },
+  ];
+  assert.deepEqual(await host('tabs.set', { tabs: customTabs, defaultTab: 'places' }), {
+    tabs: customTabs,
+    defaultTab: 'places',
+  });
+  assert.deepEqual(await host('tabs.list', {}), { tabs: customTabs, defaultTab: 'places' });
+
+  // Management route set_tabs and list return the same tab state.
+  const managed = await post('set_tabs', { appId: undefined, tabs: null });
+  assert.deepEqual(managed, {
+    tabs: [
+      { id: 'chat', kind: 'chat', label: 'Chat' },
+      { id: 'apps', kind: 'apps', label: 'Mini apps' },
+    ],
+    defaultTab: 'chat',
+  });
+  const afterReset = await post('list', { appId: undefined });
+  assert.deepEqual(afterReset.tabs, managed.tabs);
+  assert.equal(afterReset.defaultTab, 'chat');
+
+  // Non-local app with explicit tab/app permissions can use apps.list / tabs.list / tabs.set.
+  const granted = await setup(t, { source: { type: 'marketplace', id: 'pkg-2' }, permissions: ['apps.list', 'tabs.list', 'tabs.set'] });
+  const ghost = async (method, params) => (await granted.post('host', { method, params })).result;
+  assert.equal((await ghost('apps.list', {})).apps[0].id, 'places');
+  assert.equal((await ghost('tabs.list', {})).defaultTab, 'chat');
+  assert.equal((await ghost('tabs.set', { defaultTab: 'apps' })).defaultTab, 'apps');
 });
 
 test('proxy forwards upstream auth/cookies/CSP/redirects while stripping only Rubato gateway credentials and resolving file URLs', async t => {
@@ -263,15 +307,31 @@ test('optional SDK delivers theme changes and RPC results on desktop and React N
   for (const mobile of [false, true]) {
     const window = new EventTarget(), document = new EventTarget();
     const dispatch = data => (mobile ? document : window).dispatchEvent(new MessageEvent('message', { data }));
-    const reply = ({ id, method }) => dispatch({ type: 'rubato-result', id, result: method === 'theme' ? { mode: 'dark' } : 'ok' });
+    const seen = [];
+    const reply = ({ id, method, params }) => {
+      seen.push({ method, params: JSON.parse(JSON.stringify(params)) });
+      dispatch({ type: 'rubato-result', id, result: method === 'theme' ? { mode: 'dark' } : 'ok' });
+    };
     window.parent = { postMessage: reply };
     if (mobile) window.ReactNativeWebView = { postMessage: text => reply(JSON.parse(text)) };
     vm.runInNewContext(script, { window, document, clearTimeout, setTimeout });
     const colors = [];
     const unsubscribe = window.RubatoApp.onTheme(theme => colors.push(theme.mode));
     assert.equal(await window.RubatoApp.request('data.read', { path: 'x' }), 'ok');
+    assert.equal(await window.RubatoApp.apps.list(), 'ok');
+    assert.equal(await window.RubatoApp.apps.open({ appId: 'places', mode: 'split' }), 'ok');
+    assert.equal(await window.RubatoApp.apps.open('places'), 'ok');
+    assert.equal(await window.RubatoApp.tabs.list(), 'ok');
+    assert.equal(await window.RubatoApp.tabs.set({ defaultTab: 'chat' }), 'ok');
     dispatch({ type: 'rubato-theme', theme: { mode: 'light' } });
     unsubscribe();
     assert.deepEqual(colors, ['dark', 'light']);
+    assert.deepEqual(seen.filter(c => c.method !== 'theme' && c.method !== 'data.read'), [
+      { method: 'apps.list', params: {} },
+      { method: 'apps.open', params: { appId: 'places', mode: 'split' } },
+      { method: 'apps.open', params: { appId: 'places' } },
+      { method: 'tabs.list', params: {} },
+      { method: 'tabs.set', params: { defaultTab: 'chat' } },
+    ]);
   }
 });

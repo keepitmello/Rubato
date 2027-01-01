@@ -12,7 +12,9 @@ import {
   ROOM_RAIL_COMPACT_PX,
   ROOM_RAIL_WIDE_PX,
   ROOM_TOPBAR_PX,
+  ROOM_SPLIT_MIN_WIDTH_PX,
   resolveCompanionRoomLayout,
+  resolveCompanionSplitLayout,
 } from "./rubatoCompanionRoomLayout";
 
 const SEGNO_ASPECT = 804 / 1100;
@@ -151,5 +153,29 @@ describe("resolveCompanionRoomLayout", () => {
     expect(huge.artHeight).toBe(ROOM_ART_MAX_PX);
     expect(huge.railWidth).toBe(ROOM_RAIL_WIDE_PX);
     expect(huge.artHeight).toBeLessThan(2000 * ROOM_ART_SHARE);
+  });
+});
+
+describe("resolveCompanionSplitLayout", () => {
+  it("splits chat on the left and mini-app on the right without overlap on desktop widths", () => {
+    for (const width of [1440, 1230, 960, 760]) {
+      const split = resolveCompanionSplitLayout({ spaceWidth: width, railWidth: ROOM_RAIL_WIDE_PX, showRail: true });
+      expect(split.sideBySide).toBe(true);
+      expect(split.chatLeft).toBe(ROOM_RAIL_WIDE_PX);
+      expect(split.chatWidth).toBeGreaterThanOrEqual(340);
+      expect(split.appLeft).toBeGreaterThan(split.chatLeft + split.chatWidth);
+      expect(split.appLeft + split.appWidth).toBeLessThanOrEqual(width);
+    }
+    const withoutRail = resolveCompanionSplitLayout({ spaceWidth: 1200, railWidth: ROOM_RAIL_WIDE_PX, showRail: false });
+    expect(withoutRail.sideBySide).toBe(true);
+    expect(withoutRail.chatLeft).toBe(16);
+    expect(withoutRail.appWidth).toBeGreaterThan(600);
+  });
+
+  it("falls back cleanly to full-width overlay below minimum split width", () => {
+    const narrow = resolveCompanionSplitLayout({ spaceWidth: ROOM_SPLIT_MIN_WIDTH_PX - 1, railWidth: ROOM_RAIL_COMPACT_PX, showRail: true });
+    expect(narrow.sideBySide).toBe(false);
+    expect(narrow.appLeft).toBe(12);
+    expect(narrow.appWidth).toBe(ROOM_SPLIT_MIN_WIDTH_PX - 25);
   });
 });

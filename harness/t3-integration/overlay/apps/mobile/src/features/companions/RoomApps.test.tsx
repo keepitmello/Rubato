@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { CompanionApp } from "@t3tools/shared/rubatoCompanionApps";
+import type { CompanionApp, CompanionTab } from "@t3tools/shared/rubatoCompanionApps";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -48,13 +48,27 @@ vi.mock("react-native", () => {
     Platform: { get OS() { return s.os; } }, StyleSheet: { hairlineWidth: 0.5 },
     Alert: { alert: s.alert }, Linking: { openURL: s.link }, Share: { share: s.share },
     Modal: box, View: box, ScrollView: box, ActivityIndicator: () => null,
+    TextInput: ({ value, onChangeText }: { value?: string; onChangeText?: (v: string) => void }) => (
+      <input value={value ?? ""} onChange={(e) => onChangeText?.(e.target.value)} />
+    ),
     Pressable: ({ children, onPress, accessibilityLabel }: { children?: ReactNode; onPress?: () => void; accessibilityLabel?: string }) => (
       <button type="button" aria-label={accessibilityLabel} onClick={onPress}>{children}</button>
     ),
   };
 });
 
-import { allowAppNavigation, AppLaunchCard, buildAppTheme, headerFitsLauncher, RoomAppsSheetContent, RoomAppViewer, safeExternalUrl, useRoomApps } from "./RoomApps";
+import {
+  allowAppNavigation,
+  AppLaunchCard,
+  buildAppTheme,
+  headerFitsLauncher,
+  resolveCompanionTabs,
+  RoomAppsGrid,
+  RoomAppViewer,
+  RoomTabsEditorContent,
+  safeExternalUrl,
+  useRoomApps,
+} from "./RoomApps";
 import { appLaunchId } from "@t3tools/shared/rubatoCompanionApps";
 import { roomItems } from "./roomModel";
 
@@ -116,13 +130,18 @@ it("parses launch markers, validates theme color keys, allows blob/data and nati
   expect(headerFitsLauncher(360, 16, 59, 44, 3)).toBe(true);
 });
 
-it("opens launch cards, shows offline retry state, and runs sheet pin/stop/restart/confirmed-remove actions", async () => {
+it("opens launch cards, renders visual icon grid without forced recent template, and runs tile tab/pin/stop/restart/confirmed-remove actions", async () => {
   const onOpen = vi.fn();
   const onRetry = vi.fn();
+  const onSaveTabs = vi.fn(async () => undefined);
   const onPin = vi.fn(async () => undefined);
   const onStop = vi.fn(async () => undefined);
   const onRestart = vi.fn(async () => undefined);
   const onRemove = vi.fn(async () => undefined);
+  const tabs: CompanionTab[] = [
+    { id: "chat", kind: "chat", label: "Chat" },
+    { id: "apps", kind: "apps", label: "Mini apps" },
+  ];
   await act(async () => root.render(<AppLaunchCard app={undefined} loaded={false} failed onRetry={onRetry} onOpen={onOpen} />));
   expect(host.textContent).toContain("미니앱 상태를 확인할 수 없어요.");
   expect(host.textContent).not.toContain("더 이상 사용할 수 없는");
@@ -131,14 +150,17 @@ it("opens launch cards, shows offline retry state, and runs sheet pin/stop/resta
   await act(async () => root.render(<AppLaunchCard app={pinned} onOpen={onOpen} />));
   await act(async () => host.querySelector("button")!.click());
   expect(onOpen).toHaveBeenCalledWith("notes");
-  await act(async () => root.render(<RoomAppsSheetContent apps={[pinned, recent]} loaded failed={false} seenIds={new Set(["notes"])} maxListHeight={360} onOpen={onOpen} onPin={onPin} onStop={onStop} onRestart={onRestart} onRemove={onRemove} onRetry={vi.fn()} onClose={vi.fn()} />));
-  expect(host.textContent).toContain("미니앱");
-  expect(host.textContent).toContain("고정됨");
-  expect(host.textContent).toContain("최근 사용");
+  await act(async () => root.render(<RoomAppsGrid apps={[pinned, recent]} tabs={tabs} defaultTab="chat" loaded failed={false} seenIds={new Set(["notes"])} onOpen={onOpen} onSaveTabs={onSaveTabs} onPin={onPin} onStop={onStop} onRestart={onRestart} onRemove={onRemove} onRetry={vi.fn()} />));
+  expect(host.textContent).not.toContain("최근 사용");
   expect(host.textContent).toContain("새 미니앱");
   expect(host.textContent).toContain("Saved spots");
   expect(host.textContent).toContain("Port bind failed");
-  expect(s.menus[0]!.actions.map((a) => a.title)).toEqual(["고정 해제", "중지", "다시 시작", "제거하기"]);
+  expect(s.menus[0]!.actions.map((a) => a.title)).toEqual(["상단 탭에 추가", "고정 해제", "중지", "다시 시작", "제거하기"]);
+  await act(async () => s.menus[0]!.onPressAction({ nativeEvent: { event: "tab" } }));
+  expect(onSaveTabs).toHaveBeenCalledWith(
+    [...tabs, { id: "notes", kind: "app", label: "Notes", appId: "notes", icon: "notes" }],
+    "chat",
+  );
   await act(async () => s.menus[0]!.onPressAction({ nativeEvent: { event: "pin" } }));
   expect(onPin).toHaveBeenCalledWith(pinned, false);
   await act(async () => s.menus[0]!.onPressAction({ nativeEvent: { event: "stop" } }));
@@ -160,7 +182,22 @@ it("unlocks WebView storage/deep links, allows local SDK calls without alerts, f
   });
   const onClose = vi.fn();
   const onTweak = vi.fn();
-  const render = (app: CompanionApp = pinned) => act(async () => root.render(<RoomAppViewer environmentId={env} companionId="segno" app={app} onClose={onClose} onTweak={onTweak} onPin={vi.fn()} onRestart={vi.fn()} onRemove={vi.fn()} />));
+  const onOpenApp = vi.fn(({ appId }: { appId: string }) => appId === "map");
+  const onTabsChanged = vi.fn();
+  const render = (app: CompanionApp = pinned) => act(async () => root.render(
+    <RoomAppViewer
+      environmentId={env}
+      companionId="segno"
+      app={app}
+      onOpenApp={onOpenApp}
+      onTabsChanged={onTabsChanged}
+      onClose={onClose}
+      onTweak={onTweak}
+      onPin={vi.fn()}
+      onRestart={vi.fn()}
+      onRemove={vi.fn()}
+    />,
+  ));
   await render(pinned);
   expect(s.web).toMatchObject({
     source: { uri: "http://127.0.0.1:3773/rubato/companion-apps/segno/notes/?__rubato_ticket=t1" },
@@ -195,6 +232,14 @@ it("unlocks WebView storage/deep links, allows local SDK calls without alerts, f
   await send("5", "message", { text: "check" });
   expect(s.alert).not.toHaveBeenCalled();
   expect(s.post).toHaveBeenLastCalledWith(env, "/rubato/companion", "apps", { companionId: "segno", action: "host", appId: "notes", method: "message", params: { text: "check" } }, expect.anything());
+  // Host SDK apps.open launches another mini app and validates existence; tabs.set refreshes tabs.
+  await send("6", "apps.open", { appId: "map", mode: "tab" });
+  expect(onOpenApp).toHaveBeenCalledWith({ appId: "map", mode: "tab" });
+  expect(s.inject.mock.calls.at(-1)![0]).toContain('\\"result\\":true');
+  await send("7", "apps.open", { appId: "unknown" });
+  expect(s.inject.mock.calls.at(-1)![0]).toContain("Mini app not found");
+  await send("8", "tabs.set", { defaultTab: "notes" });
+  expect(onTabsChanged).toHaveBeenCalledTimes(1);
   // Oversized message (>10 MB) returns an explicit error instead of silently dropping.
   await act(async () => (s.web!.onMessage as (e: unknown) => Promise<void>)({
     nativeEvent: {
@@ -231,8 +276,39 @@ it("persists seen app IDs across reloads and keeps loaded=false when polling fai
   expect(latest!.failed).toBe(true);
   expect(latest!.loaded).toBe(false);
 
-  s.post.mockResolvedValue({ apps: [pinned] });
+  s.post.mockResolvedValue({
+    apps: [pinned],
+    tabs: [
+      { id: "chat", kind: "chat", label: "Chat" },
+      { id: "notes", kind: "app", label: "노트", appId: "notes", icon: "notes" },
+    ],
+    defaultTab: "notes",
+  });
   await act(async () => root.render(<Probe envId={"mac-persist" as EnvironmentId} />));
   expect(latest!.loaded).toBe(true);
   expect(latest!.unseen).toBe(false);
+  expect(latest!.tabs.map((t) => t.id)).toEqual(["chat", "notes"]);
+  expect(latest!.defaultTab).toBe("notes");
+  expect(resolveCompanionTabs(undefined, [pinned]).tabs.map((t) => t.kind)).toEqual(["chat", "apps"]);
+
+  // Tab customization sheet can add mini apps tab and set default tab.
+  const onSaveTabs = vi.fn(async () => undefined);
+  await act(async () => root.render(
+    <RoomTabsEditorContent
+      apps={[pinned, recent]}
+      tabs={[{ id: "chat", kind: "chat", label: "Chat" }]}
+      defaultTab="chat"
+      maxListHeight={360}
+      onSaveTabs={onSaveTabs}
+      onSelectTab={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  ));
+  expect(host.textContent).toContain("탭 구성");
+  const addAppsBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("미니앱"))!;
+  await act(async () => addAppsBtn.click());
+  expect(onSaveTabs).toHaveBeenCalledWith(
+    [{ id: "chat", kind: "chat", label: "Chat" }, { id: "apps", kind: "apps", label: "Mini apps" }],
+    "chat",
+  );
 });

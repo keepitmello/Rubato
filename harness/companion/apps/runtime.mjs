@@ -9,8 +9,12 @@ const MANIFEST = 'rubato-app.json';
 const STATE = '.state.json';
 const ARCHIVE = '.archive';
 const MODES = ['static', 'server', 'url'];
-const ACTIONS = new Set(['list', 'get', 'validate', 'start', 'stop', 'restart', 'pin', 'open', 'logs', 'remove']);
+const ACTIONS = new Set(['list', 'get', 'validate', 'start', 'stop', 'restart', 'pin', 'open', 'logs', 'remove', 'set_tabs']);
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const TAB_KINDS = new Set(['chat', 'apps', 'app']);
+const TAB_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/;
+const DEFAULT_CHAT_TAB = Object.freeze({ id: 'chat', kind: 'chat', label: 'Chat' });
+const DEFAULT_APPS_TAB = Object.freeze({ id: 'apps', kind: 'apps', label: 'Mini apps' });
 const CTRL_RE = /[\u0000-\u001f\u007f]/;
 const DRIVE_RE = /^[a-zA-Z]:/;
 const runtimes = new Map();
@@ -167,6 +171,68 @@ function loadApp(appsDir, slug) {
   return { ok: true, meta, spec, paths };
 }
 
+function normalizeTab(raw, index) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw fail(`tabs[${index}] must be an object`, 400, 'ERR_INVALID_TABS');
+  }
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  if (!id || !TAB_ID_RE.test(id)) {
+    throw fail(`tabs[${index}].id must be a valid tab id`, 400, 'ERR_INVALID_TABS');
+  }
+  if (!TAB_KINDS.has(raw.kind)) {
+    throw fail(`tabs[${index}].kind must be one of "chat", "apps", "app"`, 400, 'ERR_INVALID_TABS');
+  }
+  if (raw.kind === 'chat' && id !== 'chat') {
+    throw fail('A "chat" tab must have id "chat"', 400, 'ERR_INVALID_TABS');
+  }
+  if (raw.kind !== 'chat' && id === 'chat') {
+    throw fail('Tab id "chat" is reserved for kind "chat"', 400, 'ERR_INVALID_TABS');
+  }
+  const label = typeof raw.label === 'string' ? raw.label.trim() : '';
+  if (!label || label.length > 64 || CTRL_RE.test(label)) {
+    throw fail(`tabs[${index}].label must be a non-empty string`, 400, 'ERR_INVALID_TABS');
+  }
+  const tab = { id, kind: raw.kind, label };
+  if (raw.kind === 'app') {
+    if (!validSlug(raw.appId)) {
+      throw fail(`tabs[${index}].appId must be a valid app slug`, 400, 'ERR_INVALID_TABS');
+    }
+    tab.appId = raw.appId;
+  }
+  if (raw.icon !== undefined) {
+    if (typeof raw.icon !== 'string' || CTRL_RE.test(raw.icon)) {
+      throw fail(`tabs[${index}].icon must be a valid string`, 400, 'ERR_INVALID_TABS');
+    }
+    const icon = raw.icon.trim();
+    if (icon) tab.icon = icon;
+  }
+  return tab;
+}
+
+function normalizeTabs(rawTabs, { lenient = false } = {}) {
+  if (!Array.isArray(rawTabs)) {
+    if (lenient) return undefined;
+    throw fail('tabs must be an array', 400, 'ERR_INVALID_TABS');
+  }
+  const seen = new Set();
+  const tabs = [];
+  for (let i = 0; i < rawTabs.length; i += 1) {
+    let tab;
+    try { tab = normalizeTab(rawTabs[i], i); } catch (err) {
+      if (lenient) continue;
+      throw err;
+    }
+    if (seen.has(tab.id)) continue;
+    seen.add(tab.id);
+    tabs.push(tab);
+  }
+  if (!tabs.some((t) => t.id === 'chat' && t.kind === 'chat')) {
+    if (lenient) return undefined;
+    throw fail('tabs must include a "chat" tab', 400, 'ERR_INVALID_TABS');
+  }
+  return tabs;
+}
+
 function readState(home) {
   try {
     const raw = JSON.parse(readFileSync(path.join(home, 'apps', STATE), 'utf8'));
@@ -177,17 +243,31 @@ function readState(home) {
         apps[id] = { pinned: v.pinned === true, lastOpenedAt: typeof v.lastOpenedAt === 'string' ? v.lastOpenedAt : null };
       }
     }
-    return apps;
-  } catch { return {}; }
+    const tabs = Array.isArray(raw?.tabs) ? normalizeTabs(raw.tabs, { lenient: true }) : undefined;
+    let defaultTab;
+    if (typeof raw?.defaultTab === 'string') {
+      const candidate = raw.defaultTab.trim();
+      if (candidate && TAB_ID_RE.test(candidate) && (!tabs || tabs.some((t) => t.id === candidate))) {
+        defaultTab = candidate;
+      }
+    }
+    return { apps, tabs, defaultTab };
+  } catch { return { apps: {}, tabs: undefined, defaultTab: undefined }; }
 }
 
-function writeState(home, apps) {
+function writeState(home, state) {
   const appsDir = path.join(home, 'apps');
   const file = path.join(appsDir, STATE);
   if (!staysInside(home, file)) throw fail('State path escapes companion home', 403, 'EACCES');
   mkdirSync(appsDir, { recursive: true, mode: 0o700 });
+  const payload = {
+    version: 1,
+    apps: state.apps,
+    ...(state.tabs ? { tabs: state.tabs } : {}),
+    ...(state.defaultTab ? { defaultTab: state.defaultTab } : {}),
+  };
   const tmp = `${file}.${randomUUID()}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ version: 1, apps }, null, 2) + '\n', { mode: 0o600 });
+  writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', { mode: 0o600 });
   try { renameSync(tmp, file); } catch (e) { try { rmSync(tmp, { force: true }); } catch {} throw e; }
 }
 
@@ -225,12 +305,21 @@ function createRuntime(home, key) {
   let watcher = null, watchTarget = null, watchTimer = null;
   const subWatchers = new Map();
 
-  const getState = (id) => Object.hasOwn(state, id) ? state[id] : { pinned: false, lastOpenedAt: null };
+  const getState = (id) => Object.hasOwn(state.apps, id) ? state.apps[id] : { pinned: false, lastOpenedAt: null };
   const patchState = (id, patch) => {
     const cur = getState(id);
     const next = { pinned: patch.pinned ?? cur.pinned, lastOpenedAt: patch.lastOpenedAt !== undefined ? patch.lastOpenedAt : cur.lastOpenedAt };
-    if (!next.pinned && next.lastOpenedAt === null) delete state[id]; else state[id] = next;
+    if (!next.pinned && next.lastOpenedAt === null) delete state.apps[id]; else state.apps[id] = next;
     writeState(home, state);
+  };
+  const resolveTabs = (appCount) => {
+    const tabs = state.tabs
+      ? state.tabs.map((t) => ({ ...t }))
+      : (appCount > 0 ? [{ ...DEFAULT_CHAT_TAB }, { ...DEFAULT_APPS_TAB }] : [{ ...DEFAULT_CHAT_TAB }]);
+    const defaultTab = state.defaultTab && tabs.some((t) => t.id === state.defaultTab)
+      ? state.defaultTab
+      : 'chat';
+    return { tabs, defaultTab };
   };
   const getEntry = (id) => {
     let e = entries.get(id);
@@ -447,14 +536,44 @@ function createRuntime(home, key) {
     });
   }
 
-  async function run({ action, appId, pinned, tail } = {}) {
+  async function run({ action, appId, pinned, tail, tabs, defaultTab } = {}) {
     if (disposed) throw fail('Runtime disposed', 500, 'ERR_DISPOSED');
     if (!ACTIONS.has(action)) throw fail(`Unknown action "${action}"`, 400, 'ERR_INVALID_ACTION');
     ensureWatch();
     if (action === 'list') {
       const apps = listSlugs().map((s) => shape(loadApp(appsDir, s), entries.get(s)));
       apps.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : (Date.parse(b.lastOpenedAt || 0) - Date.parse(a.lastOpenedAt || 0)) || a.id.localeCompare(b.id)));
-      return { apps };
+      return { apps, ...resolveTabs(apps.length) };
+    }
+    if (action === 'set_tabs') {
+      if (tabs === undefined && defaultTab === undefined) {
+        throw fail('set_tabs requires "tabs" (array or null) or "defaultTab"', 400, 'ERR_INVALID_TABS');
+      }
+      if (defaultTab !== undefined && defaultTab !== null && (typeof defaultTab !== 'string' || !defaultTab.trim())) {
+        throw fail('defaultTab must be a non-empty tab id string or null', 400, 'ERR_INVALID_TABS');
+      }
+      let nextTabs = state.tabs;
+      if (tabs !== undefined) {
+        nextTabs = tabs === null ? undefined : normalizeTabs(tabs);
+      }
+      const appCount = listSlugs().length;
+      const effectiveTabs = nextTabs ?? (appCount > 0 ? [DEFAULT_CHAT_TAB, DEFAULT_APPS_TAB] : [DEFAULT_CHAT_TAB]);
+      let nextDefault = state.defaultTab;
+      if (defaultTab === null) {
+        nextDefault = undefined;
+      } else if (typeof defaultTab === 'string') {
+        const candidate = defaultTab.trim();
+        if (!effectiveTabs.some((t) => t.id === candidate)) {
+          throw fail(`defaultTab "${candidate}" does not match any configured tab id`, 400, 'ERR_INVALID_TABS');
+        }
+        nextDefault = candidate;
+      } else if (nextDefault && !effectiveTabs.some((t) => t.id === nextDefault)) {
+        nextDefault = 'chat';
+      }
+      writeState(home, { ...state, tabs: nextTabs, defaultTab: nextDefault });
+      state.tabs = nextTabs;
+      state.defaultTab = nextDefault;
+      return resolveTabs(appCount);
     }
     if (!validSlug(appId)) throw fail(`Invalid app id "${appId}"`, 400, 'ERR_INVALID_APP_ID');
     if (action === 'get' || action === 'validate') {
@@ -499,7 +618,17 @@ function createRuntime(home, key) {
     const e = entries.get(appId);
     if (e) { clearIdle(e); e.logs.clear(); entries.delete(appId); }
     const sw = subWatchers.get(appId); if (sw) { try { sw.close(); } catch {} subWatchers.delete(appId); }
-    patchState(appId, { pinned: false, lastOpenedAt: null });
+    delete state.apps[appId];
+    if (state.tabs) {
+      const pruned = state.tabs.filter((t) => !(t.kind === 'app' && t.appId === appId));
+      state.tabs = pruned;
+      if (state.defaultTab && !pruned.some((t) => t.id === state.defaultTab)) {
+        state.defaultTab = 'chat';
+      }
+    } else if (state.defaultTab && state.defaultTab !== 'chat' && listSlugs().length === 0) {
+      state.defaultTab = 'chat';
+    }
+    writeState(home, state);
     return { removed: true };
   }
 

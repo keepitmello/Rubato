@@ -132,7 +132,61 @@
   display: none;
 }
 
-/* Stay inside the measured room track between header and composer until expanded to full screen. */
+[data-rubato-timeline-hidden] [data-rubato-room-rail] {
+  display: none;
+}
+
+/* ---- Dynamic Companion OS Tab Bar (macOS segmented control geometry) ---- */
+[data-rubato-room-tabs] {
+  border-radius: var(--rb-radius-seg, 7px);
+  padding: 2px;
+  background: var(--rb-fill-control);
+  box-shadow: inset 0 0 0 0.5px var(--rb-hairline);
+}
+[data-rubato-room-tab] {
+  border-radius: var(--rb-radius-seg-thumb, 5px);
+  color: var(--muted-foreground);
+  font-weight: 450;
+}
+[data-rubato-room-tab]:hover {
+  color: var(--foreground);
+}
+[data-rubato-room-tab][data-active] {
+  background: var(--rb-control-face);
+  color: var(--foreground);
+  font-weight: 550;
+  box-shadow:
+    0 0 0 0.5px var(--rb-hairline-strong),
+    0 1px 1.5px rgb(0 0 0 / 12%),
+    inset 0 0.5px 0 var(--rb-rim);
+}
+[data-rubato-tab-editor] [data-rubato-segno-divider] {
+  border-top: 0.5px solid var(--rb-hairline, var(--border));
+}
+
+/* ---- Mini-apps visual icon grid canvas (opaque surface below header) ---- */
+[data-rubato-apps-canvas] {
+  position: absolute;
+  top: var(--workspace-topbar-height, 3.25rem);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 22;
+  border-top: 0.5px solid var(--rb-hairline);
+}
+[data-rubato-app-tile] {
+  border-radius: var(--rb-radius-card, 12px);
+  box-shadow:
+    0 0 0 0.5px var(--rb-hairline, var(--border)),
+    var(--rb-shadow-card, 0 0.5px 1px rgb(0 0 0 / 5%));
+}
+[data-rubato-app-tile]:hover {
+  box-shadow:
+    0 0 0 0.5px var(--rb-hairline-strong, var(--border)),
+    var(--rb-shadow-float, 0 1px 2px rgb(0 0 0 / 6%));
+}
+
+/* ---- Mini-app running modes: Split (next to chat), Canvas (dedicated tab), Fullscreen ---- */
 [data-rubato-app-window] {
   position: absolute;
   top: calc(var(--workspace-topbar-height, 3.25rem) + 8px);
@@ -141,10 +195,38 @@
   margin-block: auto;
   transform: translateX(-50%);
   container-type: inline-size;
-  z-index: 25;
+  z-index: 22;
   border: 0.5px solid var(--rb-hairline-strong);
-  border-radius: var(--rb-radius-pop);
+  border-radius: var(--rb-radius-card, 12px);
   box-shadow: var(--rb-shadow-pop);
+}
+[data-rubato-app-window][data-mode="split"][data-side-by-side] {
+  top: calc(var(--workspace-topbar-height, 3.25rem) + 4px);
+  bottom: 12px;
+  max-height: none;
+  margin: 0;
+  transform: none;
+  box-shadow: var(--rb-shadow-float);
+}
+[data-rubato-app-window][data-mode="split"]:not([data-side-by-side]) {
+  top: calc(var(--workspace-topbar-height, 3.25rem) + 6px);
+  bottom: calc(var(--rubato-app-bottom, 88px) + 10px);
+  max-height: none;
+  margin: 0;
+  transform: none;
+}
+[data-rubato-app-window][data-mode="canvas"] {
+  top: var(--workspace-topbar-height, 3.25rem);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: none;
+  margin: 0;
+  transform: none;
+  border: 0;
+  border-top: 0.5px solid var(--rb-hairline);
+  border-radius: 0;
+  box-shadow: none;
 }
 [data-rubato-app-window][data-full] {
   position: fixed;
@@ -158,7 +240,7 @@
   border-radius: 0;
   transform: none;
 }
-[data-rubato-app-window] > header.dropdown-glass {
+[data-rubato-app-window] > header[data-rubato-app-strip] {
   border-radius: 0;
   border: 0;
   border-bottom: 0.5px solid var(--rb-hairline);

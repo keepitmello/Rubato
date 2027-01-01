@@ -40,5 +40,11 @@
     themes.add(listener);
     request('theme').then(theme => { if (themes.has(listener)) listener(theme); }, () => {});
     return () => themes.delete(listener);
-  } });
+  }, apps: Object.freeze({
+    list: () => request('apps.list'),
+    open: params => request('apps.open', typeof params === 'string' ? { appId: params } : (params || {})),
+  }), tabs: Object.freeze({
+    list: () => request('tabs.list'),
+    set: params => request('tabs.set', params || {}),
+  }) });
 })();

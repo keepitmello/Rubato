@@ -163,7 +163,11 @@ test('discovery, validation, app shape, and manifest repair work cleanly', async
   const rt = runtimeFor(home);
 
   // Missing apps/ dir returns empty list.
-  assert.deepEqual(await rt.run({ action: 'list' }), { apps: [] });
+  assert.deepEqual(await rt.run({ action: 'list' }), {
+    apps: [],
+    tabs: [{ id: 'chat', kind: 'chat', label: 'Chat' }],
+    defaultTab: 'chat',
+  });
 
   // Wait for fs.watch transition when apps/ is created later.
   writeApp(appsDir, 'map-app', {
@@ -486,7 +490,11 @@ process.on('SIGTERM', () => {
   assert.deepEqual(removed, { removed: true });
   assert.equal(pidAlive(thirdInfo.pid), false);
   assert.equal(existsSync(path.join(appsDir, 'srv-app')), false);
-  assert.deepEqual(await rt.run({ action: 'list' }), { apps: [] });
+  assert.deepEqual(await rt.run({ action: 'list' }), {
+    apps: [],
+    tabs: [{ id: 'chat', kind: 'chat', label: 'Chat' }],
+    defaultTab: 'chat',
+  });
 
   const archiveEntries = readdirSync(path.join(appsDir, '.archive'));
   assert.equal(archiveEntries.length, 1);
@@ -593,4 +601,96 @@ test('Windows path, spawn options, and taskkill tree termination helpers', async
     },
   });
   assert.deepEqual(calls, [['C:\\Windows\\System32\\taskkill.exe', ['/F', '/T', '/PID', '4321']]]);
+});
+
+test('dynamic tabs: automatic defaults, set_tabs validation/dedup/persistence, reset, and pruning on remove', async (t) => {
+  const { home, appsDir } = makeHome(t);
+  const rt1 = runtimeFor(home);
+
+  // Empty home defaults to [chat] only with defaultTab "chat".
+  assert.deepEqual(await rt1.run({ action: 'list' }), {
+    apps: [],
+    tabs: [{ id: 'chat', kind: 'chat', label: 'Chat' }],
+    defaultTab: 'chat',
+  });
+
+  // Adding an app automatically surfaces the "Mini apps" shelf tab.
+  writeApp(appsDir, 'home-os', { id: 'home-os', name: 'Home OS', mode: 'static' }, { 'index.html': '<h1>Home</h1>' });
+  writeApp(appsDir, 'places', { id: 'places', name: 'Places', mode: 'static' }, { 'index.html': '<h1>Places</h1>' });
+  const auto = await rt1.run({ action: 'list' });
+  assert.deepEqual(auto.tabs, [
+    { id: 'chat', kind: 'chat', label: 'Chat' },
+    { id: 'apps', kind: 'apps', label: 'Mini apps' },
+  ]);
+  assert.equal(auto.defaultTab, 'chat');
+
+  // Invalid set_tabs payloads are rejected without mutating state.
+  await assert.rejects(() => rt1.run({ action: 'set_tabs' }), (err) => err.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_tabs', tabs: [{ id: 'apps', kind: 'apps', label: 'Apps' }] }), /chat/);
+  await assert.rejects(() => rt1.run({ action: 'set_tabs', tabs: [{ id: 'main', kind: 'chat', label: 'Chat' }] }), /id "chat"/);
+  await assert.rejects(() => rt1.run({ action: 'set_tabs', tabs: [{ id: 'chat', kind: 'apps', label: 'Chat' }] }), /reserved/);
+  await assert.rejects(() => rt1.run({ action: 'set_tabs', tabs: [
+    { id: 'chat', kind: 'chat', label: 'Chat' },
+    { id: 'bad-tab', kind: 'app', label: 'Bad', appId: '../escape' },
+  ] }), /appId/);
+  await assert.rejects(() => rt1.run({ action: 'set_tabs', tabs: [
+    { id: 'chat', kind: 'chat', label: 'Chat' },
+  ], defaultTab: 'missing' }), /does not match/);
+
+  // Custom tabs deduplicate IDs, preserve order/icons, and persist in apps/.state.json.
+  const saved = await rt1.run({
+    action: 'set_tabs',
+    tabs: [
+      { id: 'home-os', kind: 'app', label: 'Home', appId: 'home-os', icon: 'home' },
+      { id: 'chat', kind: 'chat', label: 'Talk', icon: '💬' },
+      { id: 'places', kind: 'app', label: 'Places', appId: 'places', icon: '📍' },
+      { id: 'places', kind: 'app', label: 'Duplicate Places', appId: 'places' },
+    ],
+    defaultTab: 'home-os',
+  });
+  assert.deepEqual(saved, {
+    tabs: [
+      { id: 'home-os', kind: 'app', label: 'Home', appId: 'home-os', icon: 'home' },
+      { id: 'chat', kind: 'chat', label: 'Talk', icon: '💬' },
+      { id: 'places', kind: 'app', label: 'Places', appId: 'places', icon: '📍' },
+    ],
+    defaultTab: 'home-os',
+  });
+
+  const stateOnDisk = JSON.parse(readFileSync(path.join(appsDir, '.state.json'), 'utf8'));
+  assert.deepEqual(stateOnDisk.tabs, saved.tabs);
+  assert.equal(stateOnDisk.defaultTab, 'home-os');
+
+  // Persists across runtime restart.
+  await rt1.dispose();
+  const rt2 = runtimeFor(home);
+  const reloaded = await rt2.run({ action: 'list' });
+  assert.deepEqual(reloaded.tabs, saved.tabs);
+  assert.equal(reloaded.defaultTab, 'home-os');
+
+  // Updating defaultTab alone preserves existing custom tabs.
+  const updatedDefault = await rt2.run({ action: 'set_tabs', defaultTab: 'places' });
+  assert.deepEqual(updatedDefault.tabs, saved.tabs);
+  assert.equal(updatedDefault.defaultTab, 'places');
+
+  // Removing an app prunes its tab and resets defaultTab to "chat" when it pointed there.
+  await rt2.run({ action: 'remove', appId: 'places' });
+  const afterRemove = await rt2.run({ action: 'list' });
+  assert.deepEqual(afterRemove.tabs, [
+    { id: 'home-os', kind: 'app', label: 'Home', appId: 'home-os', icon: 'home' },
+    { id: 'chat', kind: 'chat', label: 'Talk', icon: '💬' },
+  ]);
+  assert.equal(afterRemove.defaultTab, 'chat');
+
+  // Resetting tabs with null restores automatic defaults.
+  const reset = await rt2.run({ action: 'set_tabs', tabs: null });
+  assert.deepEqual(reset, {
+    tabs: [
+      { id: 'chat', kind: 'chat', label: 'Chat' },
+      { id: 'apps', kind: 'apps', label: 'Mini apps' },
+    ],
+    defaultTab: 'chat',
+  });
+  const stateAfterReset = JSON.parse(readFileSync(path.join(appsDir, '.state.json'), 'utf8'));
+  assert.equal('tabs' in stateAfterReset, false);
 });

@@ -14,6 +14,30 @@ export interface CompanionApp {
   error?: string;
 }
 
+export type CompanionTabKind = "chat" | "apps" | "app";
+
+export interface CompanionTab {
+  readonly id: string;
+  readonly kind: CompanionTabKind;
+  readonly label: string;
+  readonly appId?: string;
+  readonly icon?: string;
+}
+
+export interface CompanionTabsResult {
+  readonly tabs: CompanionTab[];
+  readonly defaultTab: string;
+}
+
+export interface CompanionAppsListResult extends CompanionTabsResult {
+  readonly apps: CompanionApp[];
+}
+
+export interface CompanionAppOpenParams {
+  readonly appId: string;
+  readonly mode?: "split" | "tab" | "fullscreen";
+}
+
 export interface CompanionAppTheme {
   mode: "light" | "dark";
   palette: string;

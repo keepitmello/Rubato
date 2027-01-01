@@ -1,5 +1,13 @@
 import type { CompanionApp } from "@t3tools/shared/rubatoCompanionApps";
-import { AppLauncher, AppRunner, RoomApps } from "./RubatoCompanionApps";
+import {
+  AppRunner,
+  AppsGridView,
+  RoomApps,
+  RoomTabBar,
+  removeAppTab,
+  useCompanionAppsShell,
+  type AppOpenMode,
+} from "./RubatoCompanionApps";
 import { workTarget } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
 import { retainEqual } from "../../state/rubatoRoomCache";
@@ -11,7 +19,19 @@ import { retainEqual } from "../../state/rubatoRoomCache";
 // Everything reads the theme's own colors; the space is see-through to the window material where
 // the app has one (RubatoSegnoSpace.css), and the chat, the composer and the panel stay opaque.
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowUpRightIcon, ChevronRightIcon, CircleAlertIcon, ImageIcon, ImageOffIcon, ListChecksIcon, NotebookTextIcon, SearchIcon, XIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  ChevronRightIcon,
+  CircleAlertIcon,
+  EllipsisIcon,
+  ImageIcon,
+  ImageOffIcon,
+  ListChecksIcon,
+  NotebookTextIcon,
+  PanelLeftIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import { Activity, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
@@ -38,13 +58,15 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { useSidebar } from "../ui/sidebar";
 import { RubatoSegnoPanel, useSegnoPanelOpen } from "./RubatoSegnoPanel";
 import { RoomPanelContext } from "./RubatoRoomProgress";
+import { CompanionHeaderSearchContext } from "./RubatoRoomFind";
 import {
   ROOM_PANEL_DOCK_MIN_PX,
   resolveCompanionRoomLayout,
+  resolveCompanionSplitLayout,
   type CompanionRoomLayout,
 } from "./rubatoCompanionRoomLayout";
 import { HiddenThreadContext } from "./backgroundThread";
@@ -53,6 +75,7 @@ import "./RubatoSegnoSpace.css";
 /** How often the panel looks again; the engine rewrites it within seconds of a change. */
 const PANEL_POLL_MS = 3_000;
 const ILLUSTRATION_KEY = "rubato:companion-room-illustration";
+const TIMELINE_RAIL_KEY = "rubato:companion-room-timeline-rail";
 
 /** Keep the large room art separate from the companion's profile picture and records. */
 export function useRoomIllustration() {
@@ -72,6 +95,29 @@ export function useRoomIllustration() {
       // The control still works in this room without local storage.
     }
   };
+  return [visible, toggle] as const;
+}
+
+/** Let people hide or restore the left day-timeline rail from the room overflow menu. */
+export function useRoomTimelineRail() {
+  const [visible, setVisible] = useState(() => {
+    try {
+      return window.localStorage.getItem(TIMELINE_RAIL_KEY) !== "hidden";
+    } catch {
+      return true;
+    }
+  });
+  const toggle = useCallback(() => {
+    setVisible((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem(TIMELINE_RAIL_KEY, next ? "visible" : "hidden");
+      } catch {
+        // Keep the toggle working without localStorage.
+      }
+      return next;
+    });
+  }, []);
   return [visible, toggle] as const;
 }
 
@@ -103,7 +149,7 @@ export function RubatoCompanionHeaderActionsSlot() {
     <div
       ref={setHost}
       data-rubato-companion-header-actions=""
-      className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
+      className="flex min-w-0 shrink items-center gap-1.5 [-webkit-app-region:no-drag]"
     />
   );
 }
@@ -414,10 +460,18 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
   const state = known ? stageStateOf(panel, new Date(now)) : null;
   const art = useSegnoArt(environmentId, state, companionId);
   const [illustrationVisible, toggleIllustration] = useRoomIllustration();
-  const illustrationLabel = useUiText("Room illustration");
+  const [timelineVisible, toggleTimeline] = useRoomTimelineRail();
   const hideIllustrationLabel = useUiText("Hide room illustration");
   const showIllustrationLabel = useUiText("Show room illustration");
+  const hideTimelineLabel = useUiText("Hide timeline");
+  const showTimelineLabel = useUiText("Show timeline");
+  const searchConversationLabel = useUiText("Search conversation");
+  const roomOptionsLabel = useUiText("Room options");
   const manageTasksLabel = useUiText("Manage tasks");
+  const showRecordsLabel = useUiText("Show records panel");
+  const hideRecordsLabel = useUiText("Hide records panel");
+  const missingAppLabel = useUiText("This mini app is no longer available.");
+  const loadingLabel = useUiText("Loading…");
   const rootRef = useRef<HTMLDivElement>(null);
   const space = useRef<HTMLDivElement>(null);
   const [aspect, setAspect] = useState(DEFAULT_ASPECT);
@@ -426,19 +480,169 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
   const [panelPreferredOpen, setPanelPreferredOpen] = useSegnoPanelOpen();
   const [panelOverlayOpen, setPanelOverlayOpen] = useState(false);
   const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
-  const [apps, setApps] = useState<CompanionApp[]>();
-  const [appsFailed, setAppsFailed] = useState(false);
-  const [appsRevision, setAppsRevision] = useState(0);
-  const refreshApps = useCallback(() => setAppsRevision((n) => n + 1), []);
-  const [activeApp, setActiveApp] = useState<CompanionApp>();
-  const currentActiveApp = useMemo(
-    () => (activeApp ? (apps?.find((item) => item.id === activeApp.id) ?? activeApp) : undefined),
-    [apps, activeApp],
-  );
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const searchHandlerRef = useRef<(() => void) | null>(null);
+  const [hasSearch, setHasSearch] = useState(false);
+  const registerSearch = useCallback((handler: (() => void) | null) => {
+    searchHandlerRef.current = handler;
+    setHasSearch(handler !== null);
+  }, []);
   const hiddenRoom = useContext(HiddenThreadContext);
+  const roomRef = useMemo(
+    () => (environmentId ? { environmentId, companionId } : null),
+    [environmentId, companionId],
+  );
+
+  const [activeTabId, setActiveTabId] = useState("chat");
+  const userPickedTabRef = useRef(false);
+  const appliedDefaultForKeyRef = useRef<string | null>(null);
+  const [splitAppId, setSplitAppId] = useState<string>();
+  const [ephemeralCanvasAppId, setEphemeralCanvasAppId] = useState<string>();
+  const [fullAppId, setFullAppId] = useState<string>();
+  const [visitedAppIds, setVisitedAppIds] = useState<string[]>([]);
+
+  const roomKey = environmentId ? `${environmentId}:${companionId}` : null;
+  useEffect(() => {
+    userPickedTabRef.current = false;
+    appliedDefaultForKeyRef.current = null;
+    setActiveTabId("chat");
+    setSplitAppId(undefined);
+    setEphemeralCanvasAppId(undefined);
+    setFullAppId(undefined);
+    setVisitedAppIds([]);
+    setTasksOpen(false);
+  }, [roomKey]);
+
+  const handleAppRemoved = useCallback((appId: string) => {
+    setSplitAppId((current) => (current === appId ? undefined : current));
+    setEphemeralCanvasAppId((current) => (current === appId ? undefined : current));
+    setFullAppId((current) => (current === appId ? undefined : current));
+    setVisitedAppIds((current) => current.filter((id) => id !== appId));
+  }, []);
+
+  const shell = useCompanionAppsShell({
+    room: roomRef,
+    visible: !hiddenRoom,
+    onRemoved: handleAppRemoved,
+  });
+
+  // Adopt the companion's configured defaultTab once initial list loads, unless the user already picked a tab.
+  useEffect(() => {
+    if (!roomKey || !shell.loaded) return;
+    if (appliedDefaultForKeyRef.current === roomKey) return;
+    appliedDefaultForKeyRef.current = roomKey;
+    if (!userPickedTabRef.current) {
+      setActiveTabId(shell.defaultTab);
+    }
+  }, [roomKey, shell.loaded, shell.defaultTab]);
+
+  const activeTab = useMemo(
+    () => shell.tabs.find((tab) => tab.id === activeTabId)
+      ?? shell.tabs.find((tab) => tab.kind === "chat")
+      ?? shell.tabs[0]!,
+    [shell.tabs, activeTabId],
+  );
+  const chatTabId = useMemo(
+    () => shell.tabs.find((tab) => tab.kind === "chat")?.id ?? "chat",
+    [shell.tabs],
+  );
+
+  useEffect(() => {
+    if (activeTab.kind === "apps") shell.markSeen();
+  }, [activeTab.kind, shell.markSeen]);
+
+  useEffect(() => {
+    if (activeTab.kind === "app" && activeTab.appId) {
+      const id = activeTab.appId;
+      setVisitedAppIds((current) => (current.includes(id) ? current : [...current, id]));
+    }
+  }, [activeTab]);
+
+  const selectTab = useCallback((tabId: string) => {
+    userPickedTabRef.current = true;
+    setEphemeralCanvasAppId(undefined);
+    setFullAppId(undefined);
+    setActiveTabId(tabId);
+  }, []);
+
+  const openApp = useCallback((app: CompanionApp, mode: AppOpenMode = "split") => {
+    userPickedTabRef.current = true;
+    setVisitedAppIds((current) => (current.includes(app.id) ? current : [...current, app.id]));
+    if (mode === "tab") {
+      const existing = shell.tabs.find((tab) => tab.kind === "app" && tab.appId === app.id);
+      setFullAppId(undefined);
+      if (existing) {
+        setEphemeralCanvasAppId(undefined);
+        setActiveTabId(existing.id);
+      } else {
+        setEphemeralCanvasAppId(app.id);
+      }
+      return;
+    }
+    if (mode === "fullscreen") {
+      const existing = shell.tabs.find((tab) => tab.kind === "app" && tab.appId === app.id);
+      if (existing && activeTab.id === existing.id) {
+        setFullAppId(app.id);
+        return;
+      }
+      setEphemeralCanvasAppId(undefined);
+      setActiveTabId(chatTabId);
+      setSplitAppId(app.id);
+      setFullAppId(app.id);
+      return;
+    }
+    setEphemeralCanvasAppId(undefined);
+    setFullAppId(undefined);
+    setActiveTabId(chatTabId);
+    setSplitAppId(app.id);
+  }, [shell.tabs, activeTab.id, chatTabId]);
+
+  const openById = useCallback((appId: string, mode?: AppOpenMode) => {
+    const found = shell.apps?.find((item) => item.id === appId);
+    if (!found) return false;
+    openApp(found, mode ?? "split");
+    return true;
+  }, [shell.apps, openApp]);
+
+  const handleOpenFromGrid = useCallback((app: CompanionApp) => {
+    const existingTab = shell.tabs.find((tab) => tab.kind === "app" && tab.appId === app.id);
+    if (existingTab) {
+      selectTab(existingTab.id);
+      return;
+    }
+    openApp(app, "split");
+  }, [shell.tabs, selectTab, openApp]);
+
+  const handleChangeApp = useCallback(async (action: "pin" | "remove" | "restart" | "stop", app: CompanionApp) => {
+    await shell.changeApp(action, app);
+    if (action === "remove" && shell.tabs.some((tab) => tab.kind === "app" && tab.appId === app.id)) {
+      const next = removeAppTab(shell.tabs, shell.defaultTab, app.id);
+      await shell.saveTabs(next.tabs, next.defaultTab).catch(() => undefined);
+    }
+  }, [shell]);
+
+  const splitApp = useMemo(
+    () => (splitAppId ? shell.apps?.find((item) => item.id === splitAppId) : undefined),
+    [shell.apps, splitAppId],
+  );
+  const isSplitView = activeTab.kind === "chat" && !ephemeralCanvasAppId && Boolean(splitApp);
+  const hasBlockingAppSurface = activeTab.kind !== "chat" || Boolean(ephemeralCanvasAppId);
+
   const tools = useMemo(
-    () => ({ apps, failed: appsFailed, refresh: refreshApps, open: setActiveApp, active: !!activeApp }),
-    [apps, appsFailed, refreshApps, activeApp],
+    () => ({
+      apps: shell.apps,
+      tabs: shell.tabs,
+      defaultTab: shell.defaultTab,
+      activeTabId: activeTab.id,
+      failed: shell.failed,
+      refresh: shell.refresh,
+      open: openApp,
+      openById,
+      selectTab,
+      saveTabs: shell.saveTabs,
+      active: hasBlockingAppSurface,
+    }),
+    [shell.apps, shell.tabs, shell.defaultTab, shell.failed, shell.refresh, shell.saveTabs, activeTab.id, openApp, openById, selectTab, hasBlockingAppSurface],
   );
   const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
   const attachRoot = useCallback((node: HTMLDivElement | null) => {
@@ -477,7 +681,26 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
     else setPanelPreferredOpen(false);
   }, [layout.panelMode, setPanelPreferredOpen]);
   const hasTasks = Boolean(panel.leads.length || panel.finished.length || panel.held.length || panel.dismissed?.length);
-  const showTasksPopoverButton = (!layout.showInlineTasks || panel.held.length === 0) && hasTasks;
+  const hasPendingHeldHidden = panel.held.length > 0 && (!layout.showInlineTasks || isSplitView || hasBlockingAppSurface);
+  const splitLayout = useMemo(
+    () =>
+      isSplitView
+        ? resolveCompanionSplitLayout({
+            spaceWidth: layout.spaceWidth,
+            railWidth: layout.railWidth,
+            showRail: timelineVisible,
+          })
+        : null,
+    [isSplitView, layout.spaceWidth, layout.railWidth, timelineVisible],
+  );
+  useEffect(() => {
+    if (!tasksOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTasksOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tasksOpen]);
   const inHeader = headerActionsHost !== null;
   const actionButtonVariant = inHeader ? "ghost" : "outline";
   const actionButtonClass = inHeader
@@ -485,74 +708,98 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
     : "size-8 bg-card text-muted-foreground shadow-xs";
   const roomControls = (
     <>
-      {environmentId && (
-        <AppLauncher
-          key={`${environmentId}:${companionId}`}
-          room={{ environmentId, companionId }}
-          className={actionButtonClass}
-          setApps={setApps}
-          setAppsFailed={setAppsFailed}
-          revision={appsRevision}
-          refresh={refreshApps}
-          onRemoved={(appId) => setActiveApp((current) => (current?.id === appId ? undefined : current))}
+      {environmentId ? (
+        <RoomTabBar
+          tabs={shell.tabs}
+          defaultTab={shell.defaultTab}
+          activeTabId={activeTab.id}
+          apps={shell.apps ?? []}
+          fresh={shell.fresh}
+          busy={shell.busy}
+          onSelectTab={selectTab}
+          onSaveTabs={shell.saveTabs}
         />
-      )}
-      {showTasksPopoverButton ? (
-        <Popover>
-          <PopoverTrigger
-            aria-label={manageTasksLabel}
-            title={manageTasksLabel}
-            render={<Button type="button" size="icon" variant={actionButtonVariant} className={actionButtonClass} />}
-          >
-            {panel.held.length ? <CircleAlertIcon className="text-warning-foreground" /> : <ListChecksIcon />}
-          </PopoverTrigger>
-          <PopoverPopup padding="none" align="end" aria-label={manageTasksLabel}>
-            <div data-rubato-segno-panel-popover="" className="w-88 max-w-[calc(100vw-2rem)]">
-              <SegnoTaskPanel environmentId={environmentId} panel={panel} onChanged={() => void refresh()} />
-            </div>
-          </PopoverPopup>
-        </Popover>
       ) : null}
-      <Button
-        type="button"
-        size="icon"
-        variant={actionButtonVariant}
-        className={actionButtonClass}
-        aria-label={illustrationLabel}
-        aria-pressed={illustrationVisible}
-        title={illustrationVisible ? hideIllustrationLabel : showIllustrationLabel}
-        onClick={toggleIllustration}
-      >
-        {illustrationVisible ? <ImageIcon aria-hidden="true" /> : <ImageOffIcon aria-hidden="true" />}
-      </Button>
-      {layout.panelMode === "closed" ? (
-        <Button
-          type="button"
-          size="icon"
-          variant={actionButtonVariant}
-          className={actionButtonClass}
-          aria-label={`${identity.title}'s records`}
-          title={`${identity.title}'s records`}
-          data-rubato-segno-panel-open=""
-          onClick={openRecordsPanel}
+      <Menu>
+        <MenuTrigger
+          data-rubato-room-more=""
+          aria-label={roomOptionsLabel}
+          title={roomOptionsLabel}
+          render={<Button type="button" size="icon" variant={actionButtonVariant} className={`relative ${actionButtonClass}`} />}
         >
-          <NotebookTextIcon aria-hidden="true" />
-        </Button>
-      ) : null}
+          <EllipsisIcon aria-hidden="true" />
+          {hasPendingHeldHidden ? (
+            <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-warning-foreground" />
+          ) : null}
+        </MenuTrigger>
+        <MenuPopup align="end">
+          {hasSearch ? (
+            <MenuItem
+              data-rubato-room-menu-search=""
+              onClick={() => {
+                if (activeTab.kind !== "chat" || ephemeralCanvasAppId) selectTab(chatTabId);
+                searchHandlerRef.current?.();
+              }}
+            >
+              <SearchIcon aria-hidden="true" />
+              {searchConversationLabel}
+            </MenuItem>
+          ) : null}
+          {hasTasks ? (
+            <MenuItem data-rubato-room-menu-tasks="" onClick={() => setTasksOpen((open) => !open)}>
+              {panel.held.length ? <CircleAlertIcon className="text-warning-foreground" /> : <ListChecksIcon aria-hidden="true" />}
+              {manageTasksLabel}
+            </MenuItem>
+          ) : null}
+          <MenuItem data-rubato-room-menu-timeline="" onClick={toggleTimeline}>
+            <PanelLeftIcon aria-hidden="true" />
+            {timelineVisible ? hideTimelineLabel : showTimelineLabel}
+          </MenuItem>
+          <MenuItem data-rubato-room-menu-illustration="" onClick={toggleIllustration}>
+            {illustrationVisible ? <ImageOffIcon aria-hidden="true" /> : <ImageIcon aria-hidden="true" />}
+            {illustrationVisible ? hideIllustrationLabel : showIllustrationLabel}
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem
+            data-rubato-segno-panel-open={layout.panelMode === "closed" ? "" : undefined}
+            data-rubato-segno-panel-toggle=""
+            onClick={layout.panelMode === "closed" ? openRecordsPanel : closeRecordsPanel}
+          >
+            <NotebookTextIcon aria-hidden="true" />
+            {layout.panelMode === "closed" ? showRecordsLabel : hideRecordsLabel}
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
     </>
   );
+  const activeChatLeft = splitLayout?.sideBySide ? splitLayout.chatLeft : layout.chatLeft;
+  const activeChatWidth = splitLayout?.sideBySide ? splitLayout.chatWidth : layout.chatWidth;
   const spaceStyle = hasMeasured
     ? ({
-        "--rubato-room-chat-left": `${layout.chatLeft}px`,
-        "--rubato-room-chat-width": `${layout.chatWidth}px`,
+        "--rubato-room-chat-left": `${activeChatLeft}px`,
+        "--rubato-room-chat-width": `${activeChatWidth}px`,
       } as CSSProperties)
     : undefined;
+  const mountedAppIds = useMemo(() => {
+    const ids = new Set<string>(visitedAppIds);
+    if (splitAppId) ids.add(splitAppId);
+    if (ephemeralCanvasAppId) ids.add(ephemeralCanvasAppId);
+    if (activeTab.kind === "app" && activeTab.appId) ids.add(activeTab.appId);
+    return [...ids];
+  }, [visitedAppIds, splitAppId, ephemeralCanvasAppId, activeTab]);
   return (
     <RoomApps.Provider value={tools}>
     <CompanionSpace.Provider value={identity}>
     <CompanionOverlayHostContext.Provider value={overlayHost}>
+    <CompanionHeaderSearchContext.Provider value={registerSearch}>
     <CompanionHeaderActionsSlotContext.Provider value={setHeaderActionsHost}>
-    <div ref={attachRoot} data-rubato-segno-root="" data-rubato-companion-id={identity.id} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div
+      ref={attachRoot}
+      data-rubato-segno-root=""
+      data-rubato-companion-id={identity.id}
+      data-rubato-timeline-hidden={timelineVisible ? undefined : ""}
+      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+    >
     <div ref={space} data-rubato-segno-space="" style={spaceStyle} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* The chat is the ordinary chat at its ordinary width. */}
       <div data-rubato-segno-chat="" className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -560,7 +807,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
       </div>
       {/* Progress belongs at the composer. Only messages held for approval need to stay
           visible on the stage; task management and history are still available on demand. */}
-      {layout.stageWidth > 0 ? (
+      {layout.stageWidth > 0 && !isSplitView && !hasBlockingAppSurface ? (
         <aside
           data-rubato-segno-stage={layout.showInlineTasks ? "full" : "compact"}
           aria-label={identity.title}
@@ -593,19 +840,96 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
       ) : (
         <div className="absolute top-[3.4rem] right-3 z-20 flex gap-1.5">{roomControls}</div>
       )}
-    </div>
-    {currentActiveApp && overlayHost && environmentId ? (
-      <Activity key={`${environmentId}:${companionId}:${currentActiveApp.id}`} mode={hiddenRoom ? "hidden" : "visible"}>
-        <AppRunner
-          room={{ environmentId, companionId }}
-          app={currentActiveApp}
-          container={overlayHost}
-          width={layout.showArt ? layout.artLeft : layout.spaceWidth}
-          threadId={choice?.threadId ?? null}
-          close={() => setActiveApp(undefined)}
+      {activeTab.kind === "apps" && !ephemeralCanvasAppId && environmentId ? (
+        <AppsGridView
+          apps={shell.apps}
+          tabs={shell.tabs}
+          defaultTab={shell.defaultTab}
+          failed={shell.failed}
+          busy={shell.busy}
+          onOpenApp={handleOpenFromGrid}
+          onChangeApp={handleChangeApp}
+          onSaveTabs={shell.saveTabs}
+          onRefresh={shell.refresh}
         />
-      </Activity>
-    ) : null}
+      ) : null}
+      {environmentId && mountedAppIds.map((appId) => {
+        const app = shell.apps?.find((item) => item.id === appId);
+        const isEphemeralCanvas = ephemeralCanvasAppId === appId;
+        const isTabCanvas = !ephemeralCanvasAppId && activeTab.kind === "app" && activeTab.appId === appId;
+        const isSplit = !ephemeralCanvasAppId && activeTab.kind === "chat" && splitAppId === appId;
+        const isVisible = !hiddenRoom && (isEphemeralCanvas || isTabCanvas || isSplit);
+        const variant = isEphemeralCanvas || isTabCanvas ? "canvas" : "split";
+        if (!app) {
+          if (!isVisible) return null;
+          return (
+            <div
+              key={`${environmentId}:${companionId}:missing:${appId}`}
+              data-rubato-apps-canvas=""
+              className="flex items-center justify-center bg-background p-6 text-sm text-muted-foreground"
+            >
+              {shell.loaded ? missingAppLabel : loadingLabel}
+            </div>
+          );
+        }
+        return (
+          <Activity key={`${environmentId}:${companionId}:app:${appId}`} mode={isVisible ? "visible" : "hidden"}>
+            <AppRunner
+              room={{ environmentId, companionId }}
+              app={app}
+              threadId={choice?.threadId ?? null}
+              variant={variant}
+              splitRect={
+                variant === "split" && splitLayout
+                  ? { sideBySide: splitLayout.sideBySide, left: splitLayout.appLeft, width: splitLayout.appWidth }
+                  : undefined
+              }
+              width={layout.spaceWidth}
+              initialFull={fullAppId === appId}
+              onOpenApp={(params) => openById(params.appId, params.mode)}
+              onTabsChanged={shell.refresh}
+              onTweak={variant === "canvas" ? () => {
+                setEphemeralCanvasAppId(undefined);
+                setFullAppId(undefined);
+                setSplitAppId(app.id);
+                userPickedTabRef.current = true;
+                setActiveTabId(chatTabId);
+              } : undefined}
+              close={
+                variant === "split"
+                  ? () => {
+                      setSplitAppId(undefined);
+                      if (fullAppId === appId) setFullAppId(undefined);
+                      setVisitedAppIds((current) =>
+                        current.filter((id) => id !== appId || shell.tabs.some((tab) => tab.kind === "app" && tab.appId === appId)),
+                      );
+                    }
+                  : isEphemeralCanvas
+                    ? () => {
+                        setEphemeralCanvasAppId(undefined);
+                        if (fullAppId === appId) setFullAppId(undefined);
+                      }
+                    : undefined
+              }
+            />
+          </Activity>
+        );
+      })}
+      {tasksOpen && hasTasks ? (
+        <>
+          <div
+            className="absolute inset-0 z-24 [-webkit-app-region:no-drag]"
+            onClick={() => setTasksOpen(false)}
+          />
+          <div
+            data-rubato-segno-panel-popover=""
+            className="absolute top-[calc(var(--workspace-topbar-height,3.25rem)+0.375rem)] right-3 z-25 w-88 max-w-[calc(100%-1.5rem)] [-webkit-app-region:no-drag]"
+          >
+            <SegnoTaskPanel environmentId={environmentId} panel={panel} onChanged={() => void refresh()} />
+          </div>
+        </>
+      ) : null}
+    </div>
     {/* Do not mount a never-opened panel. After the first visit, hiding it pauses
         its effects without losing the answer being edited when the room narrows. */}
     {panelVisible || panelVisited ? (
@@ -623,6 +947,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
     ) : null}
     </div>
     </CompanionHeaderActionsSlotContext.Provider>
+    </CompanionHeaderSearchContext.Provider>
     </CompanionOverlayHostContext.Provider>
     </CompanionSpace.Provider>
     </RoomApps.Provider>

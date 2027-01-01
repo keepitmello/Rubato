@@ -8,9 +8,9 @@ import { prefetchColdCacheState } from "../rubato-cache/beforeSend";
 // shows as a card to apply, a new companion's first conversation shows its progress as chips under
 // the header, and the face or name at the top opens its profile to change its picture or model.
 import { CommonActions, useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
+import { MenuView } from "@react-native-menu/menu";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { BlurView } from "expo-blur";
-import IconSearch from "@tabler/icons-react-native/IconSearch";
 import IconPhone from "@tabler/icons-react-native/IconPhone";
 import * as Haptics from "expo-haptics";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
@@ -56,8 +56,8 @@ import { roomTaskHeadline, roomTaskStatus, type RoomTask } from "@t3tools/shared
 import { RoomLaunchCard, useOpenRoomLead } from "./RoomLaunchCard";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
 import { RoomReadReceipt, useDeliveryCopy, useRoomSources } from "./roomDelivery";
-import { appLaunchId, type CompanionApp } from "@t3tools/shared/rubatoCompanionApps";
-import { AppLaunchCard, headerFitsLauncher, RoomAppsSheetContent, RoomAppViewer, useAppsCopy, useRoomApps } from "./RoomApps";
+import { appGlyph, appLaunchId, type CompanionApp, type CompanionAppOpenParams, type CompanionTab } from "@t3tools/shared/rubatoCompanionApps";
+import { AppLaunchCard, displayTabLabel, RoomAppsGrid, RoomAppViewer, RoomTabsEditorContent, useAppsCopy, useRoomApps } from "./RoomApps";
 import { openSessionActivity } from "./sessionActivityNavigation";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { buildThreadFeed, createThreadFeedCache } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -87,7 +87,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { clearThreadComposerError, threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { SentMessageEditBanner, SentMessageMenu, useEditedMessageId, type SentMessageLabels } from "../rubato-message-edit/SentMessageMenu";
 import "../rubato-cache/coldCacheGuard";
-import { RubatoContextRingButton, useRubatoContextRingIcon } from "../rubato-cache/RubatoContextRingButton";
 import { BubbleAttachments } from "./BubbleAttachments";
 import { BubbleFiles } from "./BubbleFiles";
 import { BubbleMarkdown } from "./BubbleMarkdown";
@@ -1337,28 +1336,31 @@ const RoomFrame = Platform.OS === "ios" ? IosRoomFrame : OtherRoomFrame;
 
 type RoomActions = {
   readonly gutter: number;
-  readonly showLauncher: boolean;
   readonly environmentId: string | undefined;
   readonly threadId: string | undefined;
   readonly onWork: () => void;
   readonly onSearch: () => void;
   readonly onCall: () => void;
   readonly callLabel: string;
-  readonly appsCount: number;
-  readonly appsUnseen: boolean;
-  readonly onOpenApps: () => void;
+  readonly onCustomizeTabs: () => void;
 };
 
 // Android hides the native stack bar. Its placed Toolbar is a no-op.
-function AndroidRoomActions({ showLauncher, environmentId, threadId, onWork, onSearch, onCall, callLabel, appsCount, appsUnseen, onOpenApps }: RoomActions) {
+function AndroidRoomActions({ environmentId, threadId, onWork, onSearch, onCall, callLabel, onCustomizeTabs }: RoomActions) {
   const gt = useGT();
-  const appsLabel = useAppsCopy()(appsUnseen ? "newApps" : "title");
+  const appsCopy = useAppsCopy();
   const navigation = useNavigation();
   const theme = useUniwindTheme();
   const sidebar = useSidebarToggle();
   const leading = navigation.canGoBack() ? null : sidebar;
   const { headerTop } = useContext(RoomMeasures)!;
   const button = { width: HEADER_BUTTON, height: HEADER_BUTTON };
+  const hasThread = Boolean(environmentId && threadId);
+  const overflowActions = [
+    ...(hasThread ? [{ id: "search", title: copy.searchRoom, image: "magnifyingglass" }] : []),
+    ...(hasThread ? [{ id: "work", title: gt`Work`, image: "list.bullet" }] : []),
+    ...(hasThread ? [{ id: "tabs", title: appsCopy("customizeTabs"), image: "slider.horizontal.3" }] : []),
+  ];
   return (
     <View pointerEvents="box-none" className="absolute flex-row justify-between"
       style={{ top: headerTop + 6, left: ROOM_SIDE, right: ROOM_SIDE }}>
@@ -1368,53 +1370,39 @@ function AndroidRoomActions({ showLauncher, environmentId, threadId, onWork, onS
           onPress={leading?.onPress ?? (() => navigation.goBack())}>
           <SymbolView name={leading?.icon ?? "chevron.left"} size={24} tintColorClassName="accent-foreground" />
         </Pressable>
-        {environmentId && threadId ? (
-          <RubatoContextRingButton size={HEADER_BUTTON} environmentId={environmentId} threadId={threadId}
-            accessibilityLabel={gt`Work`} onPress={onWork} />
-        ) : null}
       </GlassSurface>
       <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2, flexDirection: "row" }}>
-        {showLauncher ? (
-          <Pressable
-            style={[button, appsCount === 0 ? { opacity: 0.45 } : undefined]}
-            className="items-center justify-center active:opacity-60"
-            accessibilityRole="button"
-            accessibilityLabel={appsLabel}
-            onPress={onOpenApps}
-          >
-            <View>
-              <SymbolView name="square.grid.2x2" size={20} tintColor={appsCount > 0 ? theme["--color-foreground"] : theme["--color-foreground-muted"]} />
-              {appsUnseen ? (
-                <View
-                  pointerEvents="none"
-                  className="bg-primary"
-                  style={{ position: "absolute", top: -2, right: -3, width: 7, height: 7, borderRadius: 3.5 }}
-                />
-              ) : null}
-            </View>
-          </Pressable>
-        ) : null}
         <Pressable style={button} className="items-center justify-center active:opacity-60"
           accessibilityRole="button" accessibilityLabel={callLabel} onPress={onCall}>
           <IconPhone size={21} color={theme["--color-foreground"]} />
         </Pressable>
-        {environmentId && threadId ? <Pressable style={button} className="items-center justify-center active:opacity-60"
-          accessibilityRole="button" accessibilityLabel={copy.searchRoom} onPress={onSearch}>
-          <IconSearch size={21} color={theme["--color-foreground"]} />
-        </Pressable> : null}
+        {overflowActions.length > 0 ? (
+          <MenuView
+            actions={overflowActions}
+            onPressAction={({ nativeEvent }) => {
+              if (nativeEvent.event === "search") onSearch();
+              else if (nativeEvent.event === "work") onWork();
+              else if (nativeEvent.event === "tabs") onCustomizeTabs();
+            }}
+          >
+            <Pressable style={button} className="items-center justify-center active:opacity-60"
+              accessibilityRole="button" accessibilityLabel={appsCopy("more")}>
+              <SymbolView name="ellipsis" size={20} tintColor={theme["--color-foreground"]} />
+            </Pressable>
+          </MenuView>
+        ) : null}
       </GlassSurface>
     </View>
   );
 }
 
-function IosRoomActions({ showLauncher, environmentId, threadId, onWork, onSearch, onCall, callLabel, gutter, appsCount, appsUnseen, onOpenApps }: RoomActions) {
+function IosRoomActions({ environmentId, threadId, onWork, onSearch, onCall, callLabel, gutter, onCustomizeTabs }: RoomActions) {
   const gt = useGT();
-  const appsLabel = useAppsCopy()(appsUnseen ? "newApps" : "title");
-  const theme = useUniwindTheme();
+  const appsCopy = useAppsCopy();
   const navigation = useNavigation();
   const sidebar = useSidebarToggle();
   const leading = navigation.canGoBack() ? null : sidebar;
-  const ring = useRubatoContextRingIcon({ environmentId, threadId, accessibilityLabel: gt`Work` });
+  const hasThread = Boolean(environmentId && threadId);
   return (
     <>
       {leading || (gutter > 0 && navigation.canGoBack()) ? (
@@ -1426,25 +1414,91 @@ function IosRoomActions({ showLauncher, environmentId, threadId, onWork, onSearc
       ) : null}
       <Toolbar placement="right">
         {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
-        {showLauncher ? (
-          <Toolbar.Button
-            accessibilityLabel={appsLabel}
-            icon="square.grid.2x2"
-            tintColor={appsUnseen ? theme["--color-primary"] : appsCount > 0 ? undefined : theme["--color-foreground-muted"]}
-            onPress={onOpenApps}
-          />
+        {hasThread ? (
+          <Toolbar.Menu icon="ellipsis" accessibilityLabel={appsCopy("more")}>
+            <Toolbar.MenuAction icon="magnifyingglass" onPress={onSearch}>{copy.searchRoom}</Toolbar.MenuAction>
+            <Toolbar.MenuAction icon="list.bullet" onPress={onWork}>{gt`Work`}</Toolbar.MenuAction>
+            <Toolbar.MenuAction icon="slider.horizontal.3" onPress={onCustomizeTabs}>{appsCopy("customizeTabs")}</Toolbar.MenuAction>
+          </Toolbar.Menu>
         ) : null}
-        {environmentId && threadId ? <Toolbar.Button accessibilityLabel={copy.searchRoom} icon="magnifyingglass" onPress={onSearch} /> : null}
         <Toolbar.Button accessibilityLabel={callLabel} icon="phone.fill" onPress={onCall} />
-        {/* UIKit lays out right-bar items from the outside in. */}
-        {environmentId && threadId ? (
-          <Toolbar.Button icon={ring.icon} accessibilityLabel={ring.accessibilityLabel} onPress={onWork} />
-        ) : null}
       </Toolbar>
     </>
   );
 }
 const RoomActions = Platform.OS === "android" ? AndroidRoomActions : IosRoomActions;
+
+/** Floating Liquid Glass dynamic tab bar anchored right under the room header. */
+function RoomTabStrip(props: {
+  readonly tabs: readonly CompanionTab[];
+  readonly activeTabId: string;
+  readonly apps: readonly CompanionApp[];
+  readonly unseen: boolean;
+  readonly top: number;
+  readonly onSelect: (tabId: string) => void;
+  readonly onCustomize: () => void;
+  readonly onHeight: (height: number) => void;
+}) {
+  const t = useAppsCopy();
+  const theme = useUniwindTheme();
+  return (
+    <View
+      pointerEvents="box-none"
+      style={{ position: "absolute", top: props.top, left: 0, right: 0, alignItems: "center", paddingHorizontal: ROOM_SIDE }}
+      onLayout={(event) => props.onHeight(event.nativeEvent.layout.height + 8)}
+    >
+      <GlassSurface chrome="none" style={{ borderRadius: 22, padding: 3, maxWidth: "100%" }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ alignItems: "center", gap: 2 }}
+        >
+          {props.tabs.map((tab) => {
+            const active = tab.id === props.activeTabId;
+            const matchedApp = tab.kind === "app" ? props.apps.find((a) => a.id === tab.appId) : undefined;
+            const glyph = tab.kind === "app" ? appGlyph(tab.icon ?? matchedApp?.icon) : undefined;
+            const label = displayTabLabel(tab, props.apps, t);
+            const showDot = tab.kind === "apps" && props.unseen && !active;
+            return (
+              <Pressable
+                key={tab.id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={label}
+                hitSlop={6}
+                onPress={() => props.onSelect(tab.id)}
+                className={active ? "flex-row items-center gap-1.5 bg-card active:opacity-80" : "flex-row items-center gap-1.5 active:opacity-70"}
+                style={{ minHeight: 36, paddingHorizontal: 13, borderRadius: 18 }}
+              >
+                {glyph ? <Text style={{ fontSize: 14 }} accessible={false}>{glyph}</Text> : null}
+                <Text
+                  numberOfLines={1}
+                  className={active ? "text-sm font-semibold text-foreground" : "text-sm font-medium text-foreground-muted"}
+                  style={{ maxWidth: 140 }}
+                >
+                  {label}
+                </Text>
+                {showDot ? (
+                  <View className="bg-primary" style={{ width: 6, height: 6, borderRadius: 3 }} />
+                ) : null}
+              </Pressable>
+            );
+          })}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("customizeTabs")}
+            hitSlop={6}
+            onPress={props.onCustomize}
+            className="items-center justify-center active:opacity-60"
+            style={{ minWidth: 36, minHeight: 36, borderRadius: 18 }}
+          >
+            <SymbolView name="plus" size={14} weight="semibold" tintColor={theme["--color-foreground-muted"]} />
+          </Pressable>
+        </ScrollView>
+      </GlassSurface>
+    </View>
+  );
+}
 
 export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParams>) {
   const insets = useSafeAreaInsets();
@@ -1471,7 +1525,7 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
   );
 }
 
-function RoomContent({ gutter, paneWidth }: { readonly gutter: number; readonly paneWidth: number }) {
+function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: number }) {
   const measures = useContext(RoomMeasures)!;
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
@@ -1497,37 +1551,85 @@ function RoomContent({ gutter, paneWidth }: { readonly gutter: number; readonly 
   }, [navigation, companion?.environmentId, environmentId, companionId]);
   const { onboarding } = companionWelcome(companionId, companion?.onboarding);
   const [chipsHeight, setChipsHeight] = useState(0);
+  const [tabBarHeight, setTabBarHeight] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [appsOpen, setAppsOpen] = useState(false);
+  const [tabsEditorOpen, setTabsEditorOpen] = useState(false);
+  const [activeTabId, setActiveTabId] = useState("chat");
+  const userPickedTabRef = useRef(false);
+  const appliedDefaultForKeyRef = useRef<string | null>(null);
   const [openAppId, setOpenAppId] = useState<string | null>(null);
   const miniApps = useRoomApps(
     environmentId ? (environmentId as EnvironmentId) : null,
     companionId,
     focused && appActive,
   );
-  const openApp = miniApps.apps.find(app => app.id === openAppId);
-  const openAppsSheet = useCallback(() => {
+  const roomKey = environmentId ? `${environmentId}:${companionId}` : null;
+  useEffect(() => {
+    userPickedTabRef.current = false;
+    appliedDefaultForKeyRef.current = null;
+    setActiveTabId("chat");
+    setOpenAppId(null);
+    setTabsEditorOpen(false);
+  }, [roomKey]);
+  useEffect(() => {
+    if (!roomKey || !miniApps.loaded) return;
+    if (appliedDefaultForKeyRef.current === roomKey) return;
+    appliedDefaultForKeyRef.current = roomKey;
+    if (!userPickedTabRef.current) setActiveTabId(miniApps.defaultTab);
+  }, [roomKey, miniApps.loaded, miniApps.defaultTab]);
+  const activeTab = useMemo(
+    () => miniApps.tabs.find((tab) => tab.id === activeTabId)
+      ?? miniApps.tabs.find((tab) => tab.kind === "chat")
+      ?? miniApps.tabs[0]!,
+    [miniApps.tabs, activeTabId],
+  );
+  const chatTabId = useMemo(
+    () => miniApps.tabs.find((tab) => tab.kind === "chat")?.id ?? "chat",
+    [miniApps.tabs],
+  );
+  useEffect(() => {
+    if (activeTab.kind === "apps") miniApps.markSeen();
+  }, [activeTab.kind, miniApps.markSeen]);
+  const selectTab = useCallback((tabId: string) => {
     Keyboard.dismiss();
-    setAppsOpen(true);
+    userPickedTabRef.current = true;
+    setActiveTabId(tabId);
   }, []);
-  const closeAppsSheet = useCallback(() => {
-    miniApps.markSeen();
-    setAppsOpen(false);
-  }, [miniApps.markSeen]);
+  const openApp = miniApps.apps.find(app => app.id === openAppId);
   const openTool = useCallback((appId: string) => {
     Keyboard.dismiss();
-    setAppsOpen(false);
     miniApps.markSeen();
     setOpenAppId(appId);
   }, [miniApps.markSeen]);
+  const openFromGrid = useCallback((appId: string) => {
+    const existingTab = miniApps.tabs.find((tab) => tab.kind === "app" && tab.appId === appId);
+    if (existingTab) {
+      selectTab(existingTab.id);
+      return;
+    }
+    openTool(appId);
+  }, [miniApps.tabs, selectTab, openTool]);
+  const openAppFromSdk = useCallback((params: CompanionAppOpenParams) => {
+    const found = miniApps.apps.find((item) => item.id === params.appId);
+    if (!found) return false;
+    if (params.mode === "tab") {
+      const existingTab = miniApps.tabs.find((tab) => tab.kind === "app" && tab.appId === found.id);
+      if (existingTab) {
+        setOpenAppId(null);
+        selectTab(existingTab.id);
+        return true;
+      }
+    }
+    openTool(found.id);
+    return true;
+  }, [miniApps.apps, miniApps.tabs, selectTab, openTool]);
   const handleTweak = useCallback((draftText: string) => {
     if (!environmentId) return;
+    selectTab(chatTabId);
     requestRoomComposer(environmentId, companionId, draftText);
-  }, [environmentId, companionId]);
-  const headerFits = headerFitsLauncher(paneWidth, ROOM_SIDE, HEADER_AVATAR, HEADER_BUTTON, Platform.OS === "android" ? 3 : 4);
-  const narrowLauncher = !headerFits && Boolean(environmentId && threadId);
-  const [narrowBarHeight, setNarrowBarHeight] = useState(0);
-  const topInset = (onboarding ? chipsHeight : 0) + (narrowLauncher ? narrowBarHeight : 0);
+  }, [environmentId, companionId, selectTab, chatTabId]);
+  const showTabStrip = Boolean(environmentId && threadId);
+  const topInset = (onboarding ? chipsHeight : 0) + (showTabStrip ? tabBarHeight : 0);
   // The stack's bar stays, transparent and without a title: its back button and swipe back are
   // iOS's own. The face and name are drawn over it (RoomHeader).
   const options = useMemo(
@@ -1555,21 +1657,77 @@ function RoomContent({ gutter, paneWidth }: { readonly gutter: number; readonly 
     <RoomFrame>
       <NativeStackScreenOptions options={options} optionsVersion={[title, gutter]} />
       {environmentId && threadId ? (
-        <RoomBody
-          key={`${environmentId}:${threadId}`}
-          companion={companion}
-          companionId={companionId}
-          environmentId={environmentId as EnvironmentId}
-          threadId={threadId as ThreadId}
-          topInset={topInset}
-          searchOpen={searchOpen} closeSearch={() => setSearchOpen(false)}
-          apps={miniApps.apps.length > 0 ? miniApps.apps : EMPTY_APPS}
-          appsLoaded={miniApps.loaded}
-          appsFailed={miniApps.failed}
-          onRetryApps={miniApps.refresh}
-          onOpenApp={openTool}
-          appsCovered={appsOpen || !!openApp}
-        />
+        activeTab.kind === "apps" ? (
+          <RoomAppsGrid
+            apps={miniApps.apps}
+            tabs={miniApps.tabs}
+            defaultTab={miniApps.defaultTab}
+            loaded={miniApps.loaded}
+            failed={miniApps.failed}
+            seenIds={miniApps.seenIds}
+            topInset={measures.headerBottom + topInset}
+            bottomInset={insets.bottom}
+            onOpen={openFromGrid}
+            onSaveTabs={miniApps.setTabs}
+            onPin={(app, pinned) => miniApps.pin(app.id, pinned)}
+            onStop={(app) => miniApps.stop(app.id)}
+            onRestart={(app) => miniApps.restart(app.id)}
+            onRemove={(app) => miniApps.remove(app.id)}
+            onRetry={miniApps.refresh}
+          />
+        ) : activeTab.kind === "app" ? (
+          (() => {
+            const tabApp = miniApps.apps.find((item) => item.id === activeTab.appId);
+            if (!tabApp) {
+              return (
+                <View className="flex-1 items-center justify-center bg-screen px-6" style={{ paddingTop: measures.headerBottom + topInset }}>
+                  <Text className="text-center text-sm text-foreground-muted">
+                    {appsCopy(miniApps.loaded ? "missing" : "loading")}
+                  </Text>
+                </View>
+              );
+            }
+            return (
+              <RoomAppViewer
+                key={`${environmentId}:${companionId}:tab:${tabApp.id}`}
+                presentation="inline"
+                environmentId={environmentId as EnvironmentId}
+                companionId={companionId}
+                app={tabApp}
+                topInset={measures.headerBottom + topInset}
+                bottomInset={insets.bottom}
+                tabs={miniApps.tabs}
+                defaultTab={miniApps.defaultTab}
+                onSaveTabs={miniApps.setTabs}
+                onOpenApp={openAppFromSdk}
+                onTabsChanged={miniApps.refresh}
+                onExpandFullscreen={() => setOpenAppId(tabApp.id)}
+                onClose={() => selectTab(chatTabId)}
+                onTweak={handleTweak}
+                onPin={(app, pinned) => miniApps.pin(app.id, pinned)}
+                onStop={(app) => miniApps.stop(app.id)}
+                onRestart={(app) => miniApps.restart(app.id)}
+                onRemove={(app) => miniApps.remove(app.id)}
+              />
+            );
+          })()
+        ) : (
+          <RoomBody
+            key={`${environmentId}:${threadId}`}
+            companion={companion}
+            companionId={companionId}
+            environmentId={environmentId as EnvironmentId}
+            threadId={threadId as ThreadId}
+            topInset={topInset}
+            searchOpen={searchOpen} closeSearch={() => setSearchOpen(false)}
+            apps={miniApps.apps.length > 0 ? miniApps.apps : EMPTY_APPS}
+            appsLoaded={miniApps.loaded}
+            appsFailed={miniApps.failed}
+            onRetryApps={miniApps.refresh}
+            onOpenApp={openTool}
+            appsCovered={tabsEditorOpen || !!openApp}
+          />
+        )
       ) : onboarding ? (
         // A new companion: the Mac is opening its first conversation, which takes a few seconds.
         <LoadingScreen message={copy.waking} />
@@ -1589,47 +1747,30 @@ function RoomContent({ gutter, paneWidth }: { readonly gutter: number; readonly 
           <OnboardingChips onboarding={onboarding} />
         </View>
       ) : null}
-      {narrowLauncher ? (
-        <View
-          pointerEvents="box-none"
-          style={{
-            position: "absolute",
-            top: measures.headerBottom + (onboarding ? chipsHeight : 0) + 4,
-            right: ROOM_SIDE,
-          }}
-          onLayout={(event) => setNarrowBarHeight(event.nativeEvent.layout.height + 4)}
-        >
-          <GlassSurface chrome="none" style={{ borderRadius: 22 }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={appsCopy(miniApps.unseen ? "newApps" : "title")}
-              onPress={openAppsSheet}
-              className="min-h-11 flex-row items-center gap-1.5 px-3.5 active:opacity-70"
-              style={miniApps.apps.length === 0 ? { opacity: 0.7 } : undefined}
-            >
-              <SymbolView name="square.grid.2x2" size={16} tintColor={miniApps.apps.length > 0 ? theme["--color-foreground"] : theme["--color-foreground-muted"]} />
-              <Text className={`text-sm font-medium ${miniApps.apps.length > 0 ? "text-foreground" : "text-foreground-muted"}`}>{appsCopy("title")}</Text>
-              {miniApps.unseen ? (
-                <View className="bg-primary" style={{ width: 6, height: 6, borderRadius: 3 }} />
-              ) : null}
-            </Pressable>
-          </GlassSurface>
-        </View>
+      {showTabStrip ? (
+        <RoomTabStrip
+          tabs={miniApps.tabs}
+          activeTabId={activeTab.id}
+          apps={miniApps.apps}
+          unseen={miniApps.unseen}
+          top={measures.headerBottom + (onboarding ? chipsHeight : 0) + 4}
+          onSelect={selectTab}
+          onCustomize={() => { Keyboard.dismiss(); setTabsEditorOpen(true); }}
+          onHeight={setTabBarHeight}
+        />
       ) : null}
-      <RoomActions environmentId={environmentId} threadId={threadId} gutter={gutter} showLauncher={headerFits && Boolean(environmentId && threadId)}
-        onSearch={() => setSearchOpen(true)}
+      <RoomActions environmentId={environmentId} threadId={threadId} gutter={gutter}
+        onSearch={() => { selectTab(chatTabId); setSearchOpen(true); }}
         callLabel={callable?.ready ? copy.call : copy.cannotCall} onCall={call}
-        appsCount={miniApps.apps.length}
-        appsUnseen={miniApps.unseen}
-        onOpenApps={openAppsSheet}
+        onCustomizeTabs={() => { Keyboard.dismiss(); setTabsEditorOpen(true); }}
         onWork={() => {
           if (!environmentId || !threadId) return;
           Keyboard.dismiss();
           navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }));
         }}
       />
-      {appsOpen ? (
-        <Modal transparent visible animationType="fade" onRequestClose={closeAppsSheet}>
+      {tabsEditorOpen ? (
+        <Modal transparent visible animationType="fade" onRequestClose={() => setTabsEditorOpen(false)}>
           <View
             className="flex-1 justify-end"
             style={{
@@ -1641,7 +1782,7 @@ function RoomContent({ gutter, paneWidth }: { readonly gutter: number; readonly 
               accessibilityRole="button"
               accessibilityLabel={copy.close}
               style={StyleSheet.absoluteFill}
-              onPress={closeAppsSheet}
+              onPress={() => setTabsEditorOpen(false)}
             />
             <GlassSurface
               chrome="none"
@@ -1655,19 +1796,14 @@ function RoomContent({ gutter, paneWidth }: { readonly gutter: number; readonly 
                 paddingVertical: 12,
               }}
             >
-              <RoomAppsSheetContent
+              <RoomTabsEditorContent
                 apps={miniApps.apps}
-                loaded={miniApps.loaded}
-                failed={miniApps.failed}
-                seenIds={miniApps.seenIds}
+                tabs={miniApps.tabs}
+                defaultTab={miniApps.defaultTab}
                 maxListHeight={Math.max(240, windowHeight * 0.5)}
-                onOpen={openTool}
-                onPin={(app, pinned) => miniApps.pin(app.id, pinned)}
-                onStop={(app) => miniApps.stop(app.id)}
-                onRestart={(app) => miniApps.restart(app.id)}
-                onRemove={(app) => miniApps.remove(app.id)}
-                onRetry={miniApps.refresh}
-                onClose={closeAppsSheet}
+                onSaveTabs={miniApps.setTabs}
+                onSelectTab={selectTab}
+                onClose={() => setTabsEditorOpen(false)}
               />
             </GlassSurface>
           </View>
@@ -1676,9 +1812,15 @@ function RoomContent({ gutter, paneWidth }: { readonly gutter: number; readonly 
       {openApp && environmentId ? (
         <RoomAppViewer
           key={`${environmentId}:${companionId}:${openApp.id}`}
+          presentation="modal"
           environmentId={environmentId as EnvironmentId}
           companionId={companionId}
           app={openApp}
+          tabs={miniApps.tabs}
+          defaultTab={miniApps.defaultTab}
+          onSaveTabs={miniApps.setTabs}
+          onOpenApp={openAppFromSdk}
+          onTabsChanged={miniApps.refresh}
           onClose={() => setOpenAppId(null)}
           onTweak={handleTweak}
           onPin={(app, pinned) => miniApps.pin(app.id, pinned)}

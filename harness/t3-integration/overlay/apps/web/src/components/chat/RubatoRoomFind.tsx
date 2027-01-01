@@ -4,7 +4,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import type { CompanionTimeline, CompanionTimelineMatch } from "@t3tools/shared/rubatoCompanionTimeline";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
 import { SearchIcon } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { findStepFromShortcut } from "../../keybindings";
@@ -15,8 +15,24 @@ import { ThreadFindBar } from "./ThreadFindBar";
 import { stepThreadFindIndex } from "./threadFind";
 import { CLOSED_THREAD_FIND, closeThreadFindIn, setThreadFindQuery, threadFindStoreOf } from "./threadFindStore";
 
+/**
+ * When mounted inside RubatoSegnoSpace, ChatHeader's search trigger registers itself here
+ * so Search lives inside the room's calm `···` overflow menu instead of crowding the header.
+ */
+export const CompanionHeaderSearchContext = createContext<((handler: (() => void) | null) => void) | null>(null);
+
 export function RubatoRoomSearchButton({ onClick }: { onClick: () => void }) {
+  const register = useContext(CompanionHeaderSearchContext);
+  const onClickRef = useRef(onClick);
+  onClickRef.current = onClick;
+  useEffect(() => {
+    if (!register) return;
+    const invoke = () => onClickRef.current();
+    register(invoke);
+    return () => register(null);
+  }, [register]);
   const language = useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
+  if (register) return null;
   const label = language === "ko" ? "대화 검색" : "Search conversation";
   return (
     <Button type="button" variant="ghost" size="icon" className="[-webkit-app-region:no-drag]"

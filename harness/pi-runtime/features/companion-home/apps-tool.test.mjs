@@ -93,9 +93,16 @@ test("the staged tool sends authenticated app actions in all four session paths"
       for (const action of COMPANION_APP_ACTIONS) {
         const fields = {
           action,
-          ...(action === "list" ? {} : { appId: "map" }),
+          ...(action === "list" || action === "set_tabs" ? {} : { appId: "map" }),
           ...(action === "pin" ? { pinned: false } : {}),
           ...(action === "logs" ? { tail: 25 } : {}),
+          ...(action === "set_tabs" ? {
+            tabs: [
+              { id: "chat", kind: "chat", label: "Chat" },
+              { id: "map", kind: "app", label: "Map", appId: "map", icon: "📍" },
+            ],
+            defaultTab: "map",
+          } : {}),
         };
         const expected = { companionId, ...fields };
         const receipt = await call(role === "companion" ? fields : expected);
@@ -112,11 +119,14 @@ test("the staged tool sends authenticated app actions in all four session paths"
       const denied = /App not found/;
       if (route === "native") {
         await assert.rejects(call({ action: "get", appId: "missing" }), denied);
+        await assert.rejects(call({ action: "set_tabs" }), /set_tabs requires/);
         if (role === "companion") await assert.rejects(call({ action: "list", companionId: "another" }), /only its own/);
       } else {
         const result = await call({ action: "get", appId: "missing" });
         assert.equal(result.isError, true);
         assert.match(result.content[0].text, denied);
+        const badTabs = await call({ action: "set_tabs" });
+        assert.equal(badTabs.isError, true);
         if (role === "companion") assert.equal((await call({ action: "list", companionId: "another" })).isError, true);
       }
     });

@@ -1,6 +1,6 @@
 ---
 name: companion-apps
-description: "When the user wants a persistent visual window to browse, organize, or change something, build or evolve a mini-app they can reopen in chat. Includes app files, hosting, Host SDK, and launch cards."
+description: "When the user wants a persistent visual window, custom dashboard, or tailored room tabs, build or evolve mini-apps and customize the companion tab shell. Includes app files, hosting, Host SDK, room tabs, and launch cards."
 ---
 
 # Mini-apps
@@ -41,9 +41,23 @@ Load `<script src="/rubato/companion-apps/_sdk.js"></script>` for `RubatoApp.req
   - `delete`: `{ path, recursive? }` removes a file or directory inside that area.
 - `message` sends `{ text }` to the companion. `share`, `clipboard`, and `notify` take `{ text, title?, url? }`.
 - `schedule.list` reads this companion's scheduled tasks; `schedule.create` takes `{ name, prompt, schedule }`; `schedule.update` takes `{ taskId, patch }`; `schedule.toggle` takes `{ taskId, enabled? }`; `schedule.delete` takes `{ taskId }`.
+- `apps.list` returns `{ apps, tabs, defaultTab }` so a custom desktop, dashboard, or launcher mini-app can render live app lists and icons dynamically.
+- `apps.open` takes `{ appId, mode?: "split" | "tab" | "fullscreen" }` and is handled directly by the host UI (web and mobile) to launch another mini-app from a custom dashboard or launcher.
+- `tabs.list` returns `{ tabs, defaultTab }`; `tabs.set` takes `{ tabs?, defaultTab? }` (pass `tabs: null` to reset to defaults) so a custom dashboard can also manage room tabs.
+
+## Room tabs and custom dashboards
+
+The companion room's top tab bar is configurable rather than fixed. `list` returns `{ apps, tabs, defaultTab }`. By default, `tabs` holds `Chat` (`id: "chat"`, `kind: "chat"`) plus `Mini apps` (`id: "apps"`, `kind: "apps"`) once at least one app exists, with `defaultTab: "chat"`.
+
+Call `companion_apps` with `action: "set_tabs"` to reshape the tab bar with `tabs` and optional `defaultTab`. Each tab has `{ id, kind: "chat" | "apps" | "app", label, appId?, icon? }`:
+
+- Keep `id: "chat"` (`kind: "chat"`) in `tabs`; its position, `label`, and `icon` are up to the user.
+- Pin any mini-app directly as a top-level tab with `kind: "app"` and its `appId` slug, and keep or drop the `kind: "apps"` shelf tab as desired.
+- Build a custom desktop, launcher, or dashboard mini-app (using `apps.list` and `apps.open`), mount it as a `kind: "app"` tab, and set `defaultTab` to its tab `id` when the user wants it as their default landing screen.
+- Removing an app with `remove` automatically prunes any `kind: "app"` tab pointing to it and resets `defaultTab` to `"chat"` if it pointed there.
 
 ## Verify and hand over
 
-Call `companion_apps` with `action`, `appId` (except for `list`), and `companionId` when targeting another room as a lead. Use `get` for current details, `validate` to check the manifest, `start` to boot a server, `logs` (with optional `tail`) to inspect output, `restart` after server edits, and `stop` to shut it down. `open` returns a one-use test `url` (and relative `path`) for verification; never paste temporary launch URLs into chat.
+Call `companion_apps` with `action`, `appId` (except for `list` and `set_tabs`), and `companionId` when targeting another room as a lead. Use `get` for current details, `validate` to check the manifest, `start` to boot a server, `logs` (with optional `tail`) to inspect output, `restart` after server edits, and `stop` to shut it down. `open` returns a one-use test `url` (and relative `path`) for verification; never paste temporary launch URLs into chat.
 
 Verify real interaction and persisted state across reopenings at phone and desktop widths. Then call `launch` to post an Open card in the room and pair it with a short `reply` about what works. Use `pin` with `pinned: true` or `false` to change placement. Confirm before `remove` archives a mini-app or before any destructive change to personal data.

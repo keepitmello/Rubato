@@ -195,3 +195,51 @@ export function resolveCompanionRoomLayout(input: CompanionRoomLayoutInput): Com
     inlineTaskMaxHeight,
   };
 }
+
+/** Minimum space width where a mini-app opens side-by-side next to chat. */
+export const ROOM_SPLIT_MIN_WIDTH_PX = 720;
+
+export interface CompanionSplitLayout {
+  readonly sideBySide: boolean;
+  readonly chatLeft: number;
+  readonly chatWidth: number;
+  readonly appLeft: number;
+  readonly appWidth: number;
+}
+
+/**
+ * Side-by-side split geometry when a mini-app opens from the Chat tab.
+ * Keeps the chat column + composer live on the left and gives the mini-app a
+ * generous right pane; below `ROOM_SPLIT_MIN_WIDTH_PX` the pane yields to a
+ * single-column overlay so neither side gets crushed.
+ */
+export function resolveCompanionSplitLayout(input: {
+  readonly spaceWidth: number;
+  readonly railWidth: number;
+  readonly showRail: boolean;
+}): CompanionSplitLayout {
+  const spaceWidth = Number.isFinite(input.spaceWidth) ? Math.max(0, input.spaceWidth) : 0;
+  const leftMargin = input.showRail ? input.railWidth : 16;
+  const rightMargin = 12;
+  const gap = 12;
+  const usable = Math.max(0, spaceWidth - leftMargin - rightMargin);
+  if (spaceWidth >= ROOM_SPLIT_MIN_WIDTH_PX && usable >= 640) {
+    const chatWidth = Math.round(clamp((usable - gap) * 0.44, 340, 520));
+    const appWidth = Math.max(300, usable - gap - chatWidth);
+    return {
+      sideBySide: true,
+      chatLeft: leftMargin,
+      chatWidth,
+      appLeft: leftMargin + chatWidth + gap,
+      appWidth,
+    };
+  }
+  const narrowMargin = 12;
+  return {
+    sideBySide: false,
+    chatLeft: leftMargin,
+    chatWidth: usable,
+    appLeft: narrowMargin,
+    appWidth: Math.max(0, spaceWidth - narrowMargin * 2),
+  };
+}

@@ -67,6 +67,21 @@ async function host(env, app, { method, params = {} }, send) {
     await send(`[Companion app: ${app.id}]\n${params.text}`);
     return true;
   }
+  if (method === 'apps.list') {
+    return runtimeFor(home).run({ action: 'list' });
+  }
+  if (method === 'tabs.list') {
+    const { tabs, defaultTab } = await runtimeFor(home).run({ action: 'list' });
+    return { tabs, defaultTab };
+  }
+  if (method === 'tabs.set') {
+    const input = params && typeof params === 'object' ? params : {};
+    return runtimeFor(home).run({
+      action: 'set_tabs',
+      ...('tabs' in input ? { tabs: input.tabs } : {}),
+      ...('defaultTab' in input ? { defaultTab: input.defaultTab } : {}),
+    });
+  }
   if (/^schedule\.(list|create|update|toggle|delete)$/.test(method)) {
     const schedule = createScheduleService({ env });
     const sendTo = id === 'segno' ? 'companion' : `companion:${id}`;
@@ -177,14 +192,15 @@ export async function manageApps(env, input, send, options = {}) {
     return { app, ...delivery };
   }
   const result = await runtime.run(input);
-  const scope = `${prefix}${env.RUBATO_COMPANION_ID || 'segno'}/${appId}/`;
-  if (action === 'remove') {
-    for (const [key, entry] of sessions) if (entry.scope === scope && entry.home === home) sessions.delete(key);
-  }
-  if (action === 'open') {
-    const ticketPath = `${scope}?__rubato_ticket=${issue(scope, home, true)}`;
-    const url = options.origin ? new URL(ticketPath, options.origin).href : ticketPath;
-    return { ...result, path: ticketPath, url };
+  if (action === 'remove' || action === 'open') {
+    const scope = `${prefix}${env.RUBATO_COMPANION_ID || 'segno'}/${appId}/`;
+    if (action === 'remove') {
+      for (const [key, entry] of sessions) if (entry.scope === scope && entry.home === home) sessions.delete(key);
+    } else {
+      const ticketPath = `${scope}?__rubato_ticket=${issue(scope, home, true)}`;
+      const url = options.origin ? new URL(ticketPath, options.origin).href : ticketPath;
+      return { ...result, path: ticketPath, url };
+    }
   }
   return result;
 }
