@@ -156,6 +156,7 @@ export function SettingsRubatoMemoryRouteScreen() {
   const [scope, setScope] = useState<MemoryScope>("all");
   const [query, setQuery] = useState("");
   const [remoteHits, setRemoteHits] = useState<readonly MemorySearchHit[] | null>(null);
+  const [searchFailed, setSearchFailed] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchNonce, setSearchNonce] = useState(0);
   const [deletedKeys, setDeletedKeys] = useState<readonly string[]>([]);
@@ -214,6 +215,7 @@ export function SettingsRubatoMemoryRouteScreen() {
   // Server search (debounced while typing, immediate after mutations) when query has >= 2 chars.
   useEffect(() => {
     const trimmed = query.trim();
+    setSearchFailed(false);
     searchAbortRef.current?.abort();
     searchAbortRef.current = null;
     if (!environmentId || trimmed.length < 2) {
@@ -236,7 +238,10 @@ export function SettingsRubatoMemoryRouteScreen() {
         generation: gen,
         getGeneration: () => searchGenRef.current,
         search: (q, signal) => memoryApi.search(environmentId, q, { waitForConnectionMs: 0, signal }),
-        onResults: (results) => setRemoteHits(results),
+        onResults: (results) => {
+          setRemoteHits(results);
+          setSearchFailed(results === null);
+        },
         onSettled: () => setSearching(false),
       });
     }, delay);
@@ -353,6 +358,12 @@ export function SettingsRubatoMemoryRouteScreen() {
         />
         {searching ? <AppActivityIndicator /> : null}
       </View>
+      {searchFailed ? (
+        <View className="gap-2">
+          <Notice tone="danger" message={copy.searchFailed} />
+          <Button tone="secondary" label={copy.retry} onPress={() => resetRemoteSearch({ rerun: true })} />
+        </View>
+      ) : null}
     </View>
   ) : null;
 
@@ -416,7 +427,7 @@ export function SettingsRubatoMemoryRouteScreen() {
                   {copy.loading}
                 </Text>
               </View>
-            ) : query.trim().length > 0 || scope !== "all" ? (
+            ) : searchFailed ? null : query.trim().length > 0 || scope !== "all" ? (
               <EmptyState
                 variant="plain"
                 title={copy.searchEmptyTitle}
