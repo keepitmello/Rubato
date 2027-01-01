@@ -94,12 +94,12 @@ function loadApp(appsDir, slug) {
   const bad = (error, root = appDir) => ({ ok: false, error, meta, paths: { appDir, root, data: path.join(appDir, 'data') } });
   if (!validSlug(slug)) return bad(`Invalid app folder slug "${slug}"`);
   const realApps = real(appsDir), realApp = real(appDir);
-  if (!realApps || !realApp || !staysInside(path.dirname(appsDir), appDir) || lstatSync(appDir).isSymbolicLink() || !isInsideRealDir(realApps, realApp) || !statSync(realApp).isDirectory()) {
-    return bad(`App directory "${slug}" is invalid or escapes apps/`);
+  if (!realApps || !realApp || !statSync(realApp).isDirectory()) {
+    return bad(`App directory "${slug}" is missing or not a directory`);
   }
   const manifestPath = path.join(realApp, MANIFEST);
   const realManifest = real(manifestPath);
-  if (!realManifest || !isInsideRealDir(realApp, realManifest) || !statSync(realManifest).isFile()) return bad(`Missing or invalid ${MANIFEST}`);
+  if (!realManifest || !statSync(realManifest).isFile()) return bad(`Missing or invalid ${MANIFEST}`);
 
   let raw;
   try { raw = JSON.parse(readFileSync(realManifest, 'utf8')); } catch (e) { return bad(`Invalid ${MANIFEST}: ${e.message}`); }
@@ -111,21 +111,22 @@ function loadApp(appsDir, slug) {
   if (MODES.includes(raw.mode)) meta.mode = raw.mode;
   if (typeof raw.version === 'string' && raw.version.trim()) meta.version = raw.version.trim();
 
-  // Optional app/ code dir and data/ private dir must remain inside realApp.
+  // Optional app/ code dir and data/ private dir (symlinks to local folders are allowed).
   let root = realApp;
   const nested = path.join(realApp, 'app');
   try {
-    if (lstatSync(nested).isSymbolicLink()) return bad('app/ must be a code directory, not a link');
+    lstatSync(nested);
     const rn = real(nested);
-    if (!rn || !isInsideRealDir(realApp, rn) || !statSync(rn).isDirectory()) return bad('Invalid app/ directory');
+    if (!rn || !statSync(rn).isDirectory()) return bad('Invalid app/ directory');
     root = rn;
   } catch (e) { if (e?.code !== 'ENOENT') return bad(`Invalid app/ directory: ${e.message}`); }
 
-  const data = path.join(realApp, 'data');
+  let data = path.join(realApp, 'data');
   try {
-    if (lstatSync(data).isSymbolicLink()) return bad('data/ must be a private directory, not a link');
+    lstatSync(data);
     const rd = real(data);
-    if (!rd || !isInsideRealDir(realApp, rd) || !statSync(rd).isDirectory()) return bad('Invalid data/ directory');
+    if (!rd || !statSync(rd).isDirectory()) return bad('Invalid data/ directory');
+    data = rd;
   } catch (e) { if (e?.code !== 'ENOENT') return bad(`Invalid data/ directory: ${e.message}`); }
 
   const paths = { appDir: realApp, root, data };
@@ -154,7 +155,9 @@ function loadApp(appsDir, slug) {
     }
     const idle = raw.idleSeconds ?? 300;
     if (typeof idle !== 'number' || !Number.isFinite(idle) || idle < 0) return err('Field "idleSeconds" must be a finite number >= 0');
-    Object.assign(spec, { command: raw.command.trim(), healthcheck: hc, healthcheckExplicit: raw.healthcheck !== undefined, idleSeconds: idle });
+    const startupTimeout = raw.startupTimeoutSeconds ?? 15;
+    if (typeof startupTimeout !== 'number' || !Number.isFinite(startupTimeout) || startupTimeout <= 0) return err('Field "startupTimeoutSeconds" must be a finite number > 0');
+    Object.assign(spec, { command: raw.command.trim(), healthcheck: hc, healthcheckExplicit: raw.healthcheck !== undefined, idleSeconds: idle, startupTimeoutSeconds: startupTimeout });
   } else {
     let parsed;
     try { parsed = new URL(String(raw.url ?? '')); } catch { return err('Field "url" must be a valid URL'); }
@@ -190,9 +193,9 @@ function writeState(home, apps) {
 
 async function archiveApp(home, appsDir, slug) {
   const appDir = path.join(appsDir, slug);
-  if (!staysInside(home, appDir)) throw fail('Refusing to archive path outside home', 403, 'EACCES');
+  if (!staysInside(home, appsDir) || path.dirname(path.resolve(appDir)) !== path.resolve(appsDir)) throw fail('Refusing to archive path outside home', 403, 'EACCES');
   const st = lstatSync(appDir);
-  if (st.isSymbolicLink() || !st.isDirectory()) throw fail(`Cannot archive non-directory "${slug}"`, 403, 'EACCES');
+  if (!st.isSymbolicLink() && !st.isDirectory()) throw fail(`Cannot archive non-directory "${slug}"`, 403, 'EACCES');
   const archRoot = path.join(appsDir, ARCHIVE);
   if (!staysInside(home, archRoot)) throw fail('Archive path escapes home', 403, 'EACCES');
   mkdirSync(archRoot, { recursive: true, mode: 0o700 });
@@ -256,7 +259,14 @@ function createRuntime(home, key) {
   };
   const shape = (v, e) => {
     const st = getState(v.meta.id);
-    const app = { ...v.meta, pinned: st.pinned, lastOpenedAt: st.lastOpenedAt, permissions: [...v.meta.permissions] };
+    const source = v.spec?.source;
+    const app = {
+      ...v.meta,
+      ...(source !== undefined && source !== null ? { source } : {}),
+      pinned: st.pinned,
+      lastOpenedAt: st.lastOpenedAt,
+      permissions: [...v.meta.permissions],
+    };
     if (!v.ok) return { ...app, status: 'error', error: v.error };
     if (v.spec.mode !== 'server') return { ...app, status: 'ready' };
     app.status = e ? e.status : 'stopped';
@@ -332,14 +342,13 @@ function createRuntime(home, key) {
 
   async function spawnServer(e, v, ac) {
     ensureExitHook();
-    if (!staysInside(home, v.paths.data) || !staysInside(v.paths.appDir, v.paths.data)) throw fail('Data dir escapes app', 403, 'EACCES');
     mkdirSync(v.paths.data, { recursive: true, mode: 0o700 });
     const dataDir = realpathSync(v.paths.data);
     const port = await allocatePort();
     if (ac.signal.aborted) throw fail('Startup aborted', 409, 'ABORT_ERR');
 
     const gen = ++e.gen;
-    const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1', RUBATO_APP_DATA: dataDir };
+    const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1', RUBATO_APP_DATA: dataDir, RUBATO_COMPANION_HOME: real(home) ?? home };
     const startIdx = e.logs.list().length;
     e.logs.pushLine(`[runtime] starting "${v.spec.command}" on http://127.0.0.1:${port}`);
 
@@ -370,13 +379,14 @@ function createRuntime(home, key) {
     });
 
     try {
-      await waitForHealth({ port, healthcheck: v.spec.healthcheck, explicit: v.spec.healthcheckExplicit, signal: ac.signal, isExited: () => exited, getExit: () => exitInfo, getTail: () => e.logs.list(20) });
+      await waitForHealth({ port, healthcheck: v.spec.healthcheck, explicit: v.spec.healthcheckExplicit, timeoutMs: Math.round(v.spec.startupTimeoutSeconds * 1_000), signal: ac.signal, isExited: () => exited, getExit: () => exitInfo, getTail: () => e.logs.list(20) });
     } catch (err) {
+      const exitedBeforeKill = exited;
       await killProcessTree(child, { env });
       if (exited) await Promise.race([closed, delay(150)]);
       e.logs.flush();
       if (e.gen === gen) { if (live) liveProcs.delete(live); e.live = null; e.proc = null; e.port = null; }
-      if (exited && !ac.signal.aborted && err.code !== 'ABORT_ERR') {
+      if (exitedBeforeKill && !ac.signal.aborted && err.code !== 'ABORT_ERR') {
         const tail = e.logs.list().slice(startIdx).slice(-5).join(' | ');
         if (tail && !err.message.includes(tail)) throw new Error(`Server exited before healthy (code=${exitInfo.code}, signal=${exitInfo.signal}): ${tail}`);
       }
@@ -504,7 +514,6 @@ function createRuntime(home, key) {
     let released = false;
     const release = () => { if (!released) { released = true; e.busy = Math.max(0, e.busy - 1); e.lastAt = Date.now(); scheduleIdle(e); } };
     try {
-      if (!staysInside(home, initial.paths.data) || !staysInside(initial.paths.appDir, initial.paths.data)) throw fail('Data dir escapes app', 403, 'EACCES');
       mkdirSync(initial.paths.data, { recursive: true, mode: 0o700 });
       const data = realpathSync(initial.paths.data);
       let v = initial, url;

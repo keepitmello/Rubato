@@ -8,14 +8,21 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 const s = vi.hoisted(() => ({
   post: vi.fn(), alert: vi.fn(), link: vi.fn(), share: vi.fn(), clip: vi.fn(),
   web: null as null | Record<string, unknown>, inject: vi.fn(),
-  menus: [] as Array<{ actions: Array<{ id: string }>; onPressAction: (e: { nativeEvent: { event: string } }) => void }>,
+  menus: [] as Array<{ actions: Array<{ id: string; title?: string }>; onPressAction: (e: { nativeEvent: { event: string } }) => void }>,
+  kv: new Map<string, string>(),
   locale: "ko-KR", os: "ios" as "ios" | "android", mode: "dark" as "light" | "dark", palette: "default",
 }));
 vi.mock("./rubatoHttp", () => ({ postRubato: s.post, awaitPrepared: async () => ({ httpBaseUrl: "http://127.0.0.1:3773/" }) }));
+vi.mock("expo-sqlite/kv-store", () => ({
+  default: {
+    getItemSync: (key: string) => s.kv.get(key) ?? null,
+    setItemAsync: async (key: string, value: string) => { s.kv.set(key, value); },
+  },
+}));
 vi.mock("gt-react-native", () => ({ useLocale: () => s.locale }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: s.clip }));
 vi.mock("@react-native-menu/menu", () => ({
-  MenuView: (p: { children: ReactNode; actions: Array<{ id: string }>; onPressAction: (e: { nativeEvent: { event: string } }) => void }) => {
+  MenuView: (p: { children: ReactNode; actions: Array<{ id: string; title?: string }>; onPressAction: (e: { nativeEvent: { event: string } }) => void }) => {
     s.menus.push({ actions: p.actions, onPressAction: p.onPressAction });
     return <div>{p.children}</div>;
   },
@@ -47,13 +54,13 @@ vi.mock("react-native", () => {
   };
 });
 
-import { allowAppNavigation, AppLaunchCard, buildAppTheme, headerFitsLauncher, RoomAppsSheetContent, RoomAppViewer } from "./RoomApps";
+import { allowAppNavigation, AppLaunchCard, buildAppTheme, headerFitsLauncher, RoomAppsSheetContent, RoomAppViewer, safeExternalUrl, useRoomApps } from "./RoomApps";
 import { appLaunchId } from "@t3tools/shared/rubatoCompanionApps";
 import { roomItems } from "./roomModel";
 
 const env = "mac" as EnvironmentId;
 const pinned: CompanionApp = { id: "notes", name: "Notes", version: "1", description: "Daily", icon: "notes", mode: "server", permissions: ["clipboard", "share", "notify", "message"], pinned: true, lastOpenedAt: null, status: "running" };
-const recent: CompanionApp = { id: "map", name: "Map", version: "1", description: "", icon: "map", mode: "static", permissions: [], pinned: false, lastOpenedAt: null, status: "error" };
+const recent: CompanionApp = { id: "map", name: "Map", version: "1", description: "Saved spots", icon: "map", mode: "static", permissions: [], pinned: false, lastOpenedAt: null, status: "error", error: "Port bind failed" };
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -63,11 +70,13 @@ beforeEach(() => {
   root = createRoot(host);
   s.menus.length = 0;
   s.web = null;
+  s.kv.clear();
   s.os = "ios";
   s.mode = "dark";
   s.palette = "default";
   s.share.mockResolvedValue({ action: "sharedAction" });
   s.clip.mockResolvedValue(undefined);
+  s.link.mockResolvedValue(undefined);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -75,7 +84,7 @@ afterEach(async () => {
   vi.resetAllMocks();
 });
 
-it("parses launch markers, validates theme color keys, and isolates navigation", () => {
+it("parses launch markers, validates theme color keys, allows blob/data and native deep links, and blocks dangerous schemes", () => {
   expect(appLaunchId("[[rubato-app:spot-map]]")).toBe("spot-map");
   expect(roomItems([{ id: "m1", role: "assistant", text: "[[rubato-app:spot-map]]", createdAt: "2027-01-01T00:00:00Z", streaming: false }], []).map((i) => i.kind)).toEqual(["separator", "bubble"]);
   const mixed = roomItems([{ id: "m2", role: "assistant", text: "Try this\n[[rubato-app:spot-map]]", createdAt: "2027-01-01T00:00:00Z", streaming: false }], []);
@@ -85,26 +94,55 @@ it("parses launch markers, validates theme color keys, and isolates navigation",
   expect(theme.colors.border).toBe("#333");
   const ticket = "http://127.0.0.1:3773/rubato/companion-apps/segno/map/?__rubato_ticket=t1";
   expect(allowAppNavigation("http://127.0.0.1:3773/rubato/companion-apps/segno/map/~s1/a.html", ticket)).toBe("allow");
+  expect(allowAppNavigation("blob:http://127.0.0.1:3773/export-1", ticket)).toBe("allow");
+  expect(allowAppNavigation("data:text/csv;base64,YSxi", ticket)).toBe("allow");
   expect(allowAppNavigation("http://127.0.0.1:3773/rubato/companion-apps/segno/other/", ticket)).toBe("external");
+  for (const deep of [
+    "kakaomap://look?p=37.5,127.0",
+    "nmap://place?lat=37.5&lng=127.0",
+    "maps://?q=Seoul",
+    "tel:02-123-4567",
+    "mailto:test@example.com",
+    "geo:37.5,127.0",
+  ]) {
+    expect(allowAppNavigation(deep, ticket)).toBe("external");
+    expect(safeExternalUrl(deep)).toBeTruthy();
+  }
   expect(allowAppNavigation("file:///etc/passwd", ticket)).toBe("block");
+  expect(allowAppNavigation("javascript:alert(1)", ticket)).toBe("block");
+  expect(safeExternalUrl("file:///etc/passwd")).toBeNull();
+  expect(safeExternalUrl("javascript:alert(1)")).toBeNull();
   expect(headerFitsLauncher(320, 16, 59, 44, 3)).toBe(false);
   expect(headerFitsLauncher(360, 16, 59, 44, 3)).toBe(true);
 });
 
-it("opens launch cards and runs sheet pin/restart/confirmed-remove actions", async () => {
+it("opens launch cards, shows offline retry state, and runs sheet pin/stop/restart/confirmed-remove actions", async () => {
   const onOpen = vi.fn();
+  const onRetry = vi.fn();
   const onPin = vi.fn(async () => undefined);
+  const onStop = vi.fn(async () => undefined);
   const onRestart = vi.fn(async () => undefined);
   const onRemove = vi.fn(async () => undefined);
+  await act(async () => root.render(<AppLaunchCard app={undefined} loaded={false} failed onRetry={onRetry} onOpen={onOpen} />));
+  expect(host.textContent).toContain("미니앱 상태를 확인할 수 없어요.");
+  expect(host.textContent).not.toContain("더 이상 사용할 수 없는");
+  await act(async () => host.querySelector("button")!.click());
+  expect(onRetry).toHaveBeenCalledTimes(1);
   await act(async () => root.render(<AppLaunchCard app={pinned} onOpen={onOpen} />));
   await act(async () => host.querySelector("button")!.click());
   expect(onOpen).toHaveBeenCalledWith("notes");
-  await act(async () => root.render(<RoomAppsSheetContent apps={[pinned, recent]} loaded failed={false} seenIds={new Set(["notes"])} maxListHeight={360} onOpen={onOpen} onPin={onPin} onRestart={onRestart} onRemove={onRemove} onRetry={vi.fn()} onClose={vi.fn()} />));
+  await act(async () => root.render(<RoomAppsSheetContent apps={[pinned, recent]} loaded failed={false} seenIds={new Set(["notes"])} maxListHeight={360} onOpen={onOpen} onPin={onPin} onStop={onStop} onRestart={onRestart} onRemove={onRemove} onRetry={vi.fn()} onClose={vi.fn()} />));
+  expect(host.textContent).toContain("미니앱");
   expect(host.textContent).toContain("고정됨");
   expect(host.textContent).toContain("최근 사용");
-  expect(host.textContent).toContain("새 도구");
+  expect(host.textContent).toContain("새 미니앱");
+  expect(host.textContent).toContain("Saved spots");
+  expect(host.textContent).toContain("Port bind failed");
+  expect(s.menus[0]!.actions.map((a) => a.title)).toEqual(["고정 해제", "중지", "다시 시작", "제거하기"]);
   await act(async () => s.menus[0]!.onPressAction({ nativeEvent: { event: "pin" } }));
   expect(onPin).toHaveBeenCalledWith(pinned, false);
+  await act(async () => s.menus[0]!.onPressAction({ nativeEvent: { event: "stop" } }));
+  expect(onStop).toHaveBeenCalledWith(pinned);
   await act(async () => s.menus[0]!.onPressAction({ nativeEvent: { event: "restart" } }));
   expect(onRestart).toHaveBeenCalledWith(pinned);
   await act(async () => s.menus[0]!.onPressAction({ nativeEvent: { event: "remove" } }));
@@ -113,17 +151,34 @@ it("opens launch cards and runs sheet pin/restart/confirmed-remove actions", asy
   expect(onRemove).toHaveBeenCalledWith(pinned);
 });
 
-it("handles one-use ticket reload, live theme sync, tweak draft, and permission-gated SDK bridge", async () => {
+it("unlocks WebView storage/deep links, allows local SDK calls without alerts, forwards errors, and recovers from 401", async () => {
   let n = 0;
-  s.post.mockImplementation(async (_e, _r, _a, body: { action: string }) => {
-    if (body.action === "open") return { url: `/rubato/companion-apps/segno/notes/?__rubato_ticket=t${++n}` };
+  s.post.mockImplementation(async (_e, _r, _a, body: { action: string; method?: string }) => {
+    if (body.action === "open") return { url: `/rubato/companion-apps/segno/notes/?__rubato_ticket=t${++n}`, app: pinned };
+    if (body.action === "host" && body.method === "home.read") throw new Error("ENOENT: missing diary.md");
     return { result: true };
   });
   const onClose = vi.fn();
   const onTweak = vi.fn();
-  const render = () => act(async () => root.render(<RoomAppViewer environmentId={env} companionId="segno" app={pinned} onClose={onClose} onTweak={onTweak} onPin={vi.fn()} onRestart={vi.fn()} onRemove={vi.fn()} />));
-  await render();
-  expect(s.web).toMatchObject({ source: { uri: "http://127.0.0.1:3773/rubato/companion-apps/segno/notes/?__rubato_ticket=t1" }, incognito: true, domStorageEnabled: false, sharedCookiesEnabled: false, allowFileAccess: false, setSupportMultipleWindows: false, dataDetectorTypes: "none" });
+  const render = (app: CompanionApp = pinned) => act(async () => root.render(<RoomAppViewer environmentId={env} companionId="segno" app={app} onClose={onClose} onTweak={onTweak} onPin={vi.fn()} onRestart={vi.fn()} onRemove={vi.fn()} />));
+  await render(pinned);
+  expect(s.web).toMatchObject({
+    source: { uri: "http://127.0.0.1:3773/rubato/companion-apps/segno/notes/?__rubato_ticket=t1" },
+    domStorageEnabled: true,
+    sharedCookiesEnabled: true,
+    thirdPartyCookiesEnabled: true,
+    javaScriptCanOpenWindowsAutomatically: true,
+    allowsLinkPreview: true,
+    allowFileAccess: false,
+  });
+  expect(s.web?.incognito).toBeUndefined();
+  expect(s.web?.dataDetectorTypes).toBeUndefined();
+
+  // Deep links open natively via Linking.openURL.
+  const nav = s.web!.onShouldStartLoadWithRequest as (e: { url: string }) => boolean;
+  expect(nav({ url: "kakaomap://look?p=37.5,127.0" })).toBe(false);
+  expect(s.link).toHaveBeenCalledWith("kakaomap://look?p=37.5,127.0");
+  expect(nav({ url: "blob:http://127.0.0.1:3773/csv" })).toBe(true);
 
   const send = (id: string, method: string, params: Record<string, unknown> = {}) =>
     act(async () => (s.web!.onMessage as (e: unknown) => Promise<void>)({ nativeEvent: { url: "http://127.0.0.1:3773/rubato/companion-apps/segno/notes/~s1/", data: JSON.stringify({ type: "rubato-app", id, method, params }) } }));
@@ -131,20 +186,53 @@ it("handles one-use ticket reload, live theme sync, tweak draft, and permission-
   expect(s.clip).toHaveBeenCalledWith("hi");
   await send("2", "share", { text: "go", url: "https://example.org" });
   expect(s.share).toHaveBeenCalledWith({ message: "go", url: "https://example.org/" });
+  // Local app bypasses permissions gate and forwards real server error messages.
   await send("3", "home.read", { path: "a.md" });
-  expect(s.inject.mock.calls.at(-1)![0]).toContain("Not allowed");
+  expect(s.inject.mock.calls.at(-1)![0]).toContain("ENOENT: missing diary.md");
   await send("4", "data.read", { path: "a.json" });
   expect(s.post).toHaveBeenLastCalledWith(env, "/rubato/companion", "apps", { companionId: "segno", action: "host", appId: "notes", method: "data.read", params: { path: "a.json" } }, expect.anything());
-  s.alert.mockImplementationOnce((_t, _m, btns: Array<{ onPress?: () => void }>) => btns[1]?.onPress?.());
+  // Message sends directly without any blocking Alert.alert confirmation.
   await send("5", "message", { text: "check" });
+  expect(s.alert).not.toHaveBeenCalled();
   expect(s.post).toHaveBeenLastCalledWith(env, "/rubato/companion", "apps", { companionId: "segno", action: "host", appId: "notes", method: "message", params: { text: "check" } }, expect.anything());
+  // Oversized message (>10 MB) returns an explicit error instead of silently dropping.
+  await act(async () => (s.web!.onMessage as (e: unknown) => Promise<void>)({
+    nativeEvent: {
+      url: "http://127.0.0.1:3773/rubato/companion-apps/segno/notes/~s1/",
+      data: `{"type":"rubato-app","id":"big","method":"data.write","params":{"text":"${"x".repeat(10 * 1024 * 1024)}"}}`,
+    },
+  }));
+  expect(s.inject.mock.calls.at(-1)![0]).toContain("Message too large");
+
+  // 401 session expiry auto-requests a fresh ticket instead of crashing to error screen.
+  await act(async () => (s.web!.onHttpError as (e: unknown) => void)({ nativeEvent: { statusCode: 401 } }));
+  expect(s.web?.source).toEqual({ uri: "http://127.0.0.1:3773/rubato/companion-apps/segno/notes/?__rubato_ticket=t2" });
+  await act(async () => (s.web!.onLoadEnd as () => void)());
 
   s.mode = "light"; s.palette = "ocean";
-  await render();
+  await render(pinned);
   expect(s.inject.mock.calls.at(-1)![0]).toContain("ocean");
   await act(async () => (host.querySelector('button[aria-label="새로고침"]') as HTMLButtonElement).click());
-  expect(s.web?.source).toEqual({ uri: "http://127.0.0.1:3773/rubato/companion-apps/segno/notes/?__rubato_ticket=t2" });
-  await act(async () => (host.querySelector('button[aria-label="수정 요청하기"]') as HTMLButtonElement).click());
-  expect(onTweak).toHaveBeenCalledWith(expect.stringContaining("Notes"));
+  expect(s.web?.source).toEqual({ uri: "http://127.0.0.1:3773/rubato/companion-apps/segno/notes/?__rubato_ticket=t3" });
+  await act(async () => (host.querySelector('button[aria-label="변경 요청하기"]') as HTMLButtonElement).click());
+  expect(onTweak).toHaveBeenCalledWith("‘Notes’ 미니앱에서 바꾸고 싶은 게 있어요.");
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it("persists seen app IDs across reloads and keeps loaded=false when polling fails", async () => {
+  s.kv.set("rubato.mini-apps.seen.v1:mac-persist:segno", JSON.stringify(["notes"]));
+  let latest: ReturnType<typeof useRoomApps> | null = null;
+  function Probe({ envId }: { envId: EnvironmentId }) {
+    latest = useRoomApps(envId, "segno", true);
+    return null;
+  }
+  s.post.mockRejectedValueOnce(new Error("offline"));
+  await act(async () => root.render(<Probe envId={"mac-offline" as EnvironmentId} />));
+  expect(latest!.failed).toBe(true);
+  expect(latest!.loaded).toBe(false);
+
+  s.post.mockResolvedValue({ apps: [pinned] });
+  await act(async () => root.render(<Probe envId={"mac-persist" as EnvironmentId} />));
+  expect(latest!.loaded).toBe(true);
+  expect(latest!.unseen).toBe(false);
 });

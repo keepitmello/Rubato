@@ -7,6 +7,7 @@ export interface CompanionApp {
   icon: string;
   mode: "static" | "server" | "url";
   permissions: string[];
+  source?: string | Record<string, unknown>;
   pinned: boolean;
   lastOpenedAt: string | null;
   status: "ready" | "starting" | "running" | "stopped" | "error";
@@ -33,17 +34,78 @@ export type CompanionAppResponse =
 
 // Only a standalone line in a companion reply is a card. Leave examples in code blocks alone.
 const marker = /^\[\[rubato-app:([a-z0-9][a-z0-9-]{0,63})\]\]$/;
+const standaloneMarker = /^[ \t]*(\[\[rubato-app:[a-z0-9][a-z0-9-]{0,63}\]\])[ \t]*$/;
+const fenceOpen = /^[ \t]*(`{3,}|~{3,})/;
+
 export function appLaunchId(text: string): string | null {
   return marker.exec(text.trim())?.[1] ?? null;
 }
 
 export function appReplyParts(text: string): string[] {
-  if (!text.includes("[[rubato-app:") || /^\s*(?:```|~~~)/m.test(text)) return [text];
-  return text.split(/^[ \t]*(\[\[rubato-app:[a-z0-9][a-z0-9-]{0,63}\]\])[ \t]*\r?$/m).map(part => part.trim()).filter(Boolean);
+  if (!text.includes("[[rubato-app:")) return [text];
+  const lines = text.split(/\r?\n/);
+  const parts: string[] = [];
+  let buf: string[] = [];
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
+  let found = false;
+  const flush = () => {
+    const chunk = buf.join("\n").trim();
+    if (chunk) parts.push(chunk);
+    buf = [];
+  };
+  for (const line of lines) {
+    if (fenceChar) {
+      buf.push(line);
+      const trimmed = line.trim();
+      if (trimmed.length >= fenceLen && [...trimmed].every(ch => ch === fenceChar)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+    const open = fenceOpen.exec(line);
+    if (open) {
+      const seq = open[1]!;
+      const rest = line.slice(open[0].length);
+      if (seq[0] === "~" || !rest.includes("`")) {
+        fenceChar = seq[0] as "`" | "~";
+        fenceLen = seq.length;
+        buf.push(line);
+        continue;
+      }
+    }
+    const match = standaloneMarker.exec(line);
+    if (match) {
+      found = true;
+      flush();
+      parts.push(match[1]!);
+    } else {
+      buf.push(line);
+    }
+  }
+  flush();
+  return found ? parts : [text];
 }
 
-const icons: Record<string, string> = { map: "🗺️", book: "📖", calendar: "📅", notes: "📝" };
+const icons: Record<string, string> = {
+  map: "🗺️", "map-pin": "📍", pin: "📍", location: "📍", places: "📍",
+  book: "📖", diary: "📓", journal: "📓", notebook: "📓",
+  calendar: "📅", schedule: "📅", clock: "⏰", timer: "⏱️",
+  notes: "📝", note: "📝", edit: "✏️", todo: "✅", checklist: "✅", tasks: "✅",
+  chart: "📊", dashboard: "📊", analytics: "📈", finance: "💰", budget: "💰",
+  music: "🎵", audio: "🎧", video: "🎬", camera: "📷", photo: "🖼️", gallery: "🖼️",
+  folder: "📁", files: "📁", search: "🔍", globe: "🌐", web: "🌐", link: "🔗",
+  star: "⭐", heart: "❤️", home: "🏠", coffee: "☕", food: "🍽️", utensils: "🍽️",
+  weather: "🌤️", sun: "☀️", moon: "🌙", sparkles: "✨", bolt: "⚡", zap: "⚡",
+  terminal: "💻", code: "💻", wrench: "🔧", settings: "⚙️", inbox: "📥", mail: "✉️", chat: "💬",
+};
 export function appGlyph(icon = ""): string | undefined {
-  if (Object.hasOwn(icons, icon)) return icons[icon];
-  return icon.length <= 12 && /\p{Extended_Pictographic}/u.test(icon) ? icon : undefined;
+  const trimmed = icon.trim();
+  if (!trimmed) return undefined;
+  const key = trimmed.toLowerCase();
+  if (Object.hasOwn(icons, key)) return icons[key];
+  if (trimmed.length <= 12 && /\p{Extended_Pictographic}/u.test(trimmed)) return trimmed;
+  if (trimmed.length <= 4 && /^[\p{So}\p{Sm}\uFE0E\uFE0F]+$/u.test(trimmed)) return trimmed;
+  return undefined;
 }

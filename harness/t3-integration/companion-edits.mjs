@@ -65,6 +65,7 @@ export const companionOverlays = [
   'apps/web/src/components/chat/rubatoCompanionRoomLayout.test.ts',
   'apps/web/src/components/chat/RubatoSegnoSpace.tsx',
   'apps/web/src/components/chat/RubatoCompanionApps.tsx',
+  'apps/web/src/components/chat/RubatoCompanionApps.test.tsx',
   'apps/web/src/components/chat/RubatoSegnoSpace.css',
   'apps/web/src/components/chat/RubatoSegnoSpace.test.ts',
   'apps/web/src/components/chat/RubatoSegnoSpace.browser.test.tsx',

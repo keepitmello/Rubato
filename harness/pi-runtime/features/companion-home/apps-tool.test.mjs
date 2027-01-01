@@ -33,13 +33,22 @@ test("the staged tool sends authenticated app actions in all four session paths"
     requests.push({ method: request.method, path: request.url, authorization: request.headers.authorization, body });
     const failure = body.appId === "missing";
     response.writeHead(failure ? 404 : 200, { "content-type": "application/json" });
-    response.end(JSON.stringify(failure ? { error: { code: "not-found", message: "App not found." } } : { receipt: body }));
+    const payload = failure
+      ? { error: { code: "not-found", message: "App not found." } }
+      : body.action === "open"
+        ? { receipt: body, url: `/rubato/companion-apps/${body.companionId}/${body.appId}/?__rubato_ticket=t1` }
+        : { receipt: body };
+    response.end(JSON.stringify(payload));
   });
   const bridgePath = join(root, "bridge.json");
   await writeFile(bridgePath, JSON.stringify({ url, token: "fixture" }));
   const staged = await buildRubatoCandidate({ outputRoot: join(root, "candidate") });
   const bootstrap = pathToFileURL(join(staged.root, "rubato-features/rubato-components/bootstrap.mjs"));
-  const { createRubatoExtensionFactories } = await import(bootstrap.href);
+  const { createRubatoExtensionFactories, createRubatoChildExtensionFactories } = await import(bootstrap.href);
+
+  // Subagents/children also receive companion_apps.
+  const childFactories = createRubatoChildExtensionFactories({ cwd: root, agentDir: root, env: { HOME: root, RUBATO_T3_BRIDGE_PATH: bridgePath } });
+  assert.ok(childFactories.some(({ name }) => name === "companion-apps"));
 
   for (const [route, role] of [
     ["native", "lead"], ["ACP", "lead"], ["native", "companion"], ["ACP", "companion"], ["external ACP", "lead"],
@@ -86,10 +95,16 @@ test("the staged tool sends authenticated app actions in all four session paths"
           action,
           ...(action === "list" ? {} : { appId: "map" }),
           ...(action === "pin" ? { pinned: false } : {}),
+          ...(action === "logs" ? { tail: 25 } : {}),
         };
         const expected = { companionId, ...fields };
         const receipt = await call(role === "companion" ? fields : expected);
-        assert.deepEqual(JSON.parse(receipt.content[0].text), { receipt: expected });
+        const parsed = JSON.parse(receipt.content[0].text);
+        assert.deepEqual(parsed.receipt, expected);
+        if (action === "open") {
+          assert.equal(parsed.path, `/rubato/companion-apps/${companionId}/map/?__rubato_ticket=t1`);
+          assert.equal(parsed.url, `${url}/rubato/companion-apps/${companionId}/map/?__rubato_ticket=t1`);
+        }
         assert.deepEqual(requests.at(-1), {
           method: "POST", path: "/rubato/companion/apps", authorization: "Bearer fixture", body: expected,
         });

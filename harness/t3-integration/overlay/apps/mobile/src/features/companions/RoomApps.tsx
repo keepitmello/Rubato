@@ -1,10 +1,11 @@
-// Companion tools on mobile, matching RoomPresentation.tsx and web's RubatoCompanionApps.tsx.
+// Companion mini apps on mobile, matching web's RubatoCompanionApps.tsx.
 // Server returns sorted apps; phone adds calm header launcher, pinned/recent sheet, one-tap chat
-// card, opaque fullscreen safe WebView (one-use ticket reload + tweak draft), and app-sdk.js bridge.
+// card, fullscreen WebView (one-use ticket reload + 401 recovery + tweak draft), and app-sdk.js bridge.
 import { MenuView, type MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { appGlyph, type CompanionApp, type CompanionAppRequest, type CompanionAppResponse, type CompanionAppTheme } from "@t3tools/shared/rubatoCompanionApps";
 import * as Clipboard from "expo-clipboard";
+import Storage from "expo-sqlite/kv-store";
 import { useLocale } from "gt-react-native";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, View } from "react-native";
@@ -20,67 +21,69 @@ import { startRoomPoll } from "./roomPoll";
 import { awaitPrepared, postRubato } from "./rubatoHttp";
 
 const KO = {
-  title: "내 도구",
-  newTools: "새 도구",
+  title: "미니앱",
+  newApps: "새 미니앱",
   pinned: "고정됨",
   recent: "최근 사용",
-  empty: "필요한 기능을 컴패니언에게 이야기해 보세요. 함께 만든 도구가 여기에 표시됩니다.",
-  missing: "더 이상 사용할 수 없는 도구입니다.",
-  loadFailed: "도구 목록을 불러올 수 없습니다.",
-  openFailed: "이 도구를 열 수 없습니다.",
-  updateFailed: "도구를 변경할 수 없습니다. 다시 시도하세요.",
+  empty: "필요한 기능을 컴패니언에게 이야기해 보세요. 함께 만든 미니앱이 여기에 표시돼요.",
+  missing: "더 이상 사용할 수 없는 미니앱이에요.",
+  offline: "미니앱 상태를 확인할 수 없어요.",
+  loadFailed: "미니앱 목록을 불러올 수 없어요.",
+  openFailed: "이 미니앱을 열 수 없어요.",
+  updateFailed: "미니앱을 변경할 수 없어요. 다시 시도해 보세요.",
   loading: "불러오는 중…",
+  startingApp: "미니앱을 시작하는 중…",
   open: "열기",
   close: "닫기",
   reload: "새로고침",
-  tweak: "수정 요청하기",
+  tweak: "변경 요청하기",
   more: "더 보기",
-  pin: "도구 고정하기",
-  unpin: "도구 고정 해제하기",
-  restart: "도구 다시 시작하기",
-  remove: "도구 제거하기",
-  removeConfirm: "이 도구를 제거할까요?",
+  pin: "고정하기",
+  unpin: "고정 해제",
+  restart: "다시 시작",
+  stop: "중지",
+  remove: "제거하기",
+  removeConfirm: "이 미니앱을 제거할까요?",
   cancel: "취소하기",
-  retry: "다시 시도하기",
-  send: "보내기",
-  sendConfirm: "컴패니언에게 보낼까요?",
-  linkFailed: "이 링크를 열 수 없습니다.",
-  ready: "바로 열 수 있습니다",
+  retry: "다시 시도",
+  linkFailed: "이 링크를 열 수 없어요.",
+  ready: "준비됨",
   starting: "시작 중…",
   running: "실행 중",
   stopped: "대기 중",
   error: "확인 필요",
-  newTag: "새 도구",
-  tweakPrompt: "{name} 도구를 수정하고 싶습니다.",
-  tweakErrorPrompt: "{name} 도구에 문제가 있습니다. 확인하고 고쳐 주세요.",
+  newTag: "새 미니앱",
+  tweakPrompt: "‘{name}’ 미니앱에서 바꾸고 싶은 게 있어요.",
+  tweakErrorPrompt: "‘{name}’ 미니앱에 문제가 있어요. 확인하고 고쳐 주세요.",
   askToFix: "고쳐 달라고 하기",
 } as const;
 
 const EN: Record<keyof typeof KO, string> = {
-  title: "My tools",
-  newTools: "New tools",
+  title: "Mini apps",
+  newApps: "New mini apps",
   pinned: "Pinned",
-  recent: "Recent",
-  empty: "Tell your companion what you need. Tools you make together will appear here.",
-  missing: "This tool is no longer available.",
-  loadFailed: "Could not load your tools.",
-  openFailed: "Could not open this tool.",
-  updateFailed: "Could not update this tool. Try again.",
+  recent: "Recently used",
+  empty: "Tell your companion what you need. Mini apps you make together will appear here.",
+  missing: "This mini app is no longer available.",
+  offline: "Could not check mini apps.",
+  loadFailed: "Could not load mini apps.",
+  openFailed: "Could not open this mini app.",
+  updateFailed: "Could not update this mini app. Try again.",
   loading: "Loading…",
+  startingApp: "Starting mini app…",
   open: "Open",
   close: "Close",
   reload: "Reload",
   tweak: "Ask for changes",
   more: "More actions",
-  pin: "Pin tool",
-  unpin: "Unpin tool",
-  restart: "Restart tool",
-  remove: "Remove tool",
-  removeConfirm: "Remove this tool?",
+  pin: "Pin",
+  unpin: "Unpin",
+  restart: "Restart",
+  stop: "Stop",
+  remove: "Remove",
+  removeConfirm: "Remove this mini app?",
   cancel: "Cancel",
   retry: "Try again",
-  send: "Send",
-  sendConfirm: "Send to companion?",
   linkFailed: "Could not open this link.",
   ready: "Ready",
   starting: "Starting…",
@@ -88,8 +91,8 @@ const EN: Record<keyof typeof KO, string> = {
   stopped: "Sleeping",
   error: "Needs attention",
   newTag: "New",
-  tweakPrompt: "I would like to adjust {name}.",
-  tweakErrorPrompt: "{name} ran into a problem. Please check and fix it.",
+  tweakPrompt: "I'd like to change something in ‘{name}’.",
+  tweakErrorPrompt: "‘{name}’ ran into a problem. Please check and fix it.",
   askToFix: "Ask to fix",
 };
 
@@ -101,6 +104,20 @@ export const useAppsCopy = (): Copy => {
 };
 
 const GROUP_RADIUS = Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios;
+const MAX_BRIDGE_BYTES = 10 * 1024 * 1024;
+const BLOCKED_SCHEMES = new Set(["javascript:", "vbscript:", "file:"]);
+const SEEN_STORAGE_PREFIX = "rubato.mini-apps.seen.v1:";
+
+function isLocalApp(app: CompanionApp): boolean {
+  const source = (app as CompanionApp & { source?: unknown }).source;
+  return !source || source === "local" || (typeof source === "object" && (source as { type?: unknown }).type === "local");
+}
+
+function errorMessage(cause: unknown): string {
+  if (cause instanceof Error && cause.message.trim()) return cause.message;
+  if (typeof cause === "string" && cause.trim()) return cause;
+  return "Request failed";
+}
 
 export function headerFitsLauncher(paneWidth: number, sideInset: number, avatarWidth: number, buttonSize: number, rightCount: number): boolean {
   return (paneWidth - avatarWidth) / 2 > sideInset + rightCount * buttonSize + 2;
@@ -112,11 +129,15 @@ function AppIcon({ icon, size = 18 }: { readonly icon?: string; readonly size?: 
   return <SymbolView name="square.grid.2x2" size={size} tintColorClassName="text-foreground-muted" />;
 }
 
-function safeExternalUrl(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
+export function safeExternalUrl(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
   try {
     const url = new URL(raw);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null;
+    const protocol = url.protocol.toLowerCase();
+    if (BLOCKED_SCHEMES.has(protocol) || protocol === "blob:" || protocol === "data:" || protocol === "about:") {
+      return null;
+    }
+    return url.toString();
   } catch {
     return null;
   }
@@ -130,7 +151,10 @@ export function allowAppNavigation(targetUrl: string, sessionUrl: string | null)
   } catch {
     return "block";
   }
-  if (target.protocol !== "https:" && target.protocol !== "http:") return "block";
+  const protocol = target.protocol.toLowerCase();
+  if (protocol === "blob:" || protocol === "data:") return "allow";
+  if (BLOCKED_SCHEMES.has(protocol)) return "block";
+  if (protocol !== "https:" && protocol !== "http:") return "external";
   if (!sessionUrl) return "block";
   try {
     const base = new URL(sessionUrl);
@@ -175,6 +199,34 @@ function appsPost<T>(env: EnvironmentId, companionId: string, action: string, ex
 
 const seenByRoom = new Map<string, Set<string>>();
 
+function readSeenIds(key: string): Set<string> {
+  const cached = seenByRoom.get(key);
+  if (cached) return cached;
+  try {
+    const raw = Storage.getItemSync(`${SEEN_STORAGE_PREFIX}${key}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        const set = new Set(parsed.filter((item): item is string => typeof item === "string"));
+        seenByRoom.set(key, set);
+        return set;
+      }
+    }
+  } catch {
+    // Fall back to in-memory tracking when persistent storage is unavailable.
+  }
+  return new Set<string>();
+}
+
+function writeSeenIds(key: string, set: Set<string>): void {
+  seenByRoom.set(key, set);
+  try {
+    void Storage.setItemAsync(`${SEEN_STORAGE_PREFIX}${key}`, JSON.stringify([...set])).catch(() => {});
+  } catch {
+    // Keep in-memory state for this session even if persistence fails.
+  }
+}
+
 export function useRoomApps(environmentId: EnvironmentId | null, companionId: string, visible: boolean) {
   const [apps, setApps] = useState<readonly CompanionApp[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -200,7 +252,6 @@ export function useRoomApps(environmentId: EnvironmentId | null, companionId: st
         setFailed(false);
       } catch {
         if (!signal.aborted) {
-          setLoaded(true);
           setFailed(true);
         }
         return 10_000;
@@ -210,17 +261,17 @@ export function useRoomApps(environmentId: EnvironmentId | null, companionId: st
 
   const seenIds = useMemo<ReadonlySet<string>>(() => {
     void seenTick;
-    return (key && seenByRoom.get(key)) || new Set<string>();
+    return key ? readSeenIds(key) : new Set<string>();
   }, [key, seenTick]);
   const unseen = useMemo(() => apps.some((app) => !seenIds.has(app.id)), [apps, seenIds]);
 
   const markSeen = useCallback(() => {
     if (!key || !apps.length) return;
-    const set = new Set(seenByRoom.get(key) ?? []);
+    const set = new Set(readSeenIds(key));
     const before = set.size;
     for (const app of apps) set.add(app.id);
     if (set.size !== before) {
-      seenByRoom.set(key, set);
+      writeSeenIds(key, set);
       setSeenTick((n) => n + 1);
     }
   }, [key, apps]);
@@ -229,6 +280,11 @@ export function useRoomApps(environmentId: EnvironmentId | null, companionId: st
   const pin = useCallback(async (appId: string, pinned: boolean) => {
     if (!environmentId) return;
     await appsPost(environmentId, companionId, "pin", { appId, pinned });
+    refresh();
+  }, [environmentId, companionId, refresh]);
+  const stop = useCallback(async (appId: string) => {
+    if (!environmentId) return;
+    await appsPost(environmentId, companionId, "stop", { appId });
     refresh();
   }, [environmentId, companionId, refresh]);
   const restart = useCallback(async (appId: string) => {
@@ -243,12 +299,38 @@ export function useRoomApps(environmentId: EnvironmentId | null, companionId: st
     refresh();
   }, [environmentId, companionId, refresh]);
 
-  return { apps, loaded, failed, unseen, seenIds, markSeen, refresh, pin, restart, remove };
+  return { apps, loaded, failed, unseen, seenIds, markSeen, refresh, pin, stop, restart, remove };
 }
 
-export function AppLaunchCard({ app, onOpen, loaded }: { readonly app: CompanionApp | undefined; readonly loaded?: boolean; readonly onOpen: (appId: string) => void }) {
+export function AppLaunchCard({
+  app,
+  onOpen,
+  loaded,
+  failed,
+  onRetry,
+}: {
+  readonly app: CompanionApp | undefined;
+  readonly loaded?: boolean;
+  readonly failed?: boolean;
+  readonly onRetry?: () => void;
+  readonly onOpen: (appId: string) => void;
+}) {
   const t = useAppsCopy();
-  if (!app) return <Text className="text-sm text-foreground-muted">{t(loaded ? "missing" : "loading")}</Text>;
+  if (!app) {
+    if (failed && !loaded) {
+      return (
+        <View className="flex-row items-center gap-2 self-start py-1">
+          <Text className="text-sm text-foreground-muted">{t("offline")}</Text>
+          {onRetry ? (
+            <Pressable accessibilityRole="button" onPress={onRetry} className="min-h-11 justify-center px-2 active:opacity-70">
+              <Text className="text-sm font-medium text-primary-text">{t("retry")}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      );
+    }
+    return <Text className="text-sm text-foreground-muted">{t(loaded ? "missing" : "loading")}</Text>;
+  }
   const status = app.status;
   const tone = status === "error" ? "text-danger-foreground" : status === "running" || status === "starting" ? "text-primary-text" : "text-foreground-muted";
   const sub = app.description?.trim() || t(status);
@@ -281,6 +363,7 @@ export function RoomAppsSheetContent(props: {
   readonly maxListHeight: number;
   readonly onOpen: (appId: string) => void;
   readonly onPin: (app: CompanionApp, pinned: boolean) => Promise<void>;
+  readonly onStop?: (app: CompanionApp) => Promise<void>;
   readonly onRestart: (app: CompanionApp) => Promise<void>;
   readonly onRemove: (app: CompanionApp) => Promise<void>;
   readonly onRetry: () => void;
@@ -319,13 +402,18 @@ export function RoomAppsSheetContent(props: {
           {rows.map((app, index) => {
             const statusColor = app.status === "error" ? theme["--color-danger-foreground"] : app.status === "running" || app.status === "starting" ? theme["--color-primary-text"] : theme["--color-foreground-muted"];
             const canRestart = app.mode === "server";
+            const canStop = Boolean(props.onStop) && app.mode === "server" && (app.status === "running" || app.status === "starting");
+            const description = app.description?.trim();
+            const errorDetail = app.status === "error" ? app.error?.trim() : undefined;
             const actions: Array<MenuAction & { readonly id: string }> = [
               { id: "pin", title: t(app.pinned ? "unpin" : "pin"), image: app.pinned ? "pin.slash" : "pin" },
+              ...(canStop ? [{ id: "stop", title: t("stop"), image: "stop.circle" }] : []),
               ...(canRestart ? [{ id: "restart", title: t("restart"), image: "arrow.clockwise" }] : []),
               { id: "remove", title: t("remove"), image: "trash", attributes: { destructive: true } },
             ];
             const handle = (event: string) => {
               if (event === "pin") void act(() => props.onPin(app, !app.pinned));
+              else if (event === "stop" && props.onStop) void act(() => props.onStop!(app));
               else if (event === "restart") void act(() => props.onRestart(app));
               else if (event === "remove") confirmRemove(app);
             };
@@ -347,7 +435,9 @@ export function RoomAppsSheetContent(props: {
                         <Text className="shrink font-semibold text-foreground" numberOfLines={2}>{app.name}</Text>
                         {!props.seenIds.has(app.id) ? <Text className="text-xs font-semibold text-primary-text">{t("newTag")}</Text> : null}
                       </View>
+                      {description ? <Text className="text-xs text-foreground-muted" numberOfLines={1}>{description}</Text> : null}
                       <Text className="text-xs" style={{ color: statusColor }} numberOfLines={1}>{t(app.status)}</Text>
+                      {errorDetail ? <Text className="text-xs text-danger-foreground" numberOfLines={1}>{errorDetail}</Text> : null}
                     </View>
                   </Pressable>
                   <MenuView actions={actions} onPressAction={({ nativeEvent }) => handle(nativeEvent.event)}>
@@ -372,15 +462,15 @@ export function RoomAppsSheetContent(props: {
           <SymbolView name="chevron.down" size={16} tintColor={theme["--color-foreground-muted"]} />
         </Pressable>
       </View>
-      {!props.loaded && !props.apps.length ? (
-        <View className="items-center py-10"><ActivityIndicator /></View>
-      ) : props.failed && !props.apps.length ? (
+      {props.failed && !props.apps.length ? (
         <View className="items-center gap-3 px-4 py-8">
           <Text className="text-center text-sm text-foreground-muted">{t("loadFailed")}</Text>
           <Pressable accessibilityRole="button" onPress={props.onRetry} className="min-h-11 justify-center rounded-xl bg-secondary px-5 py-2">
             <Text className="font-semibold text-secondary-foreground">{t("retry")}</Text>
           </Pressable>
         </View>
+      ) : !props.loaded && !props.apps.length ? (
+        <View className="items-center py-10"><ActivityIndicator /></View>
       ) : !props.apps.length ? (
         <Text className="px-4 py-8 text-center text-sm text-foreground-muted">{t("empty")}</Text>
       ) : (
@@ -400,16 +490,21 @@ export function RoomAppViewer(props: {
   readonly onClose: () => void;
   readonly onTweak: (draftText: string) => void;
   readonly onPin: (app: CompanionApp, pinned: boolean) => Promise<void>;
+  readonly onStop?: (app: CompanionApp) => Promise<void>;
   readonly onRestart: (app: CompanionApp) => Promise<void>;
   readonly onRemove: (app: CompanionApp) => Promise<void>;
 }) {
-  const { environmentId, companionId, app, onClose, onTweak, onPin, onRestart, onRemove } = props;
+  const { environmentId, companionId, app, onClose, onTweak, onPin, onStop, onRestart, onRemove } = props;
   const t = useAppsCopy();
   const locale = useLocale();
   const insets = useSafeAreaInsets();
   const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const webRef = useRef<WebView<object>>(null);
   const alive = useRef(false);
+  const appRef = useRef(app);
+  appRef.current = app;
+  const authRetries = useRef(0);
+  const hadHttpErrorRef = useRef(false);
   useLayoutEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
@@ -417,7 +512,9 @@ export function RoomAppViewer(props: {
 
   const [src, setSrc] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [starting, setStarting] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
 
   const theme = useMemo(() => buildAppTheme(themeAppearance, themeId, locale, themeVariables), [themeAppearance, themeId, locale, themeVariables]);
@@ -430,15 +527,36 @@ export function RoomAppViewer(props: {
     const controller = new AbortController();
     setSrc(null);
     setFailed(false);
+    setErrorDetail(null);
     setLoading(true);
+    const current = appRef.current;
+    const needsStart = current.mode === "server" && current.status !== "running";
+    setStarting(needsStart);
     void (async () => {
       const prepared = await awaitPrepared(environmentId, 5_000, controller.signal);
       if (!prepared) throw new Error("offline");
-      const { url } = await appsPost<{ url: string }>(environmentId, companionId, "open", { appId: app.id }, controller.signal, 25_000);
+      if (needsStart) {
+        await appsPost(environmentId, companionId, "start", { appId: app.id }, controller.signal, 30_000);
+      }
+      let opened = await appsPost<{ url: string; app?: CompanionApp }>(environmentId, companionId, "open", { appId: app.id }, controller.signal, 25_000);
+      if (!needsStart && opened.app?.mode === "server" && opened.app.status !== "running") {
+        if (!controller.signal.aborted) setStarting(true);
+        await appsPost(environmentId, companionId, "start", { appId: app.id }, controller.signal, 30_000);
+        opened = await appsPost<{ url: string; app?: CompanionApp }>(environmentId, companionId, "open", { appId: app.id }, controller.signal, 25_000);
+      }
+      const url = opened.url;
       const resolved = /^https?:\/\//i.test(url) ? url : `${prepared.httpBaseUrl.replace(/\/+$/, "")}${url.startsWith("/") ? url : `/${url}`}`;
-      if (!controller.signal.aborted) setSrc(resolved);
-    })().catch(() => {
-      if (!controller.signal.aborted) { setFailed(true); setLoading(false); }
+      if (!controller.signal.aborted) {
+        setStarting(false);
+        setSrc(resolved);
+      }
+    })().catch((cause: unknown) => {
+      if (!controller.signal.aborted) {
+        setStarting(false);
+        setErrorDetail(errorMessage(cause));
+        setFailed(true);
+        setLoading(false);
+      }
     });
     return () => controller.abort();
   }, [environmentId, companionId, app.id, tick]);
@@ -450,11 +568,19 @@ export function RoomAppViewer(props: {
   const onMessage = useCallback(async (event: WebViewMessageEvent) => {
     if (!alive.current || !src) return;
     const sender = event.nativeEvent.url;
-    if (!sender || sender.startsWith("about:") || allowAppNavigation(sender, src) !== "allow") return;
+    if (!sender || !/^https?:\/\//i.test(sender) || allowAppNavigation(sender, src) !== "allow") return;
+    const raw = event.nativeEvent.data;
+    if (typeof raw !== "string") return;
+    if (raw.length > MAX_BRIDGE_BYTES) {
+      const idMatch = /"id"\s*:\s*"([^"\\]+)"/.exec(raw.slice(0, 512));
+      if (idMatch?.[1] && alive.current) {
+        send({ type: "rubato-result", id: idMatch[1], error: "Message too large (limit 10 MB)" });
+      }
+      return;
+    }
     let req: CompanionAppRequest;
     try {
-      if (typeof event.nativeEvent.data !== "string" || event.nativeEvent.data.length > 262_144) return;
-      req = JSON.parse(event.nativeEvent.data) as CompanionAppRequest;
+      req = JSON.parse(raw) as CompanionAppRequest;
     } catch {
       return;
     }
@@ -466,7 +592,7 @@ export function RoomAppViewer(props: {
     try {
       const { method } = req;
       if (method === "theme") return reply({ result: themeRef.current });
-      if (method !== "data.read" && method !== "data.write" && !app.permissions.includes(method)) {
+      if (!isLocalApp(app) && method !== "data.read" && method !== "data.write" && !app.permissions.includes(method)) {
         return reply({ error: "Not allowed" });
       }
       if (method === "clipboard") {
@@ -484,28 +610,25 @@ export function RoomAppViewer(props: {
       }
       if (method === "notify") {
         if (typeof params.text !== "string" || !params.text.trim()) return reply({ error: "Missing text" });
-        Alert.alert(typeof params.title === "string" ? params.title : app.name, params.text.slice(0, 400));
+        Alert.alert(typeof params.title === "string" ? params.title : app.name, params.text);
         return reply({ result: true });
       }
       if (method === "message") {
         if (typeof params.text !== "string" || !params.text.trim()) return reply({ error: "Missing text" });
-        if (params.draft === true) { onTweak(params.text.slice(0, 2_000)); onClose(); return reply({ result: true }); }
-        const ok = await new Promise<boolean>((resolve) => Alert.alert(t("sendConfirm"), params.text as string, [
-          { text: t("cancel"), style: "cancel", onPress: () => resolve(false) },
-          { text: t("send"), onPress: () => resolve(true) },
-        ]));
-        if (!ok || !alive.current) return reply({ error: "Cancelled" });
+        if (params.draft === true) { onTweak(params.text); onClose(); return reply({ result: true }); }
       }
       const { result } = await appsPost<{ result: unknown }>(environmentId, companionId, "host", { appId: app.id, method, params });
       reply({ result });
-    } catch {
-      reply({ error: "Request failed" });
+    } catch (cause) {
+      reply({ error: errorMessage(cause) });
     }
-  }, [src, app, companionId, environmentId, onTweak, onClose, send, t]);
+  }, [src, app, companionId, environmentId, onTweak, onClose, send]);
 
   const canRestart = app.mode === "server";
+  const canStop = Boolean(onStop) && app.mode === "server" && (app.status === "running" || app.status === "starting");
   const menuActions: MenuAction[] = [
     { id: "pin", title: t(app.pinned ? "unpin" : "pin"), image: app.pinned ? "pin.slash" : "pin" },
+    ...(canStop ? [{ id: "stop", title: t("stop"), image: "stop.circle" }] : []),
     ...(canRestart ? [{ id: "restart", title: t("restart"), image: "arrow.clockwise" }] : []),
     { id: "remove", title: t("remove"), image: "trash", attributes: { destructive: true } },
   ];
@@ -513,7 +636,14 @@ export function RoomAppViewer(props: {
     onTweak(t(withError ? "tweakErrorPrompt" : "tweakPrompt").replace("{name}", app.name));
     onClose();
   };
-  const restart = () => void onRestart(app).then(() => setTick((n) => n + 1)).catch(() => Alert.alert(t("updateFailed")));
+  const manualReload = () => {
+    authRetries.current = 0;
+    setTick((n) => n + 1);
+  };
+  const restart = () => {
+    authRetries.current = 0;
+    void onRestart(app).then(() => setTick((n) => n + 1)).catch(() => Alert.alert(t("updateFailed")));
+  };
 
   return (
     <Modal visible presentationStyle="fullScreen" animationType="slide" onRequestClose={onClose}>
@@ -523,7 +653,7 @@ export function RoomAppViewer(props: {
             <SymbolView name="xmark" size={18} tintColorClassName="text-foreground" />
           </Pressable>
           <Text className="min-w-0 flex-1 px-1 font-semibold text-foreground" numberOfLines={1}>{app.name}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("reload")} onPress={() => setTick((n) => n + 1)} className="size-11 shrink-0 items-center justify-center">
+          <Pressable accessibilityRole="button" accessibilityLabel={t("reload")} onPress={manualReload} className="size-11 shrink-0 items-center justify-center">
             <SymbolView name="arrow.clockwise" size={18} tintColorClassName="text-foreground" />
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={t("tweak")} onPress={() => tweak(failed)} className="size-11 shrink-0 items-center justify-center">
@@ -531,6 +661,7 @@ export function RoomAppViewer(props: {
           </Pressable>
           <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => {
             if (nativeEvent.event === "pin") void onPin(app, !app.pinned).catch(() => Alert.alert(t("updateFailed")));
+            else if (nativeEvent.event === "stop" && onStop) void onStop(app).then(onClose).catch(() => Alert.alert(t("updateFailed")));
             else if (nativeEvent.event === "restart") restart();
             else if (nativeEvent.event === "remove") Alert.alert(t("removeConfirm"), app.name, [
               { text: t("cancel"), style: "cancel" },
@@ -546,7 +677,8 @@ export function RoomAppViewer(props: {
           {failed ? (
             <View className="flex-1 items-center justify-center gap-3 px-6">
               <Text className="text-center font-semibold text-foreground">{t("openFailed")}</Text>
-              <Pressable accessibilityRole="button" onPress={() => setTick((n) => n + 1)} className="min-h-11 justify-center rounded-xl bg-primary px-5 py-2">
+              {errorDetail ? <Text className="text-center text-xs text-foreground-muted" numberOfLines={3}>{errorDetail}</Text> : null}
+              <Pressable accessibilityRole="button" onPress={manualReload} className="min-h-11 justify-center rounded-xl bg-primary px-5 py-2">
                 <Text className="font-semibold text-primary-foreground">{t("retry")}</Text>
               </Pressable>
               {canRestart ? <Pressable accessibilityRole="button" onPress={restart} className="min-h-11 justify-center rounded-xl bg-secondary px-5 py-2">
@@ -573,21 +705,49 @@ export function RoomAppViewer(props: {
                   }
                   return false;
                 }}
+                onOpenWindow={({ nativeEvent }) => {
+                  const safe = safeExternalUrl(nativeEvent.targetUrl);
+                  if (safe) void Linking.openURL(safe).catch(() => Alert.alert(t("linkFailed")));
+                }}
                 onMessage={(e) => void onMessage(e)}
-                onLoadStart={() => setLoading(true)}
-                onLoadEnd={() => { setLoading(false); send({ type: "rubato-theme", theme: themeRef.current }); }}
+                onLoadStart={() => { hadHttpErrorRef.current = false; setLoading(true); }}
+                onLoadEnd={() => {
+                  setLoading(false);
+                  if (!hadHttpErrorRef.current) authRetries.current = 0;
+                  send({ type: "rubato-theme", theme: themeRef.current });
+                }}
                 onError={() => { setLoading(false); setFailed(true); }}
-                onHttpError={(e) => { if (e.nativeEvent.statusCode === 401 || e.nativeEvent.statusCode >= 500) { setLoading(false); setFailed(true); } }}
-                incognito javaScriptEnabled javaScriptCanOpenWindowsAutomatically={false} setSupportMultipleWindows={false}
-                domStorageEnabled={false} sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false}
+                onHttpError={(e) => {
+                  const status = e.nativeEvent.statusCode;
+                  if (status === 401 && authRetries.current < 2) {
+                    authRetries.current += 1;
+                    hadHttpErrorRef.current = true;
+                    setLoading(true);
+                    setTick((n) => n + 1);
+                    return;
+                  }
+                  if (status === 401 || status >= 500) {
+                    hadHttpErrorRef.current = true;
+                    setLoading(false);
+                    setFailed(true);
+                  }
+                }}
+                javaScriptEnabled
+                javaScriptCanOpenWindowsAutomatically={true}
+                domStorageEnabled={true}
+                sharedCookiesEnabled={true}
+                thirdPartyCookiesEnabled={true}
                 allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
                 mixedContentMode={src.startsWith("https://") ? "never" : "compatibility"}
-                allowsLinkPreview={false} dataDetectorTypes={Platform.OS === "ios" ? "none" : undefined}
+                allowsLinkPreview={true}
               />
               {loading ? <View pointerEvents="none" className="absolute inset-0 items-center justify-center bg-sheet-solid"><ActivityIndicator /></View> : null}
             </>
           ) : (
-            <View className="flex-1 items-center justify-center"><ActivityIndicator /></View>
+            <View className="flex-1 items-center justify-center gap-3 px-6">
+              <ActivityIndicator />
+              {starting ? <Text className="text-sm text-foreground-muted">{t("startingApp")}</Text> : null}
+            </View>
           )}
         </View>
       </View>

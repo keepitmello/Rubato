@@ -132,14 +132,16 @@
   display: none;
 }
 
-/* Stay inside the measured room track until the person explicitly expands the tool. */
+/* Stay inside the measured room track between header and composer until expanded to full screen. */
 [data-rubato-app-window] {
   position: absolute;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  height: min(860px, calc(100% - 64px));
+  top: calc(var(--workspace-topbar-height, 3.25rem) + 8px);
+  bottom: calc(var(--rubato-app-bottom, 88px) + 12px);
+  max-height: 860px;
+  margin-block: auto;
+  transform: translateX(-50%);
   container-type: inline-size;
-  z-index: 141;
+  z-index: 25;
   border: 0.5px solid var(--rb-hairline-strong);
   border-radius: var(--rb-radius-pop);
   box-shadow: var(--rb-shadow-pop);
@@ -147,7 +149,11 @@
 [data-rubato-app-window][data-full] {
   position: fixed;
   inset: 0;
+  bottom: 0;
+  max-height: none;
   height: 100%;
+  margin: 0;
+  z-index: 141;
   border: none;
   border-radius: 0;
   transform: none;

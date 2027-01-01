@@ -7,14 +7,15 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PIECES, composeCompanionPrompt } from '../companion.mjs';
 import { activateSettlement, settlementRow } from '../presentations.mjs';
-import { COMPANION_PRODUCT_SKILL_DIRS, loadRolePrompt, replaceSystemPrompt } from '../../rubato-pi/src/system-prompt.mjs';
+import { COMPANION_PRODUCT_SKILL_DIRS, COMPANION_SKILL_DIRS, loadRolePrompt, replaceSystemPrompt } from '../../rubato-pi/src/system-prompt.mjs';
 import { loadSkillEntries } from '../../rubato-pi/src/skills-section.mjs';
 import { LINKED_WRITE_REFUSAL, OUTSIDE_WRITE_REFUSAL, writeRefusal } from '../../pi-runtime/features/companion-home/index.mjs';
 
 const harnessDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const defaultsDir = path.join(harnessDir, 'prompts', 'companion');
 const productSkillsDir = path.join(harnessDir, 'companion', 'product-skills');
-const appsSkillPath = path.join(productSkillsDir, 'companion-apps', 'SKILL.md');
+const companionSkillsDir = path.join(harnessDir, 'companion', 'skills');
+const appsSkillPath = path.join(companionSkillsDir, 'companion-apps', 'SKILL.md');
 
 const read = (filePath) => readFileSync(filePath, 'utf8');
 
@@ -50,7 +51,7 @@ test('the skill example is a working manifest, with management verbs from the li
   assert.match(read(path.join(productSkillsDir, 'companion-first-week/SKILL.md')), /`companion-apps`/);
 });
 
-test('companion-apps inheritance holds for Segno (before and after graduation) and app-made companions, isolated from leads and private homes', (t) => {
+test('companion-apps inheritance holds for all companions (Segno, app-made, and hand-registered homes) while isolated from leads', (t) => {
   const { dir, env: segnoEnv } = isolatedHome(t, { RUBATO_COMPANION_ID: 'segno' });
   const promptsCopy = path.join(dir, 'prompts');
   cpSync(path.join(harnessDir, 'prompts'), promptsCopy, { recursive: true });
@@ -58,8 +59,8 @@ test('companion-apps inheritance holds for Segno (before and after graduation) a
 
   const hooks = (env) => ({ env: { ...env, RUBATO_PROMPTS_DIR: promptsCopy }, skillDirs: [], loadRolePrompt: () => 'ROLE' });
   const deliveryLine = 'Three surfaces cover what I deliver:';
-  const companionLine = 'static personal apps';
-  const toolsLine = 'For personal tools, see the `companion-apps` skill.';
+  const companionLine = 'static mini-apps';
+  const toolsLine = 'For mini-apps, see the `companion-apps` skill.';
 
   // Pristine Segno (Day 0): gets both companion-first-week and companion-apps
   activateSettlement(segnoEnv, []);
@@ -92,8 +93,9 @@ test('companion-apps inheritance holds for Segno (before and after graduation) a
   assert.ok(appMadeComposed.includes(deliveryLine));
   assert.ok(appMadeComposed.includes(companionLine));
   assert.ok(appMadeComposed.includes(toolsLine));
+  assert.match(appMadeComposed, /persistent mini-apps/);
 
-  // Private hand-registered home (roo): gets shared delivery, never borrows companion-apps
+  // Private hand-registered home (roo): gets shared delivery AND universal companion-apps skill
   const rooFiles = Object.fromEntries(
     PIECES.filter((piece) => !piece.shared).map((piece) => [piece.id, path.join(dir, `roo-${piece.id}.md`)]),
   );
@@ -102,7 +104,7 @@ test('companion-apps inheritance holds for Segno (before and after graduation) a
     RUBATO_COMPANION_ID: 'roo',
     RUBATO_COMPANION_PROMPT_FILES: JSON.stringify(rooFiles),
   });
-  assert.doesNotMatch(replaceSystemPrompt('', 'companion', hooks(roo.env)), /"companion-apps"/);
+  assert.match(replaceSystemPrompt('', 'companion', hooks(roo.env)), /"companion-apps"/);
   assert.ok(composeCompanionPrompt({ defaultsDir, env: roo.env }).includes(deliveryLine));
 
   // Non-companion roles never receive companion-apps or companion prompt pieces
@@ -114,7 +116,7 @@ test('companion-apps inheritance holds for Segno (before and after graduation) a
   }
 
   // workflow.mjs skill catalog path loads companion-apps for companion role even after graduation
-  const workflowEntries = loadSkillEntries(COMPANION_PRODUCT_SKILL_DIRS, {
+  const workflowEntries = loadSkillEntries([...COMPANION_SKILL_DIRS, ...COMPANION_PRODUCT_SKILL_DIRS], {
     env: { ...segnoEnv, RUBATO_PI_ROLE: 'companion' },
     filter: (skill) => skill.name !== 'companion-first-week' || Boolean(settlementRow(segnoEnv)),
   });
@@ -146,6 +148,10 @@ test('bundled companion prompts and product skills are English-only, em-dash-fre
     .filter((entry) => entry.isDirectory())
     .map((entry) => path.join(productSkillsDir, entry.name, 'SKILL.md'))
     .filter((filePath) => existsSync(filePath));
+  const companionSkillFiles = readdirSync(companionSkillsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(companionSkillsDir, entry.name, 'SKILL.md'))
+    .filter((filePath) => existsSync(filePath));
 
   const privacyPatterns = [
     /\/Users\/[A-Za-z0-9._-]+/,
@@ -167,7 +173,7 @@ test('bundled companion prompts and product skills are English-only, em-dash-fre
     ['companion/product-skills/companion-sleep/SKILL.md', ['"컴팩션"', '"새 세션"', '"다음 세션"', '"자"', '"자고 와"']],
   ]);
 
-  for (const filePath of [...promptFiles, ...newPromptFiles, ...productSkillFiles]) {
+  for (const filePath of [...promptFiles, ...newPromptFiles, ...productSkillFiles, ...companionSkillFiles]) {
     const text = read(filePath);
     const label = path.relative(harnessDir, filePath).split(path.sep).join('/');
     let checked = text;
@@ -183,8 +189,9 @@ test('bundled companion prompts and product skills are English-only, em-dash-fre
     'prompts/companion/delivery.pi.md',
     'prompts/companion/companion.pi.md',
     'prompts/companion/tools.pi.md',
-    'companion/product-skills/companion-apps/SKILL.md',
+    'companion/skills/companion-apps/SKILL.md',
   ]) {
     assert.doesNotMatch(read(path.join(harnessDir, rel)), /telegram|messenger/i, `${rel} excludes telegram/messenger`);
   }
+  assert.match(read(path.join(defaultsDir, 'delivery.pi.md')), /On `present` cards, choices go in native `actions`/);
 });

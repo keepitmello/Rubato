@@ -168,10 +168,14 @@ export function authorized(
 /** Keep the bridge bearer out of checkout modules, including their error reports. */
 export function serviceRequest(request: HttpServerRequest.HttpServerRequest) {
   return HttpServerRequest.toWeb(request).pipe(Effect.map((web) => {
-    if (!isLocalBridgeAuthorized(request)) return web;
     const headers = new Headers(web.headers);
+    headers.delete("x-rubato-local-bridge");
+    if (!isLocalBridgeAuthorized(request)) {
+      return web.headers.has("x-rubato-local-bridge") ? new Request(web, { headers }) : web;
+    }
     headers.delete("authorization");
     headers.delete("cookie");
+    headers.set("x-rubato-local-bridge", "1");
     return new Request(web, { headers });
   }));
 }

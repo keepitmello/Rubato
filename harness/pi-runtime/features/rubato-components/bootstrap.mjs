@@ -280,6 +280,7 @@ export function createRubatoChildExtensionFactories({ cwd, agentDir, settingsMan
     { name: "rubato-child-model-guide", factory: (pi) => installModelGuideRuntime(pi, { env, injectionOnly: true }) },
     { name: "rubato-todo", factory: createTodoExtension() },
     { name: "rubato-goal", factory: createGoalExtension({ agentDir, env }) },
+    createCompanionAppsFactory(env),
     { name: "rubato-bash-timeout", factory: createBashTimeoutExtension() },
     { name: "rubato-gui-command-guard", factory: createGuiCommandGuardExtension() },
     { name: "terminal", factory: (pi) => terminal(pi, { createSettingsManager: () => settings }) },

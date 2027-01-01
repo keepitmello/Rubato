@@ -266,7 +266,7 @@ export function createCompanionService(options = {}) {
     }
   };
 
-  async function handle(action, input) {
+  async function handle(action, input, meta) {
     // A new companion: the app makes its home and registers it (manage.mjs createCompanion); the
     // engine starts its control tower within seconds, which opens its conversation.
     // `modelSelection` ({ instanceId, model }, optional) is the Add flow's model choice, kept in the
@@ -350,7 +350,7 @@ export function createCompanionService(options = {}) {
       if (typeof input.companionId !== 'string' || !registrations.some(profile => profile.id === input.companionId))
         throw new CompanionRequestError(400, 'invalid', 'Unknown companion.');
       const { companionId, ...request } = input;
-      return serviceFor(companionId, companionEnv).handle(action, request);
+      return serviceFor(companionId, companionEnv).handle(action, request, meta);
     }
     const { companion, messenger, inbox, tg, defaultsDir, withCopy, manage } = await modules();
     // Each piece with what it is for (companion/piece-copy.mjs): the page and Segno read the same words.
@@ -419,7 +419,7 @@ export function createCompanionService(options = {}) {
               await client.attach(sessionId);
               await client.command({ type: 'prompt', message, streamingBehavior: 'followUp' });
             });
-          });
+          }, { origin: meta?.origin });
         } catch (error) {
           throw new CompanionRequestError(400, 'app-error', error.message);
         }
@@ -694,7 +694,10 @@ export async function handleCompanionRequest(service, request) {
     return Response.json({ error: { code: 'bad-request', message: 'Request body must be JSON.' } }, { status: 400 });
   }
   try {
-    return Response.json(await service.handle(action, input ?? {}));
+    const meta = request.headers.get('x-rubato-local-bridge') === '1'
+      ? { origin: new URL(request.url).origin }
+      : undefined;
+    return Response.json(await service.handle(action, input ?? {}, meta));
   } catch (error) {
     const known = error instanceof CompanionRequestError;
     return Response.json({ error: { code: known ? error.code : 'failed', message: error instanceof Error ? error.message : String(error) } },

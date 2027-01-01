@@ -21,11 +21,15 @@ export const appTraffic = (serve: Gateway) => Effect.gen(function* () {
   const web = yield* HttpServerRequest.toWeb(request);
   const response = yield* tryBridge("app traffic", () => serve(web));
   if (!("socket" in response)) return HttpServerResponse.fromWeb(response);
-  const protocols = request.headers["sec-websocket-protocol"]?.split(",").map(p => p.trim()) ?? [];
+  const protocols = request.headers["sec-websocket-protocol"]?.split(",").map(p => p.trim()).filter(Boolean) ?? [];
   return yield* proxyWebSocket(request, response.socket, protocols, response.headers).pipe(
     Effect.ensuring(Effect.sync(response.release)),
   );
-}).pipe(Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 502 })));
+}).pipe(Effect.catch((error) => {
+  const cause = error && typeof error === "object" && "cause" in error ? error.cause : error;
+  const detail = cause instanceof Error ? cause.message : String(cause || "Companion app proxy error");
+  return Effect.succeed(HttpServerResponse.text(detail, { status: 502 }));
+}));
 
 export const companionAppsRoute = Layer.unwrap(Effect.gen(function* () {
   const server = yield* ServerSettings.ServerSettingsService;

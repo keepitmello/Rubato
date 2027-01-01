@@ -280,6 +280,8 @@ const RoomRow = memo(function RoomRow(props: {
   readonly onPresent: (key: string) => void;
   readonly apps: readonly CompanionApp[];
   readonly appsLoaded: boolean;
+  readonly appsFailed: boolean;
+  readonly onRetryApps: () => void;
   readonly onOpenApp: (appId: string) => void;
   readonly companion: CompanionEntry | null;
   readonly title: string;
@@ -325,6 +327,8 @@ const RoomRow = memo(function RoomRow(props: {
         <AppLaunchCard
           app={found}
           loaded={props.appsLoaded}
+          failed={props.appsFailed}
+          onRetry={props.onRetryApps}
           onOpen={props.onOpenApp}
         />
         <RowTime at={item.at} />
@@ -837,6 +841,8 @@ function RoomBody(props: {
   readonly closeSearch: () => void;
   readonly apps: readonly CompanionApp[];
   readonly appsLoaded: boolean;
+  readonly appsFailed: boolean;
+  readonly onRetryApps: () => void;
   readonly onOpenApp: (appId: string) => void;
   readonly appsCovered: boolean;
 }) {
@@ -1060,8 +1066,8 @@ function RoomBody(props: {
     return at < 0 ? EMPTY_ID_SET : new Set(items.slice(at).map((item) => item.id));
   }, [items, editedId]);
   const listExtraData = useMemo(
-    () => ({ dropped, busyProposal, spanSummaries, spanForRow, apps: props.apps }),
-    [dropped, busyProposal, spanSummaries, spanForRow, props.apps],
+    () => ({ dropped, busyProposal, spanSummaries, spanForRow, apps: props.apps, appsLoaded: props.appsLoaded, appsFailed: props.appsFailed }),
+    [dropped, busyProposal, spanSummaries, spanForRow, props.apps, props.appsLoaded, props.appsFailed],
   );
   const theme = useUniwindTheme();
   const accent = theme["--color-primary"];
@@ -1154,6 +1160,8 @@ function RoomBody(props: {
           onPresent={present}
           apps={props.apps}
           appsLoaded={props.appsLoaded}
+          appsFailed={props.appsFailed}
+          onRetryApps={props.onRetryApps}
           onOpenApp={props.onOpenApp}
           item={item}
           companion={props.companion}
@@ -1174,7 +1182,7 @@ function RoomBody(props: {
         />
       );
     },
-    [present, props.apps, props.appsLoaded, props.onOpenApp, body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
+    [present, props.apps, props.appsLoaded, props.appsFailed, props.onRetryApps, props.onOpenApp, body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
   );
   return (
     <>
@@ -1344,7 +1352,7 @@ type RoomActions = {
 // Android hides the native stack bar. Its placed Toolbar is a no-op.
 function AndroidRoomActions({ showLauncher, environmentId, threadId, onWork, onSearch, onCall, callLabel, appsCount, appsUnseen, onOpenApps }: RoomActions) {
   const gt = useGT();
-  const appsLabel = useAppsCopy()(appsUnseen ? "newTools" : "title");
+  const appsLabel = useAppsCopy()(appsUnseen ? "newApps" : "title");
   const navigation = useNavigation();
   const theme = useUniwindTheme();
   const sidebar = useSidebarToggle();
@@ -1401,7 +1409,7 @@ function AndroidRoomActions({ showLauncher, environmentId, threadId, onWork, onS
 
 function IosRoomActions({ showLauncher, environmentId, threadId, onWork, onSearch, onCall, callLabel, gutter, appsCount, appsUnseen, onOpenApps }: RoomActions) {
   const gt = useGT();
-  const appsLabel = useAppsCopy()(appsUnseen ? "newTools" : "title");
+  const appsLabel = useAppsCopy()(appsUnseen ? "newApps" : "title");
   const theme = useUniwindTheme();
   const navigation = useNavigation();
   const sidebar = useSidebarToggle();
@@ -1517,7 +1525,7 @@ function RoomContent({ gutter, paneWidth }: { readonly gutter: number; readonly 
     requestRoomComposer(environmentId, companionId, draftText);
   }, [environmentId, companionId]);
   const headerFits = headerFitsLauncher(paneWidth, ROOM_SIDE, HEADER_AVATAR, HEADER_BUTTON, Platform.OS === "android" ? 3 : 4);
-  const narrowLauncher = !headerFits && Boolean(environmentId && threadId) && miniApps.apps.length > 0;
+  const narrowLauncher = !headerFits && Boolean(environmentId && threadId);
   const [narrowBarHeight, setNarrowBarHeight] = useState(0);
   const topInset = (onboarding ? chipsHeight : 0) + (narrowLauncher ? narrowBarHeight : 0);
   // The stack's bar stays, transparent and without a title: its back button and swipe back are
@@ -1557,6 +1565,8 @@ function RoomContent({ gutter, paneWidth }: { readonly gutter: number; readonly 
           searchOpen={searchOpen} closeSearch={() => setSearchOpen(false)}
           apps={miniApps.apps.length > 0 ? miniApps.apps : EMPTY_APPS}
           appsLoaded={miniApps.loaded}
+          appsFailed={miniApps.failed}
+          onRetryApps={miniApps.refresh}
           onOpenApp={openTool}
           appsCovered={appsOpen || !!openApp}
         />
@@ -1592,12 +1602,13 @@ function RoomContent({ gutter, paneWidth }: { readonly gutter: number; readonly 
           <GlassSurface chrome="none" style={{ borderRadius: 22 }}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={appsCopy(miniApps.unseen ? "newTools" : "title")}
+              accessibilityLabel={appsCopy(miniApps.unseen ? "newApps" : "title")}
               onPress={openAppsSheet}
               className="min-h-11 flex-row items-center gap-1.5 px-3.5 active:opacity-70"
+              style={miniApps.apps.length === 0 ? { opacity: 0.7 } : undefined}
             >
-              <SymbolView name="square.grid.2x2" size={16} tintColor={theme["--color-foreground"]} />
-              <Text className="text-sm font-medium text-foreground">{appsCopy("title")}</Text>
+              <SymbolView name="square.grid.2x2" size={16} tintColor={miniApps.apps.length > 0 ? theme["--color-foreground"] : theme["--color-foreground-muted"]} />
+              <Text className={`text-sm font-medium ${miniApps.apps.length > 0 ? "text-foreground" : "text-foreground-muted"}`}>{appsCopy("title")}</Text>
               {miniApps.unseen ? (
                 <View className="bg-primary" style={{ width: 6, height: 6, borderRadius: 3 }} />
               ) : null}
@@ -1652,6 +1663,7 @@ function RoomContent({ gutter, paneWidth }: { readonly gutter: number; readonly 
                 maxListHeight={Math.max(240, windowHeight * 0.5)}
                 onOpen={openTool}
                 onPin={(app, pinned) => miniApps.pin(app.id, pinned)}
+                onStop={(app) => miniApps.stop(app.id)}
                 onRestart={(app) => miniApps.restart(app.id)}
                 onRemove={(app) => miniApps.remove(app.id)}
                 onRetry={miniApps.refresh}
@@ -1670,6 +1682,7 @@ function RoomContent({ gutter, paneWidth }: { readonly gutter: number; readonly 
           onClose={() => setOpenAppId(null)}
           onTweak={handleTweak}
           onPin={(app, pinned) => miniApps.pin(app.id, pinned)}
+          onStop={(app) => miniApps.stop(app.id)}
           onRestart={(app) => miniApps.restart(app.id)}
           onRemove={(app) => miniApps.remove(app.id)}
         />

@@ -208,14 +208,28 @@ test('discovery, validation, app shape, and manifest repair work cleanly', async
   writeApp(appsDir, 'bad-server', { id: 'bad-server', name: 'Bad Cmd', mode: 'server', command: '' });
   writeApp(appsDir, 'bad-health', { id: 'bad-health', name: 'Bad Health', mode: 'server', command: 'node -v', healthcheck: 'no-slash' });
   writeApp(appsDir, 'bad-idle', { id: 'bad-idle', name: 'Bad Idle', mode: 'server', command: 'node -v', idleSeconds: -5 });
+  writeApp(appsDir, 'bad-startup', { id: 'bad-startup', name: 'Bad Startup', mode: 'server', command: 'node -v', startupTimeoutSeconds: 0 });
   writeApp(appsDir, 'bad-json', '{not valid json');
 
-  // Escaping app/ symlink.
+  // Valid symlinks for apps/<slug>, app/, and data/ are allowed; dangling symlinks remain errors.
   const outsideDir = path.join(dir, 'outside-code');
   mkdirSync(outsideDir, { recursive: true });
-  writeFileSync(path.join(outsideDir, 'index.html'), '<h1>escaped</h1>');
-  const escapeAppDir = writeApp(appsDir, 'bad-symlink', { id: 'bad-symlink', name: 'Escape', mode: 'static' });
-  symlinkSync(outsideDir, path.join(escapeAppDir, 'app'));
+  writeFileSync(path.join(outsideDir, 'index.html'), '<h1>linked code</h1>');
+  const outsideData = path.join(dir, 'outside-data');
+  mkdirSync(outsideData, { recursive: true });
+  writeFileSync(path.join(outsideData, 'records.json'), '{"ok":true}');
+  const linkedAppDir = writeApp(appsDir, 'linked-parts', { id: 'linked-parts', name: 'Linked Parts', mode: 'static' });
+  symlinkSync(outsideDir, path.join(linkedAppDir, 'app'));
+  symlinkSync(outsideData, path.join(linkedAppDir, 'data'));
+
+  const externalApp = path.join(dir, 'external-app');
+  mkdirSync(externalApp, { recursive: true });
+  writeFileSync(path.join(externalApp, 'rubato-app.json'), JSON.stringify({ id: 'linked-slug', name: 'Linked Slug', mode: 'static' }));
+  writeFileSync(path.join(externalApp, 'index.html'), '<h1>linked slug</h1>');
+  symlinkSync(externalApp, path.join(appsDir, 'linked-slug'));
+
+  const danglingAppDir = writeApp(appsDir, 'bad-symlink', { id: 'bad-symlink', name: 'Dangling', mode: 'static' });
+  symlinkSync(path.join(dir, 'does-not-exist'), path.join(danglingAppDir, 'app'));
 
   const { apps } = await rt.run({ action: 'list' });
   const byId = new Map(apps.map((a) => [a.id, a]));
@@ -230,6 +244,7 @@ test('discovery, validation, app shape, and manifest repair work cleanly', async
     icon: 'map-pin',
     mode: 'static',
     version: '1.2.3',
+    source: 'local',
     pinned: false,
     lastOpenedAt: null,
     permissions: ['companion.read', 'clipboard'],
@@ -238,8 +253,10 @@ test('discovery, validation, app shape, and manifest repair work cleanly', async
   assert.equal('error' in byId.get('map-app'), false);
   assert.equal(byId.get('root-static').status, 'ready');
   assert.equal(byId.get('ext-docs').status, 'ready');
+  assert.equal(byId.get('linked-parts').status, 'ready');
+  assert.equal(byId.get('linked-slug').status, 'ready');
 
-  for (const id of ['bad-mismatch', 'bad-url', 'bad-static', 'bad-server', 'bad-health', 'bad-idle', 'bad-json', 'bad-symlink']) {
+  for (const id of ['bad-mismatch', 'bad-url', 'bad-static', 'bad-server', 'bad-health', 'bad-idle', 'bad-startup', 'bad-json', 'bad-symlink']) {
     const app = byId.get(id);
     assert.ok(app, `expected ${id} in list`);
     assert.equal(app.status, 'error', `${id} should be error`);
@@ -272,6 +289,15 @@ test('discovery, validation, app shape, and manifest repair work cleanly', async
   assert.equal(urlTarget.mode, 'url');
   assert.equal(urlTarget.url, 'https://example.com/docs');
   urlTarget.release();
+
+  const linkedTarget = await rt.target('linked-parts');
+  assert.equal(linkedTarget.root, realpathSync(outsideDir));
+  assert.equal(linkedTarget.data, realpathSync(outsideData));
+  linkedTarget.release();
+
+  // Removing a symlinked app archives the symlink safely without deleting the external target.
+  assert.deepEqual(await rt.run({ action: 'remove', appId: 'linked-slug' }), { removed: true });
+  assert.equal(existsSync(path.join(externalApp, 'index.html')), true);
 
   // Invalid slug / missing app errors.
   await assert.rejects(() => rt.run({ action: 'get', appId: '../escape' }), (err) => err.status === 400);
@@ -343,6 +369,7 @@ const server = http.createServer((req, res) => {
     host: process.env.HOST,
     port: process.env.PORT,
     dataDir,
+    companionHome: process.env.RUBATO_COMPANION_HOME,
     tag: process.env.TEST_TAG || 'v1',
   }));
 });
@@ -392,6 +419,7 @@ process.on('SIGTERM', () => {
   assert.equal(info.cwd, expectedRoot);
   assert.equal(info.host, '127.0.0.1');
   assert.equal(info.dataDir, expectedData);
+  assert.equal(info.companionHome, realpathSync(home));
   assert.equal(info.tag, 'v1');
 
   const spawns = readFileSync(path.join(expectedData, 'spawns.log'), 'utf8').trim().split('\n');
@@ -498,6 +526,16 @@ test('server early exit captures stderr and stop aborts slow startup promptly', 
   const stopResult = await rt.run({ action: 'stop', appId: 'slow-boot' });
   assert.equal(stopResult.app.status, 'stopped');
   await assert.rejects(() => startPromise, (err) => err.code === 'ABORT_ERR');
+
+  // Custom startupTimeoutSeconds controls healthcheck timeout.
+  writeApp(appsDir, 'short-timeout', {
+    id: 'short-timeout',
+    name: 'Short Timeout',
+    mode: 'server',
+    command: `node -e "setInterval(() => {}, 10000)"`,
+    startupTimeoutSeconds: 0.25,
+  });
+  await assert.rejects(() => rt.run({ action: 'start', appId: 'short-timeout' }), /timed out/);
 });
 
 test('log buffer bounds lines, chars, and flushes partial chunks cleanly', () => {
