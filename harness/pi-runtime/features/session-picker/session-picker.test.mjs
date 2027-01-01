@@ -287,6 +287,64 @@ test("actual selector renders newest first, pages near the tail, searches all pa
   assert.equal(cancelled, 1);
 });
 
+test("a search entered while a catalog page is loading finds and opens an older session", async (t) => {
+  for (const offset of [0, 12]) {
+    await t.test(`pending page at offset ${offset}`, async () => {
+      const cwd = join(scratch, `search-race-project-${offset}`);
+      const dir = join(scratch, `search-race-sessions-${offset}`);
+      mkdirSync(cwd, { recursive: true });
+      const records = createSessions(dir, cwd);
+      const gate = Promise.withResolvers();
+      const calls = [];
+      let selected;
+      const loader = async (progress, page, signal) => {
+        calls.push(page.offset);
+        if (page.offset === offset) await gate.promise;
+        return SessionManager.listPage(cwd, dir, progress, page, signal);
+      };
+      const selector = new SessionSelectorComponent(loader, loader, path => { selected = path; }, () => {}, () => {}, () => {});
+      try {
+        if (offset === 12) {
+          await waitFor(() => visible(selector).includes("picker-message-035"), "initial page");
+          for (let i = 0; i < 9; i++) selector.handleInput("\x1b[B");
+        }
+        assert.ok(calls.includes(offset), "the catalog read is in flight");
+        for (const char of "deep-search-needle") selector.handleInput(char);
+        gate.resolve();
+        await waitFor(() => !selector.currentLoad, "catalog reads to finish");
+        selector.handleInput("\r");
+        assert.equal(selected, records[2].path, "Enter must open the older matching conversation");
+      } finally {
+        gate.resolve();
+        selector.disposePaging();
+      }
+    });
+  }
+});
+
+test("the named-only filter includes named conversations beyond the first page", async () => {
+  const cwd = join(scratch, "named-project");
+  const dir = join(scratch, "named-sessions");
+  mkdirSync(cwd, { recursive: true });
+  const records = createSessions(dir, cwd);
+  const old = records[2];
+  const time = new Date(Date.now() - 86_400_000);
+  writeFileSync(old.path, sessionJsonl({ ...old, cwd, timestamp: +time, name: "Release planning" }));
+  utimesSync(old.path, time, time);
+  const loader = (progress, page, signal) => SessionManager.listPage(cwd, dir, progress, page, signal);
+  let selected;
+  const selector = new SessionSelectorComponent(loader, loader, path => { selected = path; }, () => {}, () => {}, () => {});
+  try {
+    await waitFor(() => visible(selector).includes("picker-message-035"), "initial page");
+    selector.handleInput("\x0e"); // Ctrl+N: only named sessions
+    await waitFor(() => !selector.currentLoad, "named results");
+    selector.handleInput("\r");
+    assert.equal(selected, old.path);
+  } finally {
+    selector.disposePaging();
+  }
+});
+
 test("native PTY /resume searches beyond the first page and rebinds the live session", async (t) => {
   const cwd = join(scratch, "pty-project");
   const agentDir = join(scratch, "pty-agent");
