@@ -1440,6 +1440,26 @@ test("server archive prioritizes stable binaries and dependencies before changin
   assert.deepEqual(serverAsarOrder(files.reverse().map((file) => file.replaceAll("/", "\\"))), expected.map((file) => file.replaceAll("/", "\\")));
 });
 
+test("desktop npm cache tracks dependency inputs, not overlay registration hashes", async () => {
+  const warm = await readFile(path.join(REPO_ROOT, ".github/workflows/release-cache-warm.yml"), "utf8");
+  const release = await readFile(WORKFLOW_PATH, "utf8");
+  const keys = (workflow) => workflow.split("\n").map(line => line.trim())
+    .filter(line => line.startsWith("key:") && line.includes("-npm-electron-"));
+  const warmed = keys(warm);
+  const consumed = keys(release);
+  assert.equal(warmed.length, 4); // macOS + Windows, restore + save
+  assert.equal(consumed.length, 4);
+  for (const key of warmed) {
+    assert.ok(key.includes("steps.meta.outputs.t3_pin"));
+    assert.ok(!key.includes("upstream.json"));
+    for (const dep of ["harness/pi-server/package*.json", "harness/pi-runtime/package*.json",
+      "harness/companion/call-agent/package*.json", "harness/t3-integration/packaging/electron-builder.rubato.mjs"]) {
+      assert.ok(key.includes(dep), dep);
+    }
+  }
+  assert.deepEqual(consumed, warmed.map(key => key.replace("steps.meta.outputs.t3_pin", "needs.preflight.outputs.t3_pin")));
+});
+
 test("warm macOS dependencies without downloading an exact CocoaPods cache", async () => {
   const warm = await readFile(path.join(REPO_ROOT, ".github/workflows/release-cache-warm.yml"), "utf8");
   const blocks = warm.split(/^      - /m);

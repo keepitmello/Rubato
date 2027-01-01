@@ -232,7 +232,7 @@ jobs:
             ~/.npm
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+          key: ${{ runner.os }}-npm-electron-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
           restore-keys: |
             ${{ runner.os }}-npm-electron-
 
@@ -352,7 +352,7 @@ jobs:
             ~/.npm
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+          key: ${{ runner.os }}-npm-electron-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
 
       - name: Upload macOS release artifacts
         uses: actions/upload-artifact@v4
@@ -464,7 +464,7 @@ jobs:
             ~/AppData/Local/npm-cache
             ~/AppData/Local/electron/Cache
             ~/AppData/Local/electron-builder/Cache
-          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+          key: ${{ runner.os }}-npm-electron-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
           restore-keys: |
             ${{ runner.os }}-npm-electron-
 
@@ -602,7 +602,7 @@ jobs:
             ~/AppData/Local/npm-cache
             ~/AppData/Local/electron/Cache
             ~/AppData/Local/electron-builder/Cache
-          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+          key: ${{ runner.os }}-npm-electron-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
 
       - name: Sign Windows fast-patch assets
         if: ${{ !inputs.dry_run }}
