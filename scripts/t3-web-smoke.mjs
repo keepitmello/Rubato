@@ -13,6 +13,15 @@ import { fileURLToPath } from 'node:url';
 
 const ORIGIN = 'http://t3-boot.test';
 const CLIENT_SETTINGS_STORAGE_KEY = 't3code:client-settings:v1';
+export const DEFAULT_SMOKE_ROUTES = [
+  '/',
+  '/settings/providers',
+  '/settings/companion',
+  '/settings/models',
+  '/settings/memory',
+  '/settings/connections',
+  '/settings/general',
+];
 const STUB_AUTH_SESSION = JSON.stringify({
   authenticated: true,
   auth: {
@@ -141,18 +150,27 @@ function parseArgs(argv) {
     t3Dir: process.env.T3_SOURCE ? path.resolve(process.env.T3_SOURCE) : path.join(homedir(), '.rubato', 't3-source'),
     timeoutMs: 60_000,
     settleMs: 1_500,
+    routeSettleMs: 500,
+    routes: DEFAULT_SMOKE_ROUTES,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--t3' && argv[i + 1]) opts.t3Dir = path.resolve(argv[++i]);
     else if (arg === '--timeout' && argv[i + 1]) opts.timeoutMs = Number(argv[++i]);
     else if (arg === '--settle-ms' && argv[i + 1]) opts.settleMs = Number(argv[++i]);
+    else if (arg === '--route-settle-ms' && argv[i + 1]) opts.routeSettleMs = Number(argv[++i]);
+    else if (arg === '--routes' && argv[i + 1]) {
+      opts.routes = argv[++i]
+        .split(',')
+        .map((r) => r.trim())
+        .filter(Boolean);
+    }
   }
   return opts;
 }
 
 async function runCli(argv) {
-  const { t3Dir, timeoutMs, settleMs } = parseArgs(argv);
+  const { t3Dir, timeoutMs, settleMs, routeSettleMs, routes } = parseArgs(argv);
   const webDir = path.join(t3Dir, 'apps', 'web');
   const distDir = path.join(webDir, 'dist');
   const indexHtml = path.join(distDir, 'index.html');
@@ -186,8 +204,8 @@ async function runCli(argv) {
       },
     );
     const page = await context.newPage();
-    const pageErrors = [];
-    const consoleErrors = [];
+    let pageErrors = [];
+    let consoleErrors = [];
 
     page.on('pageerror', (error) => {
       pageErrors.push(error?.stack || error?.message || String(error));
@@ -226,43 +244,59 @@ async function runCli(argv) {
       return route.fulfill({ path: indexHtml });
     });
 
-    await page.goto(`${ORIGIN}/`, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
-    const settled = await page.waitForSelector('#root > :not(#boot-shell), #boot-error-reload', {
-      timeout: timeoutMs,
-    });
+    const failures = [];
+    for (let idx = 0; idx < routes.length; idx += 1) {
+      const routePath = routes[idx].startsWith('/') ? routes[idx] : `/${routes[idx]}`;
+      pageErrors = [];
+      consoleErrors = [];
 
-    const bootErrorVisible = await settled.evaluate((node) => node.id === 'boot-error-reload');
-    if (!bootErrorVisible && settleMs > 0) {
-      await page.waitForTimeout(settleMs);
+      await page.goto(`${ORIGIN}${routePath}`, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+      const settled = await page.waitForSelector('#root > :not(#boot-shell), #boot-error-reload', {
+        timeout: timeoutMs,
+      });
+
+      const bootErrorVisible = await settled.evaluate((node) => node.id === 'boot-error-reload');
+      const waitTime = idx === 0 ? settleMs : routeSettleMs;
+      if (!bootErrorVisible && waitTime > 0) {
+        await page.waitForTimeout(waitTime);
+      }
+
+      const { bodyText, rootMounted } = await page.evaluate(() => {
+        const root = document.getElementById('root');
+        const nonSplash = root ? root.querySelector(':scope > :not(#boot-shell)') : null;
+        return {
+          bodyText: document.body?.innerText || '',
+          rootMounted: Boolean(nonSplash),
+        };
+      });
+
+      const reasons = detectCrashSignals({
+        bootErrorVisible,
+        pageErrors,
+        consoleErrors,
+        bodyText,
+        rootMounted,
+      });
+      if (reasons.length > 0) {
+        failures.push({ routePath, reasons });
+      }
     }
 
-    const { bodyText, rootMounted } = await page.evaluate(() => {
-      const root = document.getElementById('root');
-      const nonSplash = root ? root.querySelector(':scope > :not(#boot-shell)') : null;
-      return {
-        bodyText: document.body?.innerText || '',
-        rootMounted: Boolean(nonSplash),
-      };
-    });
-
-    const reasons = detectCrashSignals({
-      bootErrorVisible,
-      pageErrors,
-      consoleErrors,
-      bodyText,
-      rootMounted,
-    });
-
     const elapsedSec = ((Date.now() - started) / 1000).toFixed(1);
-    if (reasons.length > 0) {
-      console.error(`\n[web-smoke] FAILED on / (${elapsedSec}s):`);
-      for (const reason of reasons) {
-        console.error(`- ${reason}`);
+    if (failures.length > 0) {
+      console.error(`\n[web-smoke] FAILED on ${failures.length}/${routes.length} route(s) (${elapsedSec}s):`);
+      for (const { routePath, reasons } of failures) {
+        console.error(`\nRoute ${routePath}:`);
+        for (const reason of reasons) {
+          console.error(`- ${reason}`);
+        }
       }
       process.exit(1);
     }
 
-    console.log(`[web-smoke] Passed: / booted and rendered cleanly without errors in ${elapsedSec}s.`);
+    console.log(
+      `[web-smoke] Passed: ${routes.length} route(s) (${routes.join(', ')}) booted and rendered cleanly in ${elapsedSec}s.`,
+    );
   } finally {
     await browser.close();
   }

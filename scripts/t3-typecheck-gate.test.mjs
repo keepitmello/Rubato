@@ -41,3 +41,16 @@ test('classifyDiagnostics blocks apps/web and overlay files while ignoring untou
     ['packages/client-runtime/src/connection/routes.ts'],
   );
 });
+
+test('classifyDiagnostics respects project strictPrefixes for server vs desktop projects', () => {
+  const diagnostics = parseTypeScriptDiagnostics([
+    "apps/server/src/workflows/WorkflowStore.ts(1197,13): error TS2769: No overload matches this call.",
+    "packages/provider-pi/src/server/adapter.ts(2724,66): error TS2448: Block-scoped variable 'state' used before its declaration.",
+  ].join('\n'));
+
+  const owned = new Set(['packages/provider-pi/src/server/adapter.ts']);
+  const { blocking, ignoredUpstream } = classifyDiagnostics(diagnostics, owned, []);
+
+  assert.deepEqual(blocking.map((d) => d.file), ['packages/provider-pi/src/server/adapter.ts']);
+  assert.deepEqual(ignoredUpstream.map((d) => d.file), ['apps/server/src/workflows/WorkflowStore.ts']);
+});
