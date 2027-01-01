@@ -120,6 +120,37 @@ it("pauses hidden room deliveries behind media or activity until the overlay clo
   expect(latest.current?.getSnapshot()?.asOf).toBe(300);
 });
 
+it("does not acknowledge a reply first rendered behind the room records or artwork sheet", async () => {
+  vi.useFakeTimers();
+  state.post.mockImplementation(async (_env, _route, action) => action === "panel" ? { leads: [], finished: [] } :
+    action === "presentations" ? { ...snapshot, presentations: [] } : { proposals: [] });
+  const items = roomItems([{
+    role: "assistant", id: "reply", text: "Ready", createdAt: new Date(200).toISOString(), streaming: false,
+  }], [], 250);
+  function Room({ covered, arrived }: { covered: boolean; arrived: boolean }) {
+    const { reading } = useRoomSources(env, "friend", true, covered);
+    return <RoomReadReceipt environmentId={env} companionId="friend" state={reading}
+      active covered={covered} items={arrived ? items : []} />;
+  }
+  const render = (covered: boolean, arrived: boolean) =>
+    act(async () => root.render(<Room covered={covered} arrived={arrived} />));
+  const receipts = () => state.post.mock.calls.filter(([, , action]) => action === "markRead");
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+  await render(false, false); // The delivery cursor arrives before the thread's message.
+  await render(true, false);
+  await render(true, true); // The feed catches up underneath the open sheet.
+  await tick();
+  expect(receipts()).toHaveLength(0);
+  await render(false, true);
+  await tick();
+  expect(receipts()).toHaveLength(1);
+  expect(receipts()[0]?.[3]).toEqual({ companionId: "friend", at: snapshot.asOf });
+  await render(true, true);
+  await render(false, true);
+  await tick();
+  expect(receipts()).toHaveLength(1); // Reopening the same sheet and cursor adds no receipt.
+});
+
 it("keeps arrivals unread until the full-screen proposal review closes", async () => {
   vi.useFakeTimers();
   let asOf = 201;
@@ -130,7 +161,7 @@ it("keeps arrivals unread until the full-screen proposal review closes", async (
       role: "assistant", id: String(asOf), text: "Ready", createdAt: new Date(asOf - 1).toISOString(), streaming: false,
     }], [], 500);
     return <RoomReadReceipt environmentId={env} companionId="segno" state={reading}
-      active proposalReviewOpen={reviewing} items={items} />;
+      active covered={reviewing} items={items} />;
   }
   const render = (reviewing: boolean) => act(async () => root.render(<Room reviewing={reviewing} />));
   const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
