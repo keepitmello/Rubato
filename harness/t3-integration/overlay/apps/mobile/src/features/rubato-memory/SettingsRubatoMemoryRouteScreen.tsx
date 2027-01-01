@@ -200,18 +200,16 @@ export function SettingsRubatoMemoryRouteScreen() {
     }
   }, [environmentId, projectTitlesByRoot, lang, copy.loadFailed]);
 
-  // Refreshing project labels must not dismiss a memory someone is editing.
+  // A project-label refresh changes the list, not this computer's editor or full-text search.
   useEffect(() => {
     setSelectedItem(null);
-  }, [environmentId]);
-
-  useEffect(() => {
     setLoaded(null);
     setLoadError(null);
     setDeletedKeys([]);
     resetRemoteSearch({ rerun: false });
-    if (environmentId) void load();
-  }, [environmentId, load, resetRemoteSearch]);
+  }, [environmentId, resetRemoteSearch]);
+
+  useEffect(() => { void load(); }, [load]);
 
   // Server search (debounced while typing, immediate after mutations) when query has >= 2 chars.
   useEffect(() => {
