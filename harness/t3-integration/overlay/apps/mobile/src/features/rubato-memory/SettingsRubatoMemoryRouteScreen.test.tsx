@@ -23,8 +23,8 @@ vi.mock("gt-react-native", () => ({ useLocale: () => "en" }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("react-native", () => ({
   StyleSheet: { hairlineWidth: 1 }, Pressable: "button", View: ({ children }: { children: ReactNode }) => children,
-  FlatList: ({ data, renderItem, ListHeaderComponent }: { data: {key: string}[]; renderItem: (entry: unknown) => ReactNode; ListHeaderComponent?: ReactNode }) =>
-    createElement("div", null, ListHeaderComponent, data.map((item, index) => createElement("div", { key: item.key }, renderItem({ item, index })))),
+  FlatList: ({ data, renderItem, ListHeaderComponent, ListEmptyComponent }: { data: {key: string}[]; renderItem: (entry: unknown) => ReactNode; ListHeaderComponent?: ReactNode; ListEmptyComponent?: ReactNode }) =>
+    createElement("div", null, ListHeaderComponent, data.length === 0 ? ListEmptyComponent : null, data.map((item, index) => createElement("div", { key: item.key }, renderItem({ item, index })))),
 }));
 vi.mock("../settings/components/SettingsEnvironmentFilterHeader", () => ({ useSettingsEnvironmentMenu: () => ({}) }));
 vi.mock("../settings/components/SettingsScreen", () => ({ SettingsScreen: ({ children }: { children: ReactNode }) => children }));
@@ -40,8 +40,8 @@ vi.mock("../../components/ui/Button", () => ({ Button: ({ label, onPress }: { la
 vi.mock("../../components/ui/RowPressable", () => ({ RowPressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => createElement("button", { onClick: onPress }, children) }));
 vi.mock("../../components/ui/Dialog", () => ({ confirm: vi.fn() }));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-vi.mock("../../components/ui/Notice", () => ({ Notice: () => null }));
-vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
+vi.mock("../../components/ui/Notice", () => ({ Notice: ({ message }: { message: string }) => message }));
+vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: ({ title }: { title: string }) => title }));
 vi.mock("../../components/ui/RefreshControl", () => ({ RefreshControl: () => null }));
 vi.mock("../../components/ui/SearchField", () => ({
   SearchField: ({ value, onChangeText }: { value: string; onChangeText: (text: string) => void }) =>
@@ -124,6 +124,50 @@ it.each(["pending", "visible"] as const)("keeps a %s full-text match when projec
     expect(host.textContent).not.toContain("A cobalt detail in the body");
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
     expect(state.search).toHaveBeenLastCalledWith("PC", "cobalt", expect.anything());
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["cobalt", "note"])("distinguishes a failed full-text search for %s from no matches and retries it", async (query) => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  state.environmentId = "Mac";
+  state.search.mockReset().mockRejectedValueOnce(new Error("The Mac did not answer in time."))
+    .mockResolvedValueOnce({ results: [{ store: "user.shared", path: "note.md", preview: "The recovered body match" }] });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(createElement(SettingsRubatoMemoryRouteScreen)); });
+    await act(async () => {
+      const input = host.querySelector("input")!;
+      input.value = query;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(host.textContent).not.toContain("No matching memories");
+    expect(host.textContent).toContain("Could not search memory contents");
+    if (query === "note") expect(host.textContent).toContain("Note");
+    const retry = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Retry");
+    expect(retry).toBeDefined();
+    await act(async () => { retry!.click(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(state.search).toHaveBeenCalledTimes(2);
+    expect(state.search).toHaveBeenLastCalledWith("Mac", query, expect.anything());
+    expect(host.textContent).toContain("The recovered body match");
+    expect(host.textContent).not.toContain("Could not search memory contents");
+
+    state.search.mockResolvedValueOnce({ results: [] });
+    await act(async () => {
+      const input = host.querySelector("input")!;
+      input.value = "unknown";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(host.textContent).toContain("No matching memories");
+    expect(host.textContent).not.toContain("Could not search memory contents");
   } finally {
     act(() => root.unmount());
     vi.useRealTimers();
