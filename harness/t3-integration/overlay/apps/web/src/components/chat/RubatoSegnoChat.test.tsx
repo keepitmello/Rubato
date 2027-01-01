@@ -12,6 +12,7 @@ import { RoomPanelContext } from "./RubatoRoomProgress";
 const api = vi.hoisted(() => ({
   presentations: vi.fn<() => Promise<RoomDelivery>>(),
   presentation: vi.fn(),
+  roomProposals: vi.fn(),
   choose: vi.fn(),
   markRead: vi.fn(async () => ({})),
   thread: vi.fn(),
@@ -73,6 +74,7 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.useFakeTimers();
+  api.roomProposals.mockResolvedValue({ proposals: [] });
   Element.prototype.scrollTo = vi.fn() as unknown as typeof Element.prototype.scrollTo;
   host = document.createElement("div");
   document.body.append(host);
@@ -433,6 +435,32 @@ it("marks only a foreground visit at the bottom without showing an unread divide
   expect(host.querySelector("[data-rubato-room-unread]")).toBeNull();
   expect(api.choose).not.toHaveBeenCalled();
   expect(host.querySelector("[data-rubato-room-progress]")).toBeNull();
+});
+
+it("does not mark a new room reply read behind the proposal review dialog", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const reply = entry("r1", "assistant", 6, "New reply");
+  const at = new Date(2026, 10, 2, 9, 6).getTime();
+  api.presentations.mockResolvedValue({ ...snapshot, presentations: [], asOf: at - 1, unreadCount: 0 });
+  api.roomProposals.mockResolvedValue({ proposals: [{ id: "p1", kind: "piece", status: "open",
+    label: "Change", piece: "soul", before: "Old", after: "New", createdAt: 1 }] });
+  await act(async () => root.render(liveRoom));
+  const scroller = host.querySelector<HTMLElement>("[data-rubato-segno-scroller]")!;
+  scrollTo(scroller, 1500);
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-rubato-proposal]")!.click());
+
+  api.presentations.mockResolvedValue({ ...snapshot, presentations: [], lastReadAt: at - 1, asOf: at, unreadCount: 1 });
+  await act(async () => root.render(<RubatoSegnoChat entries={[...entries, reply]} working={false}
+    cwd={undefined} bottomInset={80} threadId="segno-thread" environmentId={env} />));
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
+  const dialog = document.querySelector<HTMLElement>("[data-rubato-proposal-modal]")!;
+  expect(dialog).not.toBeNull();
+  expect(api.markRead).not.toHaveBeenCalledWith(env, "segno", at);
+
+  await act(async () => dialog.querySelector<HTMLButtonElement>("header button")!.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
+  expect(document.querySelector("[data-rubato-proposal-modal]")).toBeNull();
+  expect(api.markRead).toHaveBeenCalledWith(env, "segno", at);
 });
 
 it("updates one compact card, opens an isolated document, and sends only a confirmed native choice", async () => {
