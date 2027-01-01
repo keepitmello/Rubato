@@ -92,3 +92,26 @@ it("moves the attendance highlight with the selected history period", async () =
   await screen.getByRole("button", { name: "Next period" }).click();
   await expect.poll(boundary).toEqual(["0.22", "1"]);
 });
+
+it("lets the user retry the same history period after its summary fails", async () => {
+  const month = (startDay: string, endDay: string) => ({
+    ...stats, firstDay: "2026-10-01",
+    periods: { ...stats.periods, month: { ...period, days: 30, startDay, endDay } },
+  });
+  let previousRequests = 0;
+  using summary = vi.spyOn(rubatoStats, "summary").mockImplementation(async (_env, offsets) => {
+    if (!offsets?.monthOffset) return month("2026-11-29", "2026-12-28");
+    if (++previousRequests === 1) throw new Error("Statistics service unavailable");
+    return month("2026-10-30", "2026-11-28");
+  });
+  await using screen = await render(<RubatoStatsPanel />);
+  await screen.getByText("30d", { exact: true }).click();
+  const stepper = () => screen.container.querySelector("[data-rubato-period-stepper]")?.textContent;
+  await expect.poll(stepper).toContain("Nov 29");
+  await screen.getByRole("button", { name: "Previous period" }).click();
+  await expect.poll(() => screen.container.querySelector('[role="alert"]')?.textContent ?? "").toContain("Statistics service unavailable");
+  await screen.getByText("Retry", { exact: true }).click();
+  await expect.poll(stepper).toContain("Oct 30");
+  expect(summary.mock.calls.map(([, offsets]) => offsets?.monthOffset).filter(Boolean)).toEqual([1, 1]);
+  expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+});

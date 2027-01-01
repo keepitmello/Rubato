@@ -147,7 +147,11 @@ function useStats(offsets: { readonly weekOffset: number; readonly monthOffset: 
     const timer = setTimeout(() => setTick((value) => value + 1), delay);
     return () => clearTimeout(timer);
   }, [answer]);
-  return { answer, error };
+  const retry = () => {
+    setError(null);
+    setTick((value) => value + 1);
+  };
+  return { answer, error, retry };
 }
 
 function useKnownModels(): KnownModel[] {
@@ -1320,7 +1324,7 @@ export function RubatoStatsPanel() {
       return next;
     });
   }, []);
-  const { answer, error } = useStats({ weekOffset: offsets.week, monthOffset: offsets.month });
+  const { answer, error, retry } = useStats({ weekOffset: offsets.week, monthOffset: offsets.month });
   const known = useKnownModels();
   const [mode, setMode] = useState<RhythmMode>("day");
   const [group, setGroup] = useState<EpisodeGroup | "All">("All");
@@ -1403,8 +1407,13 @@ export function RubatoStatsPanel() {
           </div>
         </div>
 
-        {error && !stats ? <p className="mt-10 text-sm text-destructive-foreground">{error}</p> : null}
-        {answer?.status === "scanning" || (!answer && !error) ? <Scanning progress={answer?.status === "scanning" ? answer.progress : null} /> : null}
+        {error ? (
+          <div role="alert" className="mt-4 flex items-center gap-2 text-sm text-destructive-foreground">
+            {error}
+            <Button size="sm" variant="outline" onClick={retry}>Retry</Button>
+          </div>
+        ) : null}
+        {!error && (answer?.status === "scanning" || !answer) ? <Scanning progress={answer?.status === "scanning" ? answer.progress : null} /> : null}
 
         {stats && !stats.firstDay ? <NoHistory /> : null}
 
