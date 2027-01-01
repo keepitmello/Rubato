@@ -66,7 +66,24 @@ vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
-vi.mock("react-native-svg", () => ({ default: "svg", Path: "path" }));
+vi.mock("expo-image", () => ({
+  Image: ({
+    source,
+    onError,
+  }: {
+    source?: { uri?: string };
+    onError?: () => void;
+  }) => <img data-expo-image="" src={source?.uri} alt="" onError={onError} />,
+}));
+vi.mock("react-native-svg", () => ({
+  default: "svg",
+  Path: "path",
+  Defs: "defs",
+  LinearGradient: "lineargradient",
+  RadialGradient: "radialgradient",
+  Rect: "rect",
+  Stop: "stop",
+}));
 vi.mock("react-native-webview", async () => {
   const React = await import("react");
   return {
@@ -85,7 +102,10 @@ vi.mock("react-native", () => {
         return s.os;
       },
     },
-    StyleSheet: { hairlineWidth: 0.5 },
+    StyleSheet: {
+      hairlineWidth: 0.5,
+      absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+    },
     Alert: { alert: s.alert },
     Linking: { openURL: s.link },
     Share: { share: s.share },
@@ -521,4 +541,83 @@ it("keeps dock membership separate from legacy pins and confirms removal", async
   expect(onRemove).not.toHaveBeenCalled();
   await act(async () => s.alert.mock.calls.at(-1)![2][1].onPress());
   expect(onRemove).toHaveBeenCalledWith(pinned);
+});
+
+it("renders custom app icons and Room wallpapers (companion asset, gradient, and fallback) on mobile", async () => {
+  const withIcon: CompanionApp = {
+    ...pinned,
+    iconUrl: "/rubato/companion-apps/segno/_icon/notes?v=7",
+  };
+  await act(async () =>
+    root.render(
+      <AppLaunchCard app={withIcon} baseUrl="http://127.0.0.1:3773" onOpen={vi.fn()} />,
+    ),
+  );
+  const cardImg = host.querySelector<HTMLImageElement>("img[data-expo-image]");
+  expect(cardImg?.src).toBe("http://127.0.0.1:3773/rubato/companion-apps/segno/_icon/notes?v=7");
+  await act(async () => {
+    cardImg!.dispatchEvent(new Event("error"));
+  });
+  expect(host.querySelector("img[data-expo-image]")).toBeNull();
+  expect(host.querySelector("svg")).toBeTruthy();
+
+  const makeShell = (wallpaper?: string | null) => ({
+    apps: [withIcon, recent],
+    layout: {
+      dock: [withIcon.id],
+      items: [
+        { kind: "app" as const, id: "app-notes", appId: withIcon.id, x: 0, y: 0, w: 2, h: 2 },
+        { kind: "widget" as const, id: "w-notes", appId: withIcon.id, x: 2, y: 0, w: 4, h: 2 },
+      ],
+      shellAppId: null,
+      defaultView: "room" as const,
+      ...(wallpaper ? { wallpaper } : {}),
+      canUndo: Boolean(wallpaper),
+    },
+    loaded: true,
+    failed: false,
+    baseUrl: "http://127.0.0.1:3773",
+    companionId: "segno",
+    refresh: vi.fn(),
+    change: vi.fn(async () => {}),
+    pin: vi.fn(async () => {}),
+    stop: vi.fn(async () => {}),
+    restart: vi.fn(async () => {}),
+    remove: vi.fn(async () => {}),
+  });
+
+  await act(async () =>
+    root.render(
+      <RoomAppsGrid
+        Dock={({ children }) => <div>{children}</div>}
+        shell={makeShell("assets/bg.webp")}
+        onOpen={vi.fn()}
+        onChat={vi.fn()}
+        top={80}
+      />,
+    ),
+  );
+  const imgs = [...host.querySelectorAll<HTMLImageElement>("img[data-expo-image]")].map(
+    (el) => el.src,
+  );
+  expect(imgs).toContain(
+    "http://127.0.0.1:3773/rubato/companion-apps/segno/_asset?path=assets%2Fbg.webp",
+  );
+  expect(
+    imgs.filter((u) => u === "http://127.0.0.1:3773/rubato/companion-apps/segno/_icon/notes?v=7")
+      .length,
+  ).toBe(3);
+
+  await act(async () =>
+    root.render(
+      <RoomAppsGrid
+        Dock={({ children }) => <div>{children}</div>}
+        shell={makeShell("linear-gradient(135deg, #102030, #304050)")}
+        onOpen={vi.fn()}
+        onChat={vi.fn()}
+        top={80}
+      />,
+    ),
+  );
+  expect(host.querySelector("lineargradient")).toBeTruthy();
 });

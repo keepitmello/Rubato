@@ -526,6 +526,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
   );
   const tools = useMemo(
     () => ({
+      ...(environmentId ? { environmentId } : {}),
       apps: shell.apps,
       failed: shell.failed,
       refresh: shell.refresh,
@@ -533,7 +534,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
       openById,
       active: inRoom,
     }),
-    [shell.apps, shell.failed, shell.refresh, openApp, openById, inRoom],
+    [environmentId, shell.apps, shell.failed, shell.refresh, openApp, openById, inRoom],
   );
   const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
   const attachRoot = useCallback((node: HTMLDivElement | null) => {
@@ -706,7 +707,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
               {t("undo")}
             </MenuItem>
           )}
-          {shell.layout?.shellAppId && (
+          {(shell.layout?.shellAppId || shell.layout?.wallpaper || shell.layout?.customCss) && (
             <MenuItem
               data-room-reset=""
               disabled={shell.busy}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -270,6 +270,68 @@ test('local apps have ungated host stores (read/write/list/delete/base64/colon/s
   assert.equal((await ghost('room.undo', {})).defaultView, 'chat');
   assert.equal((await ghost('tabs.list', {})).defaultTab, 'chat');
   assert.equal((await ghost('tabs.set', { defaultTab: 'apps' })).defaultTab, 'apps');
+});
+
+test('companion _asset wallpaper route, _icon route with landsInside guards, and room.set wallpaper/customCss', async t => {
+  const { post, home, root, dir } = await setup(t, { icon: 'assets/pin.svg' });
+  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const svgBody = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>';
+  await mkdir(path.join(home, 'assets'), { recursive: true });
+  await writeFile(path.join(home, 'wallpaper.png'), pngBytes);
+  await writeFile(path.join(home, 'assets', 'bg.webp'), Buffer.from('RIFF....WEBP'));
+  await writeFile(path.join(home, 'assets', 'pattern.svg'), svgBody);
+  await writeFile(path.join(home, 'settings.json'), '{"secret":true}');
+  await mkdir(path.join(root, 'app', 'assets'), { recursive: true });
+  await writeFile(path.join(root, 'app', 'assets', 'pin.svg'), svgBody);
+
+  const outside = path.join(dir, 'outside.png');
+  await writeFile(outside, pngBytes);
+  await symlink(outside, path.join(home, 'escaped.png'));
+
+  // list exposes iconUrl for custom SVG icon
+  const listed = await post('list', { appId: undefined });
+  assert.match(listed.apps[0].iconUrl, /^\/rubato\/companion-apps\/segno\/_icon\/places\?v=\d+$/);
+
+  // _icon serves custom app icon cleanly without needing an app-session ticket, and sandboxes SVG
+  const iconRes = await get(listed.apps[0].iconUrl);
+  assert.equal(iconRes.status, 200);
+  assert.equal(iconRes.headers.get('content-type'), 'image/svg+xml');
+  assert.equal(iconRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(iconRes.headers.get('content-security-policy'), 'sandbox');
+  assert.equal(await iconRes.text(), svgBody);
+  assert.equal((await get('/rubato/companion-apps/segno/_icon/missing')).status, 404);
+
+  // _asset serves safe companion-home images and blocks traversal, symlinks outside home, and non-image secrets
+  const wpPng = await get('/rubato/companion-apps/segno/_asset?path=wallpaper.png');
+  assert.equal(wpPng.status, 200);
+  assert.equal(wpPng.headers.get('content-type'), 'image/png');
+  assert.equal(wpPng.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(Buffer.from(await wpPng.arrayBuffer()), pngBytes);
+
+  const wpWebp = await get('/rubato/companion-apps/segno/_asset?path=assets/bg.webp');
+  assert.equal(wpWebp.status, 200);
+  assert.equal(wpWebp.headers.get('content-type'), 'image/webp');
+
+  const wpSvg = await get('/rubato/companion-apps/segno/_asset?path=assets/pattern.svg');
+  assert.equal(wpSvg.status, 200);
+  assert.equal(wpSvg.headers.get('content-security-policy'), 'sandbox');
+
+  assert.equal((await get('/rubato/companion-apps/segno/_asset?path=../outside.png')).status, 400);
+  assert.equal((await get('/rubato/companion-apps/segno/_asset?path=escaped.png')).status, 403);
+  assert.equal((await get('/rubato/companion-apps/segno/_asset?path=settings.json')).status, 403);
+  assert.equal((await get('/rubato/companion-apps/segno/_asset?path=missing.png')).status, 404);
+
+  // Host SDK room.set forwards wallpaper & customCss and room.undo restores
+  const host = async (method, params) => (await post('host', { method, params })).result;
+  const styled = await host('room.set', {
+    wallpaper: 'assets/bg.webp',
+    customCss: '.room-dock { gap: 24px; }',
+  });
+  assert.equal(styled.wallpaper, 'assets/bg.webp');
+  assert.equal(styled.customCss, '.room-dock { gap: 24px; }');
+  const undone = await host('room.undo', {});
+  assert.equal('wallpaper' in undone, false);
+  assert.equal('customCss' in undone, false);
 });
 
 test('proxy forwards upstream auth/cookies/CSP/redirects while stripping only Rubato gateway credentials and resolving file URLs', async t => {

@@ -4,14 +4,28 @@ import { readdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { landsInside, segnoPaths, writeFileAtomic } from '../../../companion/home.mjs';
+import { listCompanions } from '../../../companion/registry.mjs';
 import { runtimeFor, staticFile } from '../../../companion/apps/runtime.mjs';
 import { createScheduleService } from '../schedule/service.mjs';
 
 const prefix = '/rubato/companion-apps/';
 const sessions = new Map();
+const companionHomes = new Map();
 const sessionMs = 12 * 60 * 60_000;
 const ROOT_ESCAPE_PREFIX = '__rubato_root__/';
 const GATEWAY_COOKIES = /^(?:rubato_app|rubato_session|t3[_-](?:session|auth))$/i;
+const ASSET_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'svg', 'ico']);
+
+function resolveCompanionHome(companionId, env = process.env) {
+  if (typeof companionId !== 'string' || !/^[\w-]+$/.test(companionId)) return null;
+  if (companionHomes.has(companionId)) return companionHomes.get(companionId);
+  try {
+    const found = listCompanions(env).find(c => c.id === companionId);
+    if (found?.home) return found.home;
+  } catch {}
+  if (companionId === 'segno') return segnoPaths(env).home;
+  return null;
+}
 
 function issue(scope, home, ticket = false) {
   const key = randomBytes(24).toString('base64url');
@@ -62,22 +76,23 @@ async function host(env, app, { method, params = {} }, send, options = {}) {
     throw new Error(`Permission not granted: ${method}`);
   const { home, memory } = segnoPaths(env);
   const id = env.RUBATO_COMPANION_ID || 'segno';
+  companionHomes.set(id, home);
   if (method === 'message') {
     if (typeof params.text !== 'string' || !params.text.trim()) throw new Error('Missing message');
     await send(`[Companion app: ${app.id}]\n${params.text}`);
     return true;
   }
   if (method === 'apps.list') {
-    return runtimeFor(home).run({ action: 'list' });
+    return runtimeFor(home).run({ action: 'list', companionId: id });
   }
   if (method === 'apps.url') {
     const targetId = typeof params.appId === 'string' ? params.appId.trim() : '';
     if (!targetId) throw new Error('Expected appId');
     const runtime = runtimeFor(home);
-    const { app: targetApp, manifest } = await runtime.run({ action: 'get', appId: targetId });
+    const { app: targetApp, manifest } = await runtime.run({ action: 'get', appId: targetId, companionId: id });
     if (!manifest) throw new Error(targetApp.error || `App "${targetId}" is invalid`);
     const readyApp = manifest.mode === 'server'
-      ? (await runtime.run({ action: 'start', appId: targetId })).app
+      ? (await runtime.run({ action: 'start', appId: targetId, companionId: id })).app
       : targetApp;
     const scope = `${prefix}${id}/${targetId}/`;
     const ticketPath = `${scope}?__rubato_ticket=${issue(scope, home, true)}`;
@@ -85,17 +100,20 @@ async function host(env, app, { method, params = {} }, send, options = {}) {
     return { app: readyApp, path: ticketPath, url };
   }
   if (method === 'room.get') {
-    const { room } = await runtimeFor(home).run({ action: 'list' });
+    const { room } = await runtimeFor(home).run({ action: 'list', companionId: id });
     return room;
   }
   if (method === 'room.set') {
     const input = params && typeof params === 'object' ? params : {};
     const { room } = await runtimeFor(home).run({
       action: 'set_room',
+      companionId: id,
       ...('dock' in input ? { dock: input.dock } : {}),
       ...('items' in input ? { items: input.items } : {}),
       ...('shellAppId' in input ? { shellAppId: input.shellAppId } : {}),
       ...('defaultView' in input ? { defaultView: input.defaultView } : {}),
+      ...('wallpaper' in input ? { wallpaper: input.wallpaper } : {}),
+      ...('customCss' in input ? { customCss: input.customCss } : {}),
     });
     return room;
   }
@@ -103,6 +121,7 @@ async function host(env, app, { method, params = {} }, send, options = {}) {
     const input = params && typeof params === 'object' ? params : {};
     const { room } = await runtimeFor(home).run({
       action: 'undo_shell',
+      companionId: id,
       ...('reset' in input ? { reset: input.reset } : {}),
     });
     return room;
@@ -210,10 +229,12 @@ async function host(env, app, { method, params = {} }, send, options = {}) {
 
 export async function manageApps(env, input, send, options = {}) {
   const { home } = segnoPaths(env);
+  const id = env.RUBATO_COMPANION_ID || 'segno';
+  companionHomes.set(id, home);
   const runtime = runtimeFor(home);
   const { action, appId } = input;
   if (action === 'host' || action === 'launch') {
-    const { app, manifest } = await runtime.run({ action: 'get', appId });
+    const { app, manifest } = await runtime.run({ action: 'get', appId, companionId: id });
     if (!manifest) throw new Error(app.error);
     if (action === 'host') return { result: await host(env, { ...app, source: manifest.source }, input, send, options) };
     const { launchApp } = await import('../../../companion/apps/launch.mjs');
@@ -228,9 +249,9 @@ export async function manageApps(env, input, send, options = {}) {
     });
     return { app, ...delivery };
   }
-  const result = await runtime.run(input);
+  const result = await runtime.run({ ...input, companionId: id });
   if (action === 'remove' || action === 'open') {
-    const scope = `${prefix}${env.RUBATO_COMPANION_ID || 'segno'}/${appId}/`;
+    const scope = `${prefix}${id}/${appId}/`;
     if (action === 'remove') {
       for (const [key, entry] of sessions) if (entry.scope === scope && entry.home === home) sessions.delete(key);
     } else {
@@ -294,6 +315,61 @@ async function serveStatic(request, target, relative) {
   }
   const headers = { ...staticHeaders, 'content-length': String(size), 'content-type': contentType };
   return new Response(request.method === 'HEAD' ? null : Readable.toWeb(createReadStream(file)), { headers });
+}
+
+async function streamImageFile(request, file) {
+  const ext = path.extname(file).slice(1).toLowerCase();
+  if (!ASSET_IMAGE_EXTS.has(ext)) return new Response('Unsupported image type', { status: 403 });
+  let info;
+  try { info = await stat(file); } catch { return new Response('Not found', { status: 404 }); }
+  if (!info.isFile()) return new Response('Not found', { status: 404 });
+  const headers = {
+    'content-type': types[ext] ?? 'application/octet-stream',
+    'content-length': String(info.size),
+    'cache-control': 'private, no-cache',
+    'x-content-type-options': 'nosniff',
+    ...(ext === 'svg' ? { 'content-security-policy': 'sandbox' } : {}),
+  };
+  return new Response(request.method === 'HEAD' ? null : Readable.toWeb(createReadStream(file)), { headers });
+}
+
+async function serveCompanionAsset(request, companionId, rawPath, env) {
+  if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405 });
+  const home = resolveCompanionHome(companionId, env);
+  if (!home) return new Response('Companion not found', { status: 404 });
+  let rel;
+  try { rel = validateRelativePath(rawPath); } catch { return new Response('Invalid asset path', { status: 400 }); }
+  const segs = rel.split(/[\\/]/).filter(seg => seg && seg !== '.');
+  if (!segs.length) return new Response('Invalid asset path', { status: 400 });
+  if (segs.some(seg => seg === '..' || seg.startsWith('.'))) return new Response('Forbidden asset path', { status: 403 });
+  const top = segs[0].toLowerCase();
+  if (top === 'messenger' || top === 'capabilities') return new Response('Forbidden asset path', { status: 403 });
+  if (top === 'apps' && segs[2]?.toLowerCase() === 'data') return new Response('Forbidden asset path', { status: 403 });
+  const ext = path.extname(segs.at(-1)).slice(1).toLowerCase();
+  if (!ASSET_IMAGE_EXTS.has(ext)) return new Response('Unsupported asset type', { status: 403 });
+  const candidate = path.resolve(home, ...segs);
+  if (!landsInside(home, candidate)) return new Response('Asset path escapes companion home', { status: 403 });
+  let realFile;
+  try { realFile = realpathSync(candidate); } catch { return new Response('Asset not found', { status: 404 }); }
+  if (!landsInside(home, realFile)) return new Response('Asset path escapes companion home', { status: 403 });
+  return streamImageFile(request, realFile);
+}
+
+async function serveAppIcon(request, companionId, appId, env) {
+  if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405 });
+  const home = resolveCompanionHome(companionId, env);
+  if (!home) return new Response('Companion not found', { status: 404 });
+  let resolved;
+  try {
+    resolved = runtimeFor(home).iconFile(appId);
+  } catch (error) {
+    const status = typeof error?.status === 'number' ? error.status : 404;
+    return new Response(error instanceof Error ? error.message : 'Icon not found', { status });
+  }
+  if (!landsInside(resolved.baseDir, resolved.file)) {
+    return new Response('Icon path escapes app directory', { status: 403 });
+  }
+  return streamImageFile(request, resolved.file);
 }
 
 // Strip only Rubato's own gateway credentials (rubato_app/desktop cookies, DPoP, x-rubato-*)
@@ -378,12 +454,16 @@ async function forward(request, upstream, mount, base, baseDir, release) {
 
 // The one-use ticket comes from the authenticated management route. Both a scoped cookie
 // and a path token keep app traffic working across desktop iframes and mobile WebViews.
-export async function serveApp(request) {
+export async function serveApp(request, env = process.env) {
   const url = new URL(request.url);
   if (url.pathname === `${prefix}_sdk.js`) return new Response(await readFile(new URL('./app-sdk.js', import.meta.url)),
     { headers: { 'content-type': 'text/javascript', 'access-control-allow-origin': '*' } });
   if (url.pathname === `${prefix}_kit.css`) return new Response(await readFile(new URL('./app-kit.css', import.meta.url)),
     { headers: { 'content-type': 'text/css; charset=utf-8', 'access-control-allow-origin': '*', 'cache-control': 'no-cache' } });
+  const assetMatch = /^\/rubato\/companion-apps\/([\w-]+)\/_asset$/.exec(url.pathname);
+  if (assetMatch) return serveCompanionAsset(request, assetMatch[1], url.searchParams.get('path'), env);
+  const iconMatch = /^\/rubato\/companion-apps\/([\w-]+)\/_icon\/([\w-]+)$/.exec(url.pathname);
+  if (iconMatch) return serveAppIcon(request, iconMatch[1], iconMatch[2], env);
   const match = /^\/rubato\/companion-apps\/([\w-]+)\/([\w-]+)\/(?:~([\w-]+)\/)?(.*)$/.exec(url.pathname);
   if (!match) return new Response(null, { status: 404 });
   const [, id, appId, token, relative] = match;

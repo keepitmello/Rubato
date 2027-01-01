@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { CompanionApp } from "@t3tools/shared/rubatoCompanionApps";
+import {
+  parseRoomWallpaper,
+  scopeRoomCss,
+  type CompanionApp,
+  type CompanionRoomState,
+} from "@t3tools/shared/rubatoCompanionApps";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -21,10 +26,10 @@ vi.mock("./RubatoCompanionFace", () => ({
   focusRoomComposer: mocks.focusRoomComposer,
 }));
 
-import { arrange, focusApp, widgetFootprint } from "./RoomDesktop";
+import { arrange, focusApp, RoomDesktop, widgetFootprint } from "./RoomDesktop";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { setUiLanguage } from "../../rubatoI18n";
-import { AppLaunchCard, AppRunner, RoomApps, starterRoom } from "./RubatoCompanionApps";
+import { AppLaunchCard, AppRunner, AppTile, RoomApps, starterRoom } from "./RubatoCompanionApps";
 
 const env = EnvironmentId.make("local");
 const threadId = ThreadId.make("segno-thread");
@@ -330,4 +335,109 @@ it("suggests asymmetric widgets on wide boards without overwriting saved sizes",
   ]);
   expect(widgetFootprint(0, 2).w).toBe(2);
   expect(arrange([{ ...widgets[0]!, w: 3 }], 8)[0]?.w).toBe(3);
+});
+
+it("renders custom app icon images with SVG fallback on error, and renders Room wallpaper + scoped customCss", async () => {
+  expect(parseRoomWallpaper("assets/bg.webp")).toEqual({ kind: "asset", path: "assets/bg.webp" });
+  expect(parseRoomWallpaper("https://cdn.example.com/wall.png")).toEqual({
+    kind: "url",
+    url: "https://cdn.example.com/wall.png",
+  });
+  expect(parseRoomWallpaper("linear-gradient(135deg, #102030, #304050)")?.kind).toBe("css");
+  expect(parseRoomWallpaper("../secret.png")).toBeNull();
+  expect(parseRoomWallpaper("javascript:alert(1)")).toBeNull();
+  expect(scopeRoomCss(".room-dock { gap: 24px; }")).toBe(
+    "@scope ([data-rubato-apps-canvas]) {\n.room-dock { gap: 24px; }\n}",
+  );
+
+  const customIconApp: CompanionApp = {
+    id: "garden",
+    name: "정원",
+    version: "1",
+    description: "커스텀 아이콘 앱",
+    icon: "sprout",
+    iconUrl: "/rubato/companion-apps/segno/_icon/garden?v=1",
+    mode: "static",
+    permissions: [],
+    pinned: true,
+    lastOpenedAt: null,
+    status: "ready",
+  };
+
+  // AppTile renders crisp full-bleed <img> for iconUrl and falls back to vector SVG on error.
+  await act(async () => {
+    root.render(
+      <RoomApps.Provider
+        value={{ environmentId: env, apps: [customIconApp], open: vi.fn(), active: true }}
+      >
+        <AppTile app={customIconApp} />
+      </RoomApps.Provider>,
+    );
+  });
+  const img = host.querySelector<HTMLImageElement>("img.room-tile-img");
+  expect(img?.src).toBe("http://127.0.0.1:3773/rubato/companion-apps/segno/_icon/garden?v=1");
+  expect(host.querySelector(".room-tile svg")).toBeNull();
+  await act(async () => {
+    img!.dispatchEvent(new Event("error"));
+  });
+  expect(host.querySelector("img.room-tile-img")).toBeNull();
+  expect(host.querySelector(".room-tile svg")).toBeTruthy();
+
+  // RoomDesktop renders wallpaper image, CSS gradient wallpaper, and scoped customCss; clears on reset.
+  const baseLayout: CompanionRoomState = {
+    dock: ["garden"],
+    items: [{ id: "app-garden", kind: "app", appId: "garden", x: 0, y: 0, w: 2, h: 2 }],
+    shellAppId: null,
+    defaultView: "room",
+    wallpaper: "assets/bg.webp",
+    customCss: ".room-dock { bottom: 32px; }",
+    canUndo: true,
+  };
+  const makeShell = (layout: CompanionRoomState) => ({
+    apps: [customIconApp],
+    layout,
+    failed: false,
+    busy: false,
+    error: false,
+    refresh: vi.fn(),
+    change: vi.fn(async () => true),
+    save: vi.fn(async () => true),
+  });
+  const renderDesktop = async (layout: CompanionRoomState) => {
+    await act(async () => {
+      root.render(
+        <RoomApps.Provider
+          value={{ environmentId: env, apps: [customIconApp], open: vi.fn(), active: true }}
+        >
+          <RoomDesktop
+            room={{ environmentId: env, companionId: "segno" }}
+            shell={makeShell(layout)}
+            windows={[]}
+            setWindows={vi.fn()}
+            threadId={threadId}
+            chat={vi.fn()}
+            open={vi.fn(() => true)}
+          />
+        </RoomApps.Provider>,
+      );
+    });
+  };
+  await renderDesktop(baseLayout);
+  const wpImg = host.querySelector<HTMLImageElement>('[data-rubato-room-wallpaper="image"]');
+  expect(wpImg?.src).toBe(
+    "http://127.0.0.1:3773/rubato/companion-apps/segno/_asset?path=assets%2Fbg.webp",
+  );
+  const styleEl = host.querySelector<HTMLStyleElement>("style[data-rubato-room-custom-css]");
+  expect(styleEl?.textContent).toContain("@scope ([data-rubato-apps-canvas])");
+  expect(styleEl?.textContent).toContain(".room-dock { bottom: 32px; }");
+  expect(host.querySelectorAll("img.room-tile-img").length).toBeGreaterThanOrEqual(2);
+
+  // CSS gradient wallpaper renders CSS layer; clearing customCss unmounts the <style> tag.
+  await renderDesktop({
+    ...baseLayout,
+    wallpaper: "linear-gradient(135deg, #102030, #304050)",
+    customCss: null,
+  });
+  expect(host.querySelector('[data-rubato-room-wallpaper="css"]')).toBeTruthy();
+  expect(host.querySelector("style[data-rubato-room-custom-css]")).toBeNull();
 });

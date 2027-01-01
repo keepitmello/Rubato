@@ -823,3 +823,102 @@ test('room OS state: auto-seed dock & grid, set_room validation/persistence, bou
   assert.equal(diskAfterRemove.room.history.some((h) => h.shellAppId === 'my-shell'), false);
   assert.equal(diskAfterRemove.room.history.some((h) => h.dock?.includes('my-shell')), false);
 });
+
+test('room wallpaper, customCss (64 KB bound, undo/reset), and custom app icon detection', async (t) => {
+  const { dir, home, appsDir } = makeHome(t);
+  const outsideIcon = path.join(dir, 'outside-secret.png');
+  writeFileSync(outsideIcon, 'NOT_ALLOWED');
+
+  // 1. manifest.icon relative image path inside app/
+  writeApp(appsDir, 'manifest-icon', { id: 'manifest-icon', name: 'Manifest Icon', icon: 'assets/logo.svg', mode: 'static' }, {
+    'index.html': '<h1>Hi</h1>',
+    'assets/logo.svg': '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+  });
+  // 2. default icon.png in app root
+  writeApp(appsDir, 'root-icon', { id: 'root-icon', name: 'Root Icon', icon: 'map', mode: 'static' }, {
+    'index.html': '<h1>Root</h1>',
+  });
+  writeFileSync(path.join(appsDir, 'root-icon', 'icon.png'), Buffer.from([137, 80, 78, 71]));
+  // 3. default icon.webp in app/
+  writeApp(appsDir, 'nested-icon', { id: 'nested-icon', name: 'Nested Icon', mode: 'static' }, {
+    'index.html': '<h1>Nested</h1>',
+    'icon.webp': Buffer.from('RIFF....WEBP'),
+  });
+  // 4. symlink escape icon must be rejected
+  writeApp(appsDir, 'escape-icon', { id: 'escape-icon', name: 'Escape Icon', icon: '../outside-secret.png', mode: 'static' }, {
+    'index.html': '<h1>Escape</h1>',
+  });
+  symlinkSync(outsideIcon, path.join(appsDir, 'escape-icon', 'icon.png'));
+
+  const rt = runtimeFor(home);
+  const listed = await rt.run({ action: 'list', companionId: 'garden' });
+  const byId = new Map(listed.apps.map((a) => [a.id, a]));
+  assert.match(byId.get('manifest-icon').iconUrl, /^\/rubato\/companion-apps\/garden\/_icon\/manifest-icon\?v=\d+$/);
+  assert.match(byId.get('root-icon').iconUrl, /^\/rubato\/companion-apps\/garden\/_icon\/root-icon\?v=\d+$/);
+  assert.match(byId.get('nested-icon').iconUrl, /^\/rubato\/companion-apps\/garden\/_icon\/nested-icon\?v=\d+$/);
+  assert.equal('iconUrl' in byId.get('escape-icon'), false);
+  assert.ok(rt.iconFile('manifest-icon').file.endsWith(path.join('assets', 'logo.svg')));
+  assert.ok(rt.iconFile('root-icon').file.endsWith('icon.png'));
+  assert.ok(rt.iconFile('nested-icon').file.endsWith('icon.webp'));
+  assert.throws(() => rt.iconFile('escape-icon'), (err) => err.status === 404);
+
+  // Wallpaper & customCss validation
+  await assert.rejects(() => rt.run({ action: 'set_room', wallpaper: '../secret.png' }), (err) => err.status === 400);
+  await assert.rejects(() => rt.run({ action: 'set_room', wallpaper: 'javascript:alert(1)' }), (err) => err.status === 400);
+  await assert.rejects(() => rt.run({ action: 'set_room', wallpaper: 'linear-gradient(red, blue); background: url(x)' }), (err) => err.status === 400);
+  await assert.rejects(() => rt.run({ action: 'set_room', customCss: 'a'.repeat(64 * 1024 + 1) }), (err) => err.status === 400);
+  await assert.rejects(() => rt.run({ action: 'set_room', customCss: '.x {} </style><script>1</script>' }), (err) => err.status === 400);
+
+  // Valid wallpaper forms + customCss persist and participate in undo snapshots
+  const w1 = await rt.run({
+    action: 'set_room',
+    wallpaper: 'assets/bg.webp',
+    customCss: '.room-dock { border-radius: 999px; }',
+  });
+  assert.equal(w1.room.wallpaper, 'assets/bg.webp');
+  assert.equal(w1.room.customCss, '.room-dock { border-radius: 999px; }');
+  assert.equal(w1.room.canUndo, true);
+
+  const w2 = await rt.run({
+    action: 'set_room',
+    wallpaper: 'linear-gradient(135deg, #102030, #304050)',
+    customCss: '.room-tile { border-radius: 50%; }',
+  });
+  assert.equal(w2.room.wallpaper, 'linear-gradient(135deg, #102030, #304050)');
+  assert.equal(w2.room.customCss, '.room-tile { border-radius: 50%; }');
+
+  // Persist across runtime restart
+  await rt.dispose();
+  const rt2 = runtimeFor(home);
+  const reloaded = await rt2.run({ action: 'list' });
+  assert.equal(reloaded.room.wallpaper, 'linear-gradient(135deg, #102030, #304050)');
+  assert.equal(reloaded.room.customCss, '.room-tile { border-radius: 50%; }');
+
+  // Undo pops back to w1, then back to default
+  const u1 = await rt2.run({ action: 'undo_shell' });
+  assert.equal(u1.room.wallpaper, 'assets/bg.webp');
+  assert.equal(u1.room.customCss, '.room-dock { border-radius: 999px; }');
+
+  const u2 = await rt2.run({ action: 'undo_shell' });
+  assert.equal('wallpaper' in u2.room, false);
+  assert.equal('customCss' in u2.room, false);
+  assert.equal(u2.room.canUndo, false);
+
+  // https:// wallpaper + reset: true clears wallpaper, customCss, and shellAppId directly
+  await rt2.run({
+    action: 'set_room',
+    wallpaper: 'https://images.example.com/room.jpg',
+    customCss: '.room-grid { gap: 32px; }',
+    shellAppId: 'root-icon',
+  });
+  const afterReset = await rt2.run({ action: 'undo_shell', reset: true });
+  assert.equal(afterReset.room.shellAppId, null);
+  assert.equal('wallpaper' in afterReset.room, false);
+  assert.equal('customCss' in afterReset.room, false);
+
+  // Explicit null resets wallpaper and customCss
+  await rt2.run({ action: 'set_room', wallpaper: '#1a2b3c', customCss: '.room-dock { bottom: 32px; }' });
+  const cleared = await rt2.run({ action: 'set_room', wallpaper: null, customCss: null });
+  assert.equal('wallpaper' in cleared.room, false);
+  assert.equal('customCss' in cleared.room, false);
+});

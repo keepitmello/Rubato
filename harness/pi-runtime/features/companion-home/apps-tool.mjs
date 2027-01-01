@@ -10,9 +10,13 @@ export const COMPANION_APP_ACTIONS = Object.freeze([
 ]);
 const ROUTE = "/rubato/companion/apps";
 const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const MAX_CUSTOM_CSS_BYTES = 64 * 1024;
 
 function appRequest(params, env) {
-  const { action, companionId, appId, pinned, tail, tabs, defaultTab, dock, items, shellAppId, defaultView, reset } = params ?? {};
+  const {
+    action, companionId, appId, pinned, tail, tabs, defaultTab,
+    dock, items, shellAppId, defaultView, wallpaper, customCss, reset,
+  } = params ?? {};
   if (!COMPANION_APP_ACTIONS.includes(action)) throw new Error("Select a valid companion_apps action.");
   const scoped = env.RUBATO_PI_ROLE === "companion" ? env.RUBATO_COMPANION_ID || DEFAULT_COMPANION_ID : null;
   if (scoped && companionId !== undefined && companionId !== scoped)
@@ -34,9 +38,14 @@ function appRequest(params, env) {
       throw new Error("set_tabs defaultTab must be a non-empty tab id string or null.");
   }
   let normalizedShellAppId = shellAppId;
+  let normalizedWallpaper = wallpaper;
+  let normalizedCustomCss = customCss;
   if (action === "set_room") {
-    if (dock === undefined && items === undefined && shellAppId === undefined && defaultView === undefined)
-      throw new Error("set_room requires at least one of dock, items, shellAppId, or defaultView.");
+    if (
+      dock === undefined && items === undefined && shellAppId === undefined &&
+      defaultView === undefined && wallpaper === undefined && customCss === undefined
+    )
+      throw new Error("set_room requires at least one of dock, items, shellAppId, defaultView, wallpaper, or customCss.");
     if (dock !== undefined && dock !== null && !Array.isArray(dock))
       throw new Error("set_room dock must be an array of app slugs or null.");
     if (items !== undefined && items !== null && !Array.isArray(items))
@@ -46,6 +55,14 @@ function appRequest(params, env) {
       throw new Error("set_room shellAppId must be a valid app slug or null.");
     if (defaultView !== undefined && defaultView !== null && defaultView !== "chat" && defaultView !== "room")
       throw new Error('set_room defaultView must be "chat", "room", or null.');
+    if (wallpaper === "") normalizedWallpaper = null;
+    if (normalizedWallpaper !== undefined && normalizedWallpaper !== null && typeof normalizedWallpaper !== "string")
+      throw new Error("set_room wallpaper must be a string or null.");
+    if (customCss === "") normalizedCustomCss = null;
+    if (normalizedCustomCss !== undefined && normalizedCustomCss !== null && typeof normalizedCustomCss !== "string")
+      throw new Error("set_room customCss must be a string or null.");
+    if (typeof normalizedCustomCss === "string" && Buffer.byteLength(normalizedCustomCss, "utf8") > MAX_CUSTOM_CSS_BYTES)
+      throw new Error("set_room customCss exceeds 64 KB limit.");
   }
   if (action === "undo_shell" && reset !== undefined && typeof reset !== "boolean")
     throw new Error("undo_shell reset must be a boolean.");
@@ -61,6 +78,8 @@ function appRequest(params, env) {
     ...(action === "set_room" && items !== undefined && { items }),
     ...(action === "set_room" && normalizedShellAppId !== undefined && { shellAppId: normalizedShellAppId }),
     ...(action === "set_room" && defaultView !== undefined && { defaultView }),
+    ...(action === "set_room" && normalizedWallpaper !== undefined && { wallpaper: normalizedWallpaper }),
+    ...(action === "set_room" && normalizedCustomCss !== undefined && { customCss: normalizedCustomCss }),
     ...(action === "undo_shell" && reset !== undefined && { reset }),
   };
 }
@@ -72,10 +91,10 @@ export function createCompanionAppsTool({ env = process.env } = {}) {
     exposure: "direct",
     description:
       "Inspect and manage a companion's local mini-apps and Room OS space through the running Rubato desktop server. " +
-      "Use list to find app IDs along with current room state (dock, grid items, shellAppId, defaultView, canUndo); get reads one app, validate checks its on-disk manifest, and logs reads recent server output. " +
+      "Use list to find app IDs along with custom iconUrl and current room state (dock, grid items, shellAppId, defaultView, wallpaper, customCss, canUndo); get reads one app, validate checks its on-disk manifest, and logs reads recent server output. " +
       "Open prepares the app's launch URL; start, stop, and restart control its server. Pin updates launcher ordering, remove archives an app and prunes it from the dock, grid, shell, and tabs. " +
-      "Use set_room to arrange the Room dock, place app icons or live widget tiles on the Room grid, set defaultView ('chat' or 'room'), or mount a custom OS shell via shellAppId (saving a rollback snapshot). " +
-      "Use undo_shell to roll back the last Room/shell snapshot (or pass reset: true to restore the default starter OS immediately). " +
+      "Use set_room to arrange the Room dock, place app icons or live widget tiles on the Room grid, set defaultView ('chat' or 'room'), set a custom wallpaper (relative companion-home image path, CSS gradient/color, or https:// URL), apply scoped desktop customCss (up to 64 KB), or mount a custom OS shell via shellAppId (saving a rollback snapshot). " +
+      "Use undo_shell to roll back the last Room/shell snapshot (or pass reset: true to clear shellAppId, wallpaper, and customCss back to the default starter OS). " +
       "Launch sends a standalone Open card to the person in the named companion's current Rubato room; it does not open the app on their device. " +
       "The result is the server's JSON receipt or an error with the reason.",
     parameters: {
@@ -119,9 +138,19 @@ export function createCompanionAppsTool({ env = process.env } = {}) {
           enum: ["chat", "room"],
           description: 'For set_room: default landing view ("chat" or "room").',
         },
+        wallpaper: {
+          type: "string",
+          description:
+            'For set_room: Room wallpaper (relative companion-home image path such as "wallpaper.png" or "assets/bg.webp", CSS gradient/color string, or "https://..." URL; empty string resets to the default theme surface).',
+        },
+        customCss: {
+          type: "string",
+          description:
+            "For set_room: scoped CSS override (up to 64 KB) applied to the desktop Room OS canvas (e.g. .room-dock, .room-tile, .room-grid, CSS variables); empty string clears it.",
+        },
         reset: {
           type: "boolean",
-          description: "Optional for undo_shell: true resets shellAppId directly to null (default starter OS); omit or false pops the previous Room snapshot.",
+          description: "Optional for undo_shell: true clears shellAppId, wallpaper, and customCss directly back to the default starter OS; omit or false pops the previous Room snapshot.",
         },
         tabs: {
           type: "array",

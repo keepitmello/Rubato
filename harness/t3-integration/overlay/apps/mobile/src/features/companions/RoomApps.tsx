@@ -5,6 +5,8 @@ import { MenuView, type MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   appVector,
+  parseRoomWallpaper,
+  roomWallpaperAssetPath,
   type CompanionApp,
   type CompanionAppOpenParams,
   type CompanionAppRequest,
@@ -13,7 +15,8 @@ import {
   type CompanionAppsListResult,
   type CompanionRoomState,
 } from "@t3tools/shared/rubatoCompanionApps";
-import Svg, { Path } from "react-native-svg";
+import { Image } from "expo-image";
+import Svg, { Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from "react-native-svg";
 import * as Clipboard from "expo-clipboard";
 
 import { useLocale } from "gt-react-native";
@@ -155,17 +158,57 @@ function errorMessage(cause: unknown): string {
   return "Request failed";
 }
 
+export function resolveMobileAssetUrl(
+  baseUrl: string | null | undefined,
+  urlOrPath: string | null | undefined,
+): string | undefined {
+  if (!urlOrPath) return undefined;
+  if (/^https?:\/\//i.test(urlOrPath)) return urlOrPath;
+  if (!baseUrl) return undefined;
+  return `${baseUrl.replace(/\/+$/, "")}${urlOrPath.startsWith("/") ? urlOrPath : `/${urlOrPath}`}`;
+}
+
 function AppIcon({
   icon,
+  iconUrl,
   size = 18,
   tile = false,
+  boxSize,
+  borderRadius,
 }: {
   readonly icon?: string;
+  readonly iconUrl?: string | undefined;
   readonly size?: number;
   readonly tile?: boolean;
+  readonly boxSize?: number;
+  readonly borderRadius?: number;
 }) {
+  const [failedUri, setFailedUri] = useState<string>();
   const { path, tone } = appVector(icon);
   const theme = useUniwindTheme();
+  if (iconUrl && failedUri !== iconUrl) {
+    const dim = boxSize ?? size;
+    const radius = borderRadius ?? Math.round(dim * 0.26);
+    return (
+      <View
+        className="overflow-hidden border-border bg-card"
+        style={{
+          width: dim,
+          height: dim,
+          borderRadius: radius,
+          borderWidth: tile ? 0 : StyleSheet.hairlineWidth,
+        }}
+      >
+        <Image
+          source={{ uri: iconUrl }}
+          contentFit="cover"
+          style={{ width: dim, height: dim }}
+          accessibilityIgnoresInvertColors
+          onError={() => setFailedUri(iconUrl)}
+        />
+      </View>
+    );
+  }
   const stroke =
     !tile || tone % 3 === 2
       ? theme["--color-primary-text"]
@@ -184,6 +227,91 @@ function AppIcon({
       />
     </Svg>
   );
+}
+
+function RoomWallpaperLayer({
+  wallpaper,
+  baseUrl,
+  companionId,
+}: {
+  readonly wallpaper: string | null | undefined;
+  readonly baseUrl: string | null;
+  readonly companionId: string;
+}) {
+  const [failedUri, setFailedUri] = useState<string>();
+  const parsed = parseRoomWallpaper(wallpaper);
+  if (!parsed) return null;
+  if (parsed.kind === "asset" || parsed.kind === "url") {
+    const uri =
+      parsed.kind === "asset"
+        ? resolveMobileAssetUrl(baseUrl, roomWallpaperAssetPath(companionId, parsed.path))
+        : parsed.url;
+    if (!uri || failedUri === uri) return null;
+    return (
+      <Image
+        source={{ uri }}
+        contentFit="cover"
+        style={StyleSheet.absoluteFill}
+        accessibilityIgnoresInvertColors
+        onError={() => setFailedUri(uri)}
+      />
+    );
+  }
+  if (parsed.nativeGradient) {
+    const { kind, angleDeg, stops } = parsed.nativeGradient;
+    const rad = ((angleDeg - 90) * Math.PI) / 180;
+    const dx = Math.cos(rad) * 0.5;
+    const dy = Math.sin(rad) * 0.5;
+    const x1 = `${Math.round((0.5 - dx) * 100)}%`;
+    const y1 = `${Math.round((0.5 - dy) * 100)}%`;
+    const x2 = `${Math.round((0.5 + dx) * 100)}%`;
+    const y2 = `${Math.round((0.5 + dy) * 100)}%`;
+    return (
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 100 100">
+          <Defs>
+            {kind === "linear" ? (
+              <LinearGradient id="rubato-room-wp" x1={x1} y1={y1} x2={x2} y2={y2}>
+                {stops.map((stop, idx) => (
+                  <Stop
+                    key={idx}
+                    offset={
+                      stop.offset ??
+                      `${Math.round((idx / Math.max(1, stops.length - 1)) * 100)}%`
+                    }
+                    stopColor={stop.color}
+                  />
+                ))}
+              </LinearGradient>
+            ) : (
+              <RadialGradient id="rubato-room-wp" cx="50%" cy="50%" r="70%">
+                {stops.map((stop, idx) => (
+                  <Stop
+                    key={idx}
+                    offset={
+                      stop.offset ??
+                      `${Math.round((idx / Math.max(1, stops.length - 1)) * 100)}%`
+                    }
+                    stopColor={stop.color}
+                  />
+                ))}
+              </RadialGradient>
+            )}
+          </Defs>
+          <Rect x="0" y="0" width="100" height="100" fill="url(#rubato-room-wp)" />
+        </Svg>
+      </View>
+    );
+  }
+  if (parsed.nativeColor) {
+    return (
+      <View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, { backgroundColor: parsed.nativeColor }]}
+      />
+    );
+  }
+  return null;
 }
 
 export function safeExternalUrl(raw: unknown): string | null {
@@ -287,6 +415,7 @@ export function useRoomApps(
   const [layout, setLayout] = useState<CompanionRoomState>();
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [baseUrl, setBaseUrl] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const generation = useRef(0);
   const key = environmentId ? `${environmentId}:${companionId}` : null;
@@ -297,7 +426,21 @@ export function useRoomApps(
     setLayout(undefined);
     setLoaded(false);
     setFailed(false);
+    setBaseUrl(null);
   }, [key]);
+
+  useEffect(() => {
+    if (!visible || !environmentId) return;
+    const controller = new AbortController();
+    void awaitPrepared(environmentId, 5_000, controller.signal)
+      .then((prepared) => {
+        if (!controller.signal.aborted && prepared?.httpBaseUrl) {
+          setBaseUrl(prepared.httpBaseUrl.replace(/\/+$/, ""));
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [environmentId, visible, revision]);
 
   useEffect(() => {
     if (!visible || !environmentId) return;
@@ -390,7 +533,20 @@ export function useRoomApps(
     },
     [environmentId, companionId, refresh],
   );
-  return { apps, layout, loaded, failed, refresh, change, pin, stop, restart, remove };
+  return {
+    apps,
+    layout,
+    loaded,
+    failed,
+    baseUrl,
+    companionId,
+    refresh,
+    change,
+    pin,
+    stop,
+    restart,
+    remove,
+  };
 }
 
 export function AppLaunchCard({
@@ -399,12 +555,14 @@ export function AppLaunchCard({
   loaded,
   failed,
   onRetry,
+  baseUrl,
 }: {
   readonly app: CompanionApp | undefined;
   readonly loaded?: boolean;
   readonly failed?: boolean;
   readonly onRetry?: () => void;
   readonly onOpen: (appId: string) => void;
+  readonly baseUrl?: string | null;
 }) {
   const t = useAppsCopy();
   if (!app) {
@@ -436,6 +594,7 @@ export function AppLaunchCard({
         ? "text-primary-text"
         : "text-foreground-muted";
   const sub = app.description?.trim() || t(status);
+  const iconUri = resolveMobileAssetUrl(baseUrl, app.iconUrl);
   return (
     <Pressable
       accessibilityRole="button"
@@ -444,7 +603,7 @@ export function AppLaunchCard({
       className="min-h-11 flex-row items-center gap-3 self-start rounded-2xl border-border bg-card px-4 py-3 active:opacity-75"
       style={{ maxWidth: "88%", borderWidth: StyleSheet.hairlineWidth }}
     >
-      <AppIcon icon={app.icon} size={24} />
+      <AppIcon icon={app.icon} iconUrl={iconUri} size={24} boxSize={36} borderRadius={10} />
       <View className="min-w-0 shrink">
         <Text className="font-semibold text-foreground" numberOfLines={2}>
           {app.name}
@@ -496,6 +655,9 @@ export function RoomAppsGrid({
   const cell = Math.max(68, (width - 24) / Math.max(3, Math.floor((width - 24) / 88)));
   function icon(app: CompanionApp, small = false) {
     const tone = ["bg-primary", "bg-foreground", "bg-grouped-card"][appVector(app.icon).tone % 3];
+    const side = small ? 44 : 56;
+    const radius = small ? 13 : 16;
+    const iconUri = resolveMobileAssetUrl(shell.baseUrl, app.iconUrl);
     return (
       <Pressable
         accessibilityRole="button"
@@ -505,15 +667,22 @@ export function RoomAppsGrid({
         onPress={() => onOpen(app.id)}
       >
         <View
-          className={`items-center justify-center border-border ${tone}`}
+          className={`items-center justify-center overflow-hidden border-border ${iconUri ? "bg-card" : tone}`}
           style={{
-            width: small ? 44 : 56,
-            height: small ? 44 : 56,
-            borderRadius: small ? 13 : 16,
+            width: side,
+            height: side,
+            borderRadius: radius,
             borderWidth: StyleSheet.hairlineWidth,
           }}
         >
-          <AppIcon tile icon={app.icon} size={small ? 24 : 30} />
+          <AppIcon
+            tile
+            icon={app.icon}
+            iconUrl={iconUri}
+            size={small ? 24 : 30}
+            boxSize={side}
+            borderRadius={radius}
+          />
         </View>
         {running(app) && <View className="size-1 rounded-full bg-primary" />}
         {!small && (
@@ -526,6 +695,11 @@ export function RoomAppsGrid({
   }
   return (
     <View className="flex-1 bg-screen" onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      <RoomWallpaperLayer
+        wallpaper={layout?.wallpaper}
+        baseUrl={shell.baseUrl}
+        companionId={shell.companionId}
+      />
       <ScrollView
         contentContainerStyle={{
           paddingTop: top + 12,
@@ -569,7 +743,13 @@ export function RoomAppsGrid({
                       borderColor: theme["--color-border-subtle"],
                     }}
                   >
-                    <AppIcon icon={app.icon} size={26} />
+                    <AppIcon
+                      icon={app.icon}
+                      iconUrl={resolveMobileAssetUrl(shell.baseUrl, app.iconUrl)}
+                      size={26}
+                      boxSize={36}
+                      borderRadius={10}
+                    />
                     <Text className="font-semibold text-foreground">{i.title || app.name}</Text>
                     <Text className="text-sm text-foreground-muted" numberOfLines={3}>
                       {app.description || t(app.status)}

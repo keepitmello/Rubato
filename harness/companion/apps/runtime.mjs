@@ -18,6 +18,13 @@ const DEFAULT_APPS_TAB = Object.freeze({ id: 'apps', kind: 'apps', label: 'Mini 
 const ROOM_ITEM_KINDS = new Set(['app', 'widget']);
 const ROOM_VIEWS = new Set(['chat', 'room']);
 const ROOM_HISTORY_LIMIT = 10;
+const ROOM_WALLPAPER_MAX_LEN = 2048;
+const ROOM_CUSTOM_CSS_MAX_BYTES = 64 * 1024;
+const ICON_EXT_RE = /\.(?:png|webp|jpe?g|svg|gif|avif|ico)$/i;
+const DEFAULT_ICON_FILES = ['icon.png', 'icon.webp', 'icon.jpg', 'icon.svg'];
+const WALLPAPER_GRADIENT_RE = /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
+const WALLPAPER_COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color|color-mix)\([^;{}]+\)|var\(--[\w-]+(?:\s*,[^;{}]+)?\)|transparent|currentcolor|[a-z]{3,24})$/i;
+const UNSAFE_WALLPAPER_CSS_RE = /[;{}]|url\s*\(|@import|<\/style/i;
 const DEFAULT_ROOM_GRID_COLS = 12;
 const DEFAULT_ROOM_ITEM_SIZE = 2;
 const CTRL_RE = /[\u0000-\u001f\u007f]/;
@@ -97,10 +104,57 @@ export function staticFile(root, decodedRelativePath) {
   return resolved;
 }
 
+function resolveIconCandidate(baseDir, relPath) {
+  if (!relPath || typeof relPath !== 'string' || relPath.includes('\0') || CTRL_RE.test(relPath)) return null;
+  if (DRIVE_RE.test(relPath) || relPath.startsWith('/') || relPath.startsWith('\\')) return null;
+  const parts = [];
+  for (const seg of relPath.split(/[\\/]/)) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..' || DRIVE_RE.test(seg)) return null;
+    parts.push(seg);
+  }
+  if (!parts.length) return null;
+  const first = parts[0].toLowerCase();
+  if (first === 'data' || first === MANIFEST) return null;
+  const candidate = path.resolve(baseDir, ...parts);
+  if (!staysInside(baseDir, candidate)) return null;
+  const resolved = real(candidate);
+  if (!resolved || !isInsideRealDir(baseDir, resolved)) return null;
+  const resolvedFirst = path.relative(baseDir, resolved).split(path.sep)[0].toLowerCase();
+  if (resolvedFirst === 'data' || resolvedFirst === MANIFEST) return null;
+  let st;
+  try { st = statSync(resolved); } catch { return null; }
+  if (!st.isFile() || !ICON_EXT_RE.test(resolved)) return null;
+  return { file: resolved, baseDir, mtimeMs: Math.trunc(st.mtimeMs) };
+}
+
+function findAppIcon(realApp, root, manifestIcon) {
+  const trimmed = typeof manifestIcon === 'string' ? manifestIcon.trim() : '';
+  if (trimmed && !/^https?:\/\//i.test(trimmed) && ICON_EXT_RE.test(trimmed)) {
+    const fromApp = resolveIconCandidate(realApp, trimmed);
+    if (fromApp) return fromApp;
+    if (root !== realApp) {
+      const fromRoot = resolveIconCandidate(root, trimmed);
+      if (fromRoot) return fromRoot;
+    }
+  }
+  for (const name of DEFAULT_ICON_FILES) {
+    const fromApp = resolveIconCandidate(realApp, name);
+    if (fromApp) return fromApp;
+  }
+  if (root !== realApp) {
+    for (const name of DEFAULT_ICON_FILES) {
+      const fromRoot = resolveIconCandidate(root, name);
+      if (fromRoot) return fromRoot;
+    }
+  }
+  return null;
+}
+
 function loadApp(appsDir, slug) {
   const appDir = path.join(appsDir, slug);
   const meta = { id: slug, name: slug, description: '', icon: '', mode: 'static', version: '0.0.0', permissions: [] };
-  const bad = (error, root = appDir) => ({ ok: false, error, meta, paths: { appDir, root, data: path.join(appDir, 'data') } });
+  const bad = (error, root = appDir) => ({ ok: false, error, meta, paths: { appDir, root, data: path.join(appDir, 'data'), icon: null } });
   if (!validSlug(slug)) return bad(`Invalid app folder slug "${slug}"`);
   const realApps = real(appsDir), realApp = real(appDir);
   if (!realApps || !realApp || !statSync(realApp).isDirectory()) {
@@ -138,7 +192,8 @@ function loadApp(appsDir, slug) {
     data = rd;
   } catch (e) { if (e?.code !== 'ENOENT') return bad(`Invalid data/ directory: ${e.message}`); }
 
-  const paths = { appDir: realApp, root, data };
+  const icon = findAppIcon(realApp, root, meta.icon);
+  const paths = { appDir: realApp, root, data, icon };
   const err = (msg) => ({ ok: false, error: msg, meta, paths });
   if (typeof raw.id !== 'string' || raw.id.trim() !== slug) return err(`Manifest id "${raw.id ?? ''}" must match folder slug "${slug}"`);
   if (typeof raw.name !== 'string' || !raw.name.trim() || CTRL_RE.test(raw.name)) return err('Field "name" must be a non-empty string');
@@ -310,6 +365,61 @@ function normalizeRoomItems(rawItems, { lenient = false } = {}) {
   return items;
 }
 
+function normalizeRoomWallpaper(raw, { lenient = false } = {}) {
+  if (raw === undefined || raw === null) return null;
+  const reject = (msg) => {
+    if (lenient) return null;
+    throw fail(msg, 400, 'ERR_INVALID_ROOM');
+  };
+  if (typeof raw !== 'string') return reject('wallpaper must be a string or null');
+  const value = raw.trim();
+  if (!value) return null;
+  if (value.length > ROOM_WALLPAPER_MAX_LEN || CTRL_RE.test(value)) {
+    return reject('wallpaper is invalid or too long');
+  }
+  if (/^https:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol === 'https:' && parsed.hostname) return parsed.toString();
+    } catch {}
+    return reject('wallpaper URL must be a valid https:// URL');
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) {
+    return reject('wallpaper must be a relative image path, CSS gradient/color, or https:// URL');
+  }
+  if (WALLPAPER_GRADIENT_RE.test(value)) {
+    if (UNSAFE_WALLPAPER_CSS_RE.test(value)) return reject('wallpaper gradient contains unsafe CSS');
+    return value;
+  }
+  if (WALLPAPER_COLOR_RE.test(value) && !ICON_EXT_RE.test(value)) {
+    if (UNSAFE_WALLPAPER_CSS_RE.test(value)) return reject('wallpaper color contains unsafe CSS');
+    return value;
+  }
+  if (value.startsWith('/') || value.startsWith('\\') || DRIVE_RE.test(value) || /(^|[\\/])\.\.([\\/]|$)/.test(value)) {
+    return reject('wallpaper path must be a relative image path inside companion home');
+  }
+  const normalized = value.replace(/^(?:\.\/)+/, '').replace(/\\/g, '/');
+  if (!normalized || !ICON_EXT_RE.test(normalized)) {
+    return reject('wallpaper must be an image path, CSS gradient/color, or https:// URL');
+  }
+  return normalized;
+}
+
+function normalizeRoomCustomCss(raw, { lenient = false } = {}) {
+  if (raw === undefined || raw === null) return null;
+  const reject = (msg) => {
+    if (lenient) return null;
+    throw fail(msg, 400, 'ERR_INVALID_ROOM');
+  };
+  if (typeof raw !== 'string') return reject('customCss must be a string or null');
+  if (raw.includes('\0') || /<\/style/i.test(raw)) return reject('customCss contains forbidden sequence');
+  if (!raw.trim()) return null;
+  if (Buffer.byteLength(raw, 'utf8') > ROOM_CUSTOM_CSS_MAX_BYTES) {
+    return reject(`customCss exceeds ${ROOM_CUSTOM_CSS_MAX_BYTES} byte limit`);
+  }
+  return raw;
+}
+
 function normalizeRoomSnapshot(raw, { lenient = false } = {}) {
   const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const dock = obj.dock !== undefined && obj.dock !== null ? normalizeRoomDock(obj.dock, { lenient }) : undefined;
@@ -324,16 +434,24 @@ function normalizeRoomSnapshot(raw, { lenient = false } = {}) {
     if (ROOM_VIEWS.has(obj.defaultView)) defaultView = obj.defaultView;
     else if (!lenient) throw fail('defaultView must be "chat" or "room"', 400, 'ERR_INVALID_ROOM');
   }
+  const wallpaper = obj.wallpaper !== undefined && obj.wallpaper !== null
+    ? normalizeRoomWallpaper(obj.wallpaper, { lenient })
+    : null;
+  const customCss = obj.customCss !== undefined && obj.customCss !== null
+    ? normalizeRoomCustomCss(obj.customCss, { lenient })
+    : null;
   return {
     ...(dock !== undefined ? { dock } : {}),
     ...(items !== undefined ? { items } : {}),
     shellAppId,
     defaultView,
+    ...(wallpaper !== null ? { wallpaper } : {}),
+    ...(customCss !== null ? { customCss } : {}),
   };
 }
 
 function emptyRoomState() {
-  return { dock: undefined, items: undefined, shellAppId: null, defaultView: 'chat', history: [] };
+  return { dock: undefined, items: undefined, shellAppId: null, defaultView: 'chat', wallpaper: null, customCss: null, history: [] };
 }
 
 function cloneRoomSnapshot(room) {
@@ -342,6 +460,8 @@ function cloneRoomSnapshot(room) {
     ...(room.items !== undefined ? { items: room.items.map((it) => ({ ...it })) } : {}),
     shellAppId: room.shellAppId ?? null,
     defaultView: room.defaultView ?? 'chat',
+    ...(room.wallpaper ? { wallpaper: room.wallpaper } : {}),
+    ...(room.customCss ? { customCss: room.customCss } : {}),
   };
 }
 
@@ -351,6 +471,8 @@ function pruneAppFromSnapshot(snap, appId) {
     ...(snap.items !== undefined ? { items: snap.items.filter((it) => it.appId !== appId) } : {}),
     shellAppId: snap.shellAppId === appId ? null : (snap.shellAppId ?? null),
     defaultView: snap.defaultView ?? 'chat',
+    ...(snap.wallpaper ? { wallpaper: snap.wallpaper } : {}),
+    ...(snap.customCss ? { customCss: snap.customCss } : {}),
   };
 }
 
@@ -385,6 +507,8 @@ function readState(home) {
         items: snap.items,
         shellAppId: snap.shellAppId,
         defaultView: snap.defaultView,
+        wallpaper: snap.wallpaper ?? null,
+        customCss: snap.customCss ?? null,
         history,
       };
     }
@@ -398,7 +522,7 @@ function writeState(home, state) {
   if (!staysInside(home, file)) throw fail('State path escapes companion home', 403, 'EACCES');
   mkdirSync(appsDir, { recursive: true, mode: 0o700 });
   const r = state.room ?? emptyRoomState();
-  const hasRoom = r.dock !== undefined || r.items !== undefined || r.shellAppId !== null || r.defaultView !== 'chat' || (r.history && r.history.length > 0);
+  const hasRoom = r.dock !== undefined || r.items !== undefined || r.shellAppId !== null || r.defaultView !== 'chat' || r.wallpaper !== null || r.customCss !== null || (r.history && r.history.length > 0);
   const roomPayload = hasRoom
     ? {
       ...cloneRoomSnapshot(r),
@@ -467,8 +591,8 @@ function createRuntime(home, key) {
       : 'chat';
     return { tabs, defaultTab };
   };
-  const listApps = () => {
-    const apps = listSlugs().map((s) => shape(loadApp(appsDir, s), entries.get(s)));
+  const listApps = (companionId = 'segno') => {
+    const apps = listSlugs().map((s) => shape(loadApp(appsDir, s), entries.get(s), companionId));
     apps.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : (Date.parse(b.lastOpenedAt || 0) - Date.parse(a.lastOpenedAt || 0)) || a.id.localeCompare(b.id)));
     return apps;
   };
@@ -494,7 +618,9 @@ function createRuntime(home, key) {
       items,
       shellAppId: r.shellAppId ?? null,
       defaultView: r.defaultView ?? 'chat',
-      canUndo: r.history.length > 0 || r.shellAppId !== null,
+      ...(r.wallpaper ? { wallpaper: r.wallpaper } : {}),
+      ...(r.customCss ? { customCss: r.customCss } : {}),
+      canUndo: r.history.length > 0 || r.shellAppId !== null || r.wallpaper !== null || r.customCss !== null,
     };
   };
   const getEntry = (id) => {
@@ -522,11 +648,16 @@ function createRuntime(home, key) {
     }, Math.max(10, ms - Math.max(0, Date.now() - e.lastAt)));
     e.idleTimer.unref?.();
   };
-  const shape = (v, e) => {
+  const shape = (v, e, companionId = 'segno') => {
     const st = getState(v.meta.id);
     const source = v.spec?.source;
+    const owner = typeof companionId === 'string' && companionId.trim() ? companionId.trim() : 'segno';
+    const iconUrl = v.paths?.icon
+      ? `/rubato/companion-apps/${encodeURIComponent(owner)}/_icon/${encodeURIComponent(v.meta.id)}?v=${v.paths.icon.mtimeMs}`
+      : undefined;
     const app = {
       ...v.meta,
+      ...(iconUrl ? { iconUrl } : {}),
       ...(source !== undefined && source !== null ? { source } : {}),
       pinned: st.pinned,
       lastOpenedAt: st.lastOpenedAt,
@@ -712,17 +843,17 @@ function createRuntime(home, key) {
     });
   }
 
-  async function run({ action, appId, pinned, tail, tabs, defaultTab, dock, items, shellAppId, defaultView, reset } = {}) {
+  async function run({ action, companionId = 'segno', appId, pinned, tail, tabs, defaultTab, dock, items, shellAppId, defaultView, wallpaper, customCss, reset } = {}) {
     if (disposed) throw fail('Runtime disposed', 500, 'ERR_DISPOSED');
     if (!ACTIONS.has(action)) throw fail(`Unknown action "${action}"`, 400, 'ERR_INVALID_ACTION');
     ensureWatch();
     if (action === 'list') {
-      const apps = listApps();
+      const apps = listApps(companionId);
       return { apps, room: resolveRoom(apps), ...resolveTabs(apps.length) };
     }
     if (action === 'set_room') {
-      if (dock === undefined && items === undefined && shellAppId === undefined && defaultView === undefined) {
-        throw fail('set_room requires at least one of "dock", "items", "shellAppId", or "defaultView"', 400, 'ERR_INVALID_ROOM');
+      if (dock === undefined && items === undefined && shellAppId === undefined && defaultView === undefined && wallpaper === undefined && customCss === undefined) {
+        throw fail('set_room requires at least one of "dock", "items", "shellAppId", "defaultView", "wallpaper", or "customCss"', 400, 'ERR_INVALID_ROOM');
       }
       const nextDock = dock === undefined ? state.room.dock : (dock === null ? undefined : normalizeRoomDock(dock));
       const nextItems = items === undefined ? state.room.items : (items === null ? undefined : normalizeRoomItems(items));
@@ -738,12 +869,16 @@ function createRuntime(home, key) {
         else if (ROOM_VIEWS.has(defaultView)) nextDefaultView = defaultView;
         else throw fail('defaultView must be "chat" or "room"', 400, 'ERR_INVALID_ROOM');
       }
+      const nextWallpaper = wallpaper === undefined ? state.room.wallpaper : normalizeRoomWallpaper(wallpaper);
+      const nextCustomCss = customCss === undefined ? state.room.customCss : normalizeRoomCustomCss(customCss);
       const prevSnap = cloneRoomSnapshot(state.room);
       const nextSnap = cloneRoomSnapshot({
         dock: nextDock,
         items: nextItems,
         shellAppId: nextShellAppId,
         defaultView: nextDefaultView,
+        wallpaper: nextWallpaper,
+        customCss: nextCustomCss,
       });
       const nextHistory = state.room.history.map(cloneRoomSnapshot);
       if (JSON.stringify(prevSnap) !== JSON.stringify(nextSnap)) {
@@ -752,10 +887,18 @@ function createRuntime(home, key) {
           nextHistory.splice(0, nextHistory.length - ROOM_HISTORY_LIMIT);
         }
       }
-      const nextRoom = { dock: nextDock, items: nextItems, shellAppId: nextShellAppId, defaultView: nextDefaultView, history: nextHistory };
+      const nextRoom = {
+        dock: nextDock,
+        items: nextItems,
+        shellAppId: nextShellAppId,
+        defaultView: nextDefaultView,
+        wallpaper: nextWallpaper,
+        customCss: nextCustomCss,
+        history: nextHistory,
+      };
       writeState(home, { ...state, room: nextRoom });
       state.room = nextRoom;
-      return { room: resolveRoom(listApps()) };
+      return { room: resolveRoom(listApps(companionId)) };
     }
     if (action === 'undo_shell') {
       if (reset !== undefined && typeof reset !== 'boolean') {
@@ -763,22 +906,30 @@ function createRuntime(home, key) {
       }
       let nextRoom = state.room;
       if (reset === true) {
-        if (state.room.shellAppId !== null) {
-          nextRoom = { ...state.room, shellAppId: null };
+        if (state.room.shellAppId !== null || state.room.wallpaper !== null || state.room.customCss !== null) {
+          nextRoom = { ...state.room, shellAppId: null, wallpaper: null, customCss: null };
           writeState(home, { ...state, room: nextRoom });
           state.room = nextRoom;
         }
       } else if (state.room.history.length > 0) {
         const restored = cloneRoomSnapshot(state.room.history.at(-1));
-        nextRoom = { dock: restored.dock, items: restored.items, shellAppId: restored.shellAppId, defaultView: restored.defaultView, history: state.room.history.slice(0, -1) };
+        nextRoom = {
+          dock: restored.dock,
+          items: restored.items,
+          shellAppId: restored.shellAppId,
+          defaultView: restored.defaultView,
+          wallpaper: restored.wallpaper ?? null,
+          customCss: restored.customCss ?? null,
+          history: state.room.history.slice(0, -1),
+        };
         writeState(home, { ...state, room: nextRoom });
         state.room = nextRoom;
-      } else if (state.room.shellAppId !== null) {
-        nextRoom = { ...state.room, shellAppId: null };
+      } else if (state.room.shellAppId !== null || state.room.wallpaper !== null || state.room.customCss !== null) {
+        nextRoom = { ...state.room, shellAppId: null, wallpaper: null, customCss: null };
         writeState(home, { ...state, room: nextRoom });
         state.room = nextRoom;
       }
-      return { room: resolveRoom(listApps()) };
+      return { room: resolveRoom(listApps(companionId)) };
     }
     if (action === 'set_tabs') {
       if (tabs === undefined && defaultTab === undefined) {
@@ -813,9 +964,9 @@ function createRuntime(home, key) {
     if (!validSlug(appId)) throw fail(`Invalid app id "${appId}"`, 400, 'ERR_INVALID_APP_ID');
     if (action === 'get' || action === 'validate') {
       const v = readApp(appId);
-      return { app: shape(v, entries.get(appId)), ...(v.ok && { manifest: v.spec }) };
+      return { app: shape(v, entries.get(appId), companionId), ...(v.ok && { manifest: v.spec }) };
     }
-    if (action === 'start') { const { v, e } = await startEntry(appId); return { app: shape(v, e) }; }
+    if (action === 'start') { const { v, e } = await startEntry(appId); return { app: shape(v, e, companionId) }; }
     if (action === 'stop') {
       if (!appExists(appId) && !entries.has(appId)) throw fail(`App "${appId}" not found`, 404, 'ENOENT');
       await stopEntry(appId);
@@ -823,25 +974,25 @@ function createRuntime(home, key) {
         const st = getState(appId);
         return { app: { id: appId, name: appId, description: '', icon: '', mode: 'server', version: '0.0.0', pinned: st.pinned, lastOpenedAt: st.lastOpenedAt, permissions: [], status: 'stopped' } };
       }
-      return { app: shape(readApp(appId), entries.get(appId)) };
+      return { app: shape(readApp(appId), entries.get(appId), companionId) };
     }
     if (action === 'restart') {
       if (!appExists(appId) && !entries.has(appId)) throw fail(`App "${appId}" not found`, 404, 'ENOENT');
       await stopEntry(appId);
       const { v, e } = await startEntry(appId);
-      return { app: shape(v, e) };
+      return { app: shape(v, e, companionId) };
     }
     if (action === 'pin') {
       if (typeof pinned !== 'boolean') throw fail('pin requires boolean "pinned"', 400);
       const v = readApp(appId);
       patchState(appId, { pinned });
-      return { app: shape(v, entries.get(appId)) };
+      return { app: shape(v, entries.get(appId), companionId) };
     }
     if (action === 'open') {
       const v = readApp(appId);
       if (!v.ok) throw fail(v.error, 400, 'ERR_INVALID_MANIFEST');
       patchState(appId, { lastOpenedAt: new Date().toISOString() });
-      return { app: shape(v, entries.get(appId)) };
+      return { app: shape(v, entries.get(appId), companionId) };
     }
     if (action === 'logs') {
       if (!appExists(appId) && !entries.has(appId)) throw fail(`App "${appId}" not found`, 404, 'ENOENT');
@@ -869,10 +1020,20 @@ function createRuntime(home, key) {
       items: prunedRoom.items,
       shellAppId: prunedRoom.shellAppId,
       defaultView: prunedRoom.defaultView,
+      wallpaper: prunedRoom.wallpaper ?? null,
+      customCss: prunedRoom.customCss ?? null,
       history: state.room.history.map((snap) => pruneAppFromSnapshot(snap, appId)),
     };
     writeState(home, state);
     return { removed: true };
+  }
+
+  function iconFile(appId) {
+    if (disposed) throw fail('Runtime disposed', 500, 'ERR_DISPOSED');
+    if (!validSlug(appId)) throw fail(`Invalid app id "${appId}"`, 400, 'ERR_INVALID_APP_ID');
+    const v = readApp(appId);
+    if (!v.paths?.icon?.file) throw fail(`Icon not found for "${appId}"`, 404, 'ENOENT');
+    return { file: v.paths.icon.file, baseDir: v.paths.icon.baseDir };
   }
 
   async function target(appId) {
@@ -910,7 +1071,7 @@ function createRuntime(home, key) {
     if (runtimes.get(key) === api) runtimes.delete(key);
   }
 
-  const api = { run, target, dispose };
+  const api = { run, target, iconFile, dispose };
   return api;
 }
 

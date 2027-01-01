@@ -101,6 +101,8 @@ test("the staged tool sends authenticated app actions in all four session paths"
             items: [{ id: "w-map", kind: "widget", appId: "map", x: 0, y: 0, w: 6, h: 4, title: "Map" }],
             shellAppId: "map",
             defaultView: "room",
+            wallpaper: "assets/bg.webp",
+            customCss: ".room-dock { bottom: 24px; }",
           } : {}),
           ...(action === "undo_shell" ? { reset: true } : {}),
           ...(action === "set_tabs" ? {
@@ -125,12 +127,21 @@ test("the staged tool sends authenticated app actions in all four session paths"
       }
       const denied = /App not found/;
       if (route === "native") {
-        const clearShell = JSON.parse((await call({ action: "set_room", ...(role === "companion" ? {} : { companionId }), shellAppId: "" })).content[0].text);
+        const clearShell = JSON.parse((await call({
+          action: "set_room",
+          ...(role === "companion" ? {} : { companionId }),
+          shellAppId: "",
+          wallpaper: "",
+          customCss: "",
+        })).content[0].text);
         assert.equal(clearShell.receipt.shellAppId, null);
+        assert.equal(clearShell.receipt.wallpaper, null);
+        assert.equal(clearShell.receipt.customCss, null);
         await assert.rejects(call({ action: "get", appId: "missing" }), denied);
         await assert.rejects(call({ action: "set_tabs" }), /set_tabs requires/);
         await assert.rejects(call({ action: "set_room" }), /set_room requires/);
         await assert.rejects(call({ action: "set_room", shellAppId: "../bad" }), /shellAppId/);
+        await assert.rejects(call({ action: "set_room", customCss: "x".repeat(64 * 1024 + 1) }), /64 KB/);
         if (role === "companion") await assert.rejects(call({ action: "list", companionId: "another" }), /only its own/);
       } else {
         const result = await call({ action: "get", appId: "missing" });

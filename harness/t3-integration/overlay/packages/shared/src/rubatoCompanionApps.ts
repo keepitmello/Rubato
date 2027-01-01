@@ -5,6 +5,7 @@ export interface CompanionApp {
   version: string;
   description: string;
   icon: string;
+  iconUrl?: string;
   mode: "static" | "server" | "url";
   permissions: string[];
   source?: string | Record<string, unknown>;
@@ -43,6 +44,8 @@ export interface CompanionRoomState {
   readonly items: readonly CompanionRoomItem[];
   readonly shellAppId: string | null;
   readonly defaultView: "chat" | "room";
+  readonly wallpaper?: string | null;
+  readonly customCss?: string | null;
   readonly canUndo: boolean;
 }
 
@@ -51,6 +54,8 @@ export interface CompanionRoomPatch {
   readonly items?: readonly CompanionRoomItem[] | null;
   readonly shellAppId?: string | null;
   readonly defaultView?: "chat" | "room" | null;
+  readonly wallpaper?: string | null;
+  readonly customCss?: string | null;
 }
 
 export interface CompanionRoomResult {
@@ -224,4 +229,149 @@ export function appVector(icon = "") {
     path: appVectors[index]?.[1] ?? "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M17.5 14v7 M14 17.5h7",
     tone: index < 0 ? 0 : index % 8,
   };
+}
+
+export interface NativeGradientStop {
+  readonly color: string;
+  readonly offset?: string;
+}
+
+export interface NativeWallpaperGradient {
+  readonly kind: "linear" | "radial";
+  readonly angleDeg: number;
+  readonly stops: readonly NativeGradientStop[];
+}
+
+export type ParsedRoomWallpaper =
+  | { readonly kind: "asset"; readonly path: string }
+  | { readonly kind: "url"; readonly url: string }
+  | {
+      readonly kind: "css";
+      readonly value: string;
+      readonly nativeColor?: string;
+      readonly nativeGradient?: NativeWallpaperGradient;
+    };
+
+const WALLPAPER_GRADIENT_RE = /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
+const WALLPAPER_COLOR_RE =
+  /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color|color-mix)\([^;{}]+\)|var\(--[\w-]+(?:\s*,[^;{}]+)?\)|transparent|currentcolor|[a-z]{3,24})$/i;
+const NATIVE_COLOR_RE =
+  /^(?:#[0-9a-f]{3,8}|rgba?\([^;{}]+\)|hsla?\([^;{}]+\)|transparent|[a-z]{3,24})$/i;
+const WALLPAPER_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|svg|ico)$/i;
+const UNSAFE_WALLPAPER_CSS_RE = /[;{}]|url\s*\(|@import|<\/style/i;
+
+function splitCssArgs(inner: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    else if (ch === "," && depth === 0) {
+      parts.push(inner.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = inner.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function parseNativeGradient(css: string): NativeWallpaperGradient | undefined {
+  const match = /^(linear|radial)-gradient\(([\s\S]+)\)$/i.exec(css);
+  if (!match) return undefined;
+  const kind = match[1]!.toLowerCase() as "linear" | "radial";
+  const args = splitCssArgs(match[2]!);
+  if (args.length < 2) return undefined;
+  let angleDeg = 180;
+  let startIndex = 0;
+  if (kind === "linear") {
+    const first = args[0]!;
+    const deg = /^(-?\d+(?:\.\d+)?)deg$/i.exec(first);
+    if (deg) {
+      angleDeg = Number(deg[1]);
+      startIndex = 1;
+    } else if (/^to\s+/i.test(first)) {
+      const dir = first.toLowerCase().replace(/\s+/g, " ");
+      if (dir === "to top") angleDeg = 0;
+      else if (dir === "to right") angleDeg = 90;
+      else if (dir === "to bottom") angleDeg = 180;
+      else if (dir === "to left") angleDeg = 270;
+      else if (dir === "to top right" || dir === "to right top") angleDeg = 45;
+      else if (dir === "to bottom right" || dir === "to right bottom") angleDeg = 135;
+      else if (dir === "to bottom left" || dir === "to left bottom") angleDeg = 225;
+      else if (dir === "to top left" || dir === "to left top") angleDeg = 315;
+      startIndex = 1;
+    }
+  } else if (args[0] && /^(?:circle|ellipse|closest|farthest|at\s)/i.test(args[0])) {
+    startIndex = 1;
+  }
+  const stops: NativeGradientStop[] = [];
+  for (let i = startIndex; i < args.length; i += 1) {
+    const token = args[i]!;
+    const stopMatch = /^((?:rgba?|hsla?)\([^)]+\)|#[0-9a-f]{3,8}|[a-z]{3,24})(?:\s+(\d+(?:\.\d+)?%))?$/i.exec(
+      token,
+    );
+    if (!stopMatch) continue;
+    stops.push({
+      color: stopMatch[1]!,
+      ...(stopMatch[2] ? { offset: stopMatch[2] } : {}),
+    });
+  }
+  if (stops.length < 2) return undefined;
+  return { kind, angleDeg, stops };
+}
+
+export function parseRoomWallpaper(raw: string | null | undefined): ParsedRoomWallpaper | null {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim();
+  if (!value || value.length > 2048 || /[\u0000-\u001f\u007f]/.test(value)) return null;
+  if (/^https:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol === "https:" && parsed.hostname) {
+        return { kind: "url", url: parsed.toString() };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return null;
+  if (WALLPAPER_GRADIENT_RE.test(value)) {
+    if (UNSAFE_WALLPAPER_CSS_RE.test(value)) return null;
+    const nativeGradient = parseNativeGradient(value);
+    return {
+      kind: "css",
+      value,
+      ...(nativeGradient ? { nativeGradient } : {}),
+    };
+  }
+  if (WALLPAPER_COLOR_RE.test(value) && !WALLPAPER_IMAGE_EXT_RE.test(value)) {
+    if (UNSAFE_WALLPAPER_CSS_RE.test(value)) return null;
+    return {
+      kind: "css",
+      value,
+      ...(NATIVE_COLOR_RE.test(value) ? { nativeColor: value } : {}),
+    };
+  }
+  if (value.startsWith("/") || value.startsWith("\\") || /(^|[\\/])\.\.([\\/]|$)/.test(value)) {
+    return null;
+  }
+  const normalized = value.replace(/^(?:\.\/)+/, "").replace(/\\/g, "/");
+  if (!normalized || !WALLPAPER_IMAGE_EXT_RE.test(normalized)) return null;
+  return { kind: "asset", path: normalized };
+}
+
+export function roomWallpaperAssetPath(companionId: string, relativePath: string): string {
+  return `/rubato/companion-apps/${encodeURIComponent(companionId)}/_asset?path=${encodeURIComponent(relativePath)}`;
+}
+
+export function scopeRoomCss(css: string | null | undefined): string {
+  if (typeof css !== "string") return "";
+  const trimmed = css.trim();
+  if (!trimmed) return "";
+  if (/^@scope\b/i.test(trimmed)) return trimmed;
+  return `@scope ([data-rubato-apps-canvas]) {\n${trimmed}\n}`;
 }

@@ -311,6 +311,7 @@ const RoomRow = memo(function RoomRow(props: {
   readonly apps: readonly CompanionApp[];
   readonly appsLoaded: boolean;
   readonly appsFailed: boolean;
+  readonly appsBaseUrl?: string | null;
   readonly onRetryApps: () => void;
   readonly onOpenApp: (appId: string) => void;
   readonly companion: CompanionEntry | null;
@@ -358,6 +359,7 @@ const RoomRow = memo(function RoomRow(props: {
           app={found}
           loaded={props.appsLoaded}
           failed={props.appsFailed}
+          baseUrl={props.appsBaseUrl}
           onRetry={props.onRetryApps}
           onOpen={props.onOpenApp}
         />
@@ -872,6 +874,7 @@ function RoomBody(props: {
   readonly apps: readonly CompanionApp[];
   readonly appsLoaded: boolean;
   readonly appsFailed: boolean;
+  readonly appsBaseUrl?: string | null;
   readonly onRetryApps: () => void;
   readonly onOpenApp: (appId: string) => void;
   readonly appsCovered: boolean;
@@ -1097,8 +1100,8 @@ function RoomBody(props: {
     return at < 0 ? EMPTY_ID_SET : new Set(items.slice(at).map((item) => item.id));
   }, [items, editedId]);
   const listExtraData = useMemo(
-    () => ({ dropped, busyProposal, spanSummaries, spanForRow, apps: props.apps, appsLoaded: props.appsLoaded, appsFailed: props.appsFailed }),
-    [dropped, busyProposal, spanSummaries, spanForRow, props.apps, props.appsLoaded, props.appsFailed],
+    () => ({ dropped, busyProposal, spanSummaries, spanForRow, apps: props.apps, appsLoaded: props.appsLoaded, appsFailed: props.appsFailed, appsBaseUrl: props.appsBaseUrl }),
+    [dropped, busyProposal, spanSummaries, spanForRow, props.apps, props.appsLoaded, props.appsFailed, props.appsBaseUrl],
   );
   const theme = useUniwindTheme();
   const accent = theme["--color-primary"];
@@ -1192,6 +1195,7 @@ function RoomBody(props: {
           apps={props.apps}
           appsLoaded={props.appsLoaded}
           appsFailed={props.appsFailed}
+          appsBaseUrl={props.appsBaseUrl}
           onRetryApps={props.onRetryApps}
           onOpenApp={props.onOpenApp}
           item={item}
@@ -1213,7 +1217,7 @@ function RoomBody(props: {
         />
       );
     },
-    [present, props.apps, props.appsLoaded, props.appsFailed, props.onRetryApps, props.onOpenApp, body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
+    [present, props.apps, props.appsLoaded, props.appsFailed, props.appsBaseUrl, props.onRetryApps, props.onOpenApp, body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
   );
   return (
     <>
@@ -1698,6 +1702,7 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
             apps={miniApps.apps.length > 0 ? miniApps.apps : EMPTY_APPS}
             appsLoaded={miniApps.loaded}
             appsFailed={miniApps.failed}
+            appsBaseUrl={miniApps.baseUrl}
             onRetryApps={miniApps.refresh}
             onOpenApp={openTool}
             rail={rail || searchOpen}
@@ -1754,7 +1759,7 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
           ...(layout?.canUndo
             ? [{ id: "undo", title: appsCopy("undo"), run: () => undo(false) }]
             : []),
-          ...(layout?.shellAppId
+          ...(layout?.shellAppId || layout?.wallpaper || layout?.customCss
             ? [{ id: "reset", title: appsCopy("reset"), run: () => undo(true) }]
             : []),
         ]}

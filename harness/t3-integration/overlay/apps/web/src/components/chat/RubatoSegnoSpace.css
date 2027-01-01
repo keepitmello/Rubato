@@ -193,6 +193,19 @@
     var(--background);
   border-top: 0.5px solid var(--rb-hairline);
 }
+.room-wallpaper-img,
+.room-wallpaper-css {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+  user-select: none;
+}
+.room-wallpaper-img {
+  object-fit: cover;
+}
 .room-portal-slot {
   display: grid;
   justify-items: center;
@@ -361,6 +374,25 @@
 }
 .room-tile[data-tone="6"] {
   --tone: color-mix(in oklch, var(--info) 66%, var(--primary));
+}
+.room-tile[data-custom-icon] {
+  background: var(--card);
+  box-shadow:
+    0 0 0 0.5px var(--rb-hairline),
+    0 2px 4px var(--rb-hairline),
+    0 6px 14px color-mix(in oklch, var(--foreground) 12%, transparent);
+}
+.room-tile-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: inherit;
+}
+@supports (corner-shape: squircle) {
+  .room-tile-img {
+    corner-shape: inherit;
+  }
 }
 [data-rubato-app-card] .room-tile {
   width: 36px;

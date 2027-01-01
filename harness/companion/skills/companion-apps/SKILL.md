@@ -13,6 +13,8 @@ Keep one stable `apps/<slug>/` folder (symlinks are allowed for `apps/<slug>`, `
 
 `rubato-app.json` sits beside `app/` and `data/`. `id` matches the folder name (1 to 64 lowercase letters, digits, or hyphens, starting with a letter or digit). Give it a short `name`, plain `description`, `icon`, `version`, `mode`, and optional `permissions` and `source` metadata (local mini-apps have full access to all host methods without allowlist gating; `version`, `permissions`, `source`, and the `app/` vs `data/` split stay clean for future sharing).
 
+For custom per-app icons, place `icon.png`, `icon.webp`, `icon.jpg`, or `icon.svg` in `apps/<slug>/` or `apps/<slug>/app/` (or set `icon` in `rubato-app.json` to a relative image/SVG path inside the app folder). Rubato automatically exposes it as `iconUrl` on desktop and phone and falls back to its built-in vector icon when no custom file exists.
+
 ```json
 {
   "id": "places", "name": "Places", "version": "1.0.0",
@@ -50,15 +52,17 @@ Include `<link rel="stylesheet" href="/rubato/companion-apps/_kit.css">` and `<s
 
 ## Room OS space (Dock, widgets, and custom OS shells)
 
-Each companion has one personal Room OS space beside Chat. `list` returns `{ apps, room }`, where `room` holds `{ dock, items, shellAppId, defaultView, canUndo }`. When uncustomized, `dock` auto-seeds with up to 4 pinned or recent apps, `items` places installed apps in a clean grid, `shellAppId` is `null` (the default starter OS), and `defaultView` is `"chat"`.
+Each companion has one personal Room OS space beside Chat. `list` returns `{ apps, room }`, where `room` holds `{ dock, items, shellAppId, defaultView, wallpaper?, customCss?, canUndo }`. When uncustomized, `dock` auto-seeds with up to 4 pinned or recent apps, `items` places installed apps in a clean grid, `shellAppId` is `null` (the default starter OS), and `defaultView` is `"chat"`.
 
 Keep everyday layout changes in Room state via `set_room` rather than rewriting the OS shell:
 
 - Pin or reorder Dock apps with `dock: ["places", "diary"]`.
 - Place app icons (`kind: "app"`) or live embedded widgets and dashboards (`kind: "widget"`) on the 12-column Room grid with `items: [{ id, kind, appId, x, y, w, h, title? }]`.
 - Switch the default landing view with `defaultView: "chat"` or `"room"`.
+- Set a custom Room background with `wallpaper`: pass a relative image path inside companion home (such as `"wallpaper.png"` or `"assets/bg.webp"`, including artwork generated with `image_create`), a CSS `linear-gradient(...)` / `radial-gradient(...)` / color string, or an `https://...` URL. Pass `""` or `null` to restore the default theme surface.
+- Restyle any part of the default desktop Room OS with `customCss` (up to 64 KB, scoped automatically to `[data-rubato-apps-canvas]`): customize `.room-canvas`, `.room-grid`, `.room-dock`, `.room-tile`, `.room-widget`, `.room-window`, fonts, radii, glass, or CSS variables without replacing the full OS shell. Pass `""` or `null` to clear it.
 - When the user asks to replace or redesign the OS shell itself, build a dedicated mini-app using `_kit.css`, `RubatoApp.apps.list()`, `RubatoApp.apps.url(appId)`, `RubatoApp.apps.open(appId)`, and `RubatoApp.room.*`, validate it first, then mount it with `set_room` and `shellAppId: "<slug>"`.
-- Every layout or `shellAppId` change pushes a rollback snapshot (up to 10). Call `undo_shell` to step back to the previous snapshot, or `undo_shell` with `reset: true` to return immediately to the default starter OS (`shellAppId: null`).
+- Every layout, `wallpaper`, `customCss`, or `shellAppId` change pushes a rollback snapshot (up to 10). Call `undo_shell` to step back to the previous snapshot, or `undo_shell` with `reset: true` to return immediately to the default starter OS (`shellAppId`, `wallpaper`, and `customCss` cleared).
 - `remove` archives the app and prunes it from `dock`, `items`, `shellAppId`, and legacy tabs (`set_tabs` remains available only for older tab-based views).
 
 ## Verify and hand over

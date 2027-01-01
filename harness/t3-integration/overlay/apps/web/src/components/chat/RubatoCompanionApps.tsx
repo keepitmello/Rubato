@@ -39,6 +39,7 @@ export interface Room {
 export type AppOpenMode = NonNullable<CompanionAppOpenParams["mode"]>;
 
 export interface Tools {
+  environmentId?: EnvironmentId;
   apps: CompanionApp[] | undefined;
   failed?: boolean;
   refresh?: () => void;
@@ -199,21 +200,66 @@ function request<T>(
   );
 }
 
-export function AppTile({ app, lit }: { app: CompanionApp; lit?: boolean }) {
+export function resolveRoomAssetUrl(
+  environmentId: EnvironmentId | null | undefined,
+  urlOrPath: string | null | undefined,
+): string | undefined {
+  if (!urlOrPath) return undefined;
+  if (/^https?:\/\//i.test(urlOrPath)) return urlOrPath;
+  const base = environmentId ? readPreparedConnection(environmentId)?.httpBaseUrl : undefined;
+  if (base) {
+    try {
+      return new URL(urlOrPath, base).href;
+    } catch {
+      return urlOrPath;
+    }
+  }
+  return urlOrPath;
+}
+
+export function AppTile({
+  app,
+  lit,
+  environmentId,
+}: {
+  app: CompanionApp;
+  lit?: boolean;
+  environmentId?: EnvironmentId;
+}) {
+  const tools = useContext(RoomApps);
   const { path, tone } = appVector(app.icon);
+  const src = resolveRoomAssetUrl(environmentId ?? tools?.environmentId, app.iconUrl);
+  const [failedSrc, setFailedSrc] = useState<string>();
+  const showImg = Boolean(src && failedSrc !== src);
   return (
-    <span aria-hidden className="room-tile" data-tone={tone} data-running={lit || undefined}>
-      <svg
-        viewBox="0 0 24 24"
-        width="58%"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d={path} />
-      </svg>
+    <span
+      aria-hidden
+      className="room-tile"
+      data-tone={tone}
+      data-custom-icon={showImg ? "" : undefined}
+      data-running={lit || undefined}
+    >
+      {showImg ? (
+        <img
+          src={src}
+          alt=""
+          draggable={false}
+          className="room-tile-img"
+          onError={() => setFailedSrc(src)}
+        />
+      ) : (
+        <svg
+          viewBox="0 0 24 24"
+          width="58%"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d={path} />
+        </svg>
+      )}
     </span>
   );
 }

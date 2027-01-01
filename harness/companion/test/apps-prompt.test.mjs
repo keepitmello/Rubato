@@ -40,7 +40,7 @@ test('the skill example is a working manifest, with management verbs from the li
   const skill = read(appsSkillPath);
   for (const action of COMPANION_APP_ACTIONS) assert.ok(skill.includes('`' + action + '`'), action);
   for (const token of [
-    '`set_room`', '`undo_shell`', '`shellAppId`', '`defaultView`',
+    '`set_room`', '`undo_shell`', '`shellAppId`', '`defaultView`', '`wallpaper`', '`customCss`', '`iconUrl`',
     '/rubato/companion-apps/_kit.css', 'RubatoApp.apps.list()', 'RubatoApp.apps.open(', 'RubatoApp.apps.url(',
     'RubatoApp.room.get()', 'RubatoApp.room.set(', 'RubatoApp.room.undo(',
   ]) {

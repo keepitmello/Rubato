@@ -1,4 +1,10 @@
-import { type CompanionApp, type CompanionRoomState } from "@t3tools/shared/rubatoCompanionApps";
+import {
+  parseRoomWallpaper,
+  roomWallpaperAssetPath,
+  scopeRoomCss,
+  type CompanionApp,
+  type CompanionRoomState,
+} from "@t3tools/shared/rubatoCompanionApps";
 import {
   Activity,
   useLayoutEffect,
@@ -29,6 +35,7 @@ import {
   AppRunner,
   AppTile,
   appendComposerDraft,
+  resolveRoomAssetUrl,
   useMiniAppsCopy,
   type useCompanionAppsShell,
   type Room,
@@ -111,6 +118,7 @@ export function RoomDesktop({
   const [reload, setReload] = useState<Record<string, number>>({});
   const [customDock, setCustomDock] = useState(false);
   const [stopped, setStopped] = useState<string[]>([]);
+  const [failedWallpaperSrc, setFailedWallpaperSrc] = useState<string>();
   useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -118,6 +126,7 @@ export function RoomDesktop({
       if (el.clientWidth) setSize({ width: el.clientWidth, height: el.clientHeight });
     };
     measure();
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
@@ -125,6 +134,21 @@ export function RoomDesktop({
   const { layout, apps = [], busy, save } = shell;
   const appFor = (id: string) => apps.find((a) => a.id === id);
   const custom = layout?.shellAppId ? appFor(layout.shellAppId) : null;
+  const parsedWallpaper = parseRoomWallpaper(layout?.wallpaper);
+  const wallpaperImageUrl =
+    parsedWallpaper?.kind === "asset"
+      ? resolveRoomAssetUrl(
+          room.environmentId,
+          roomWallpaperAssetPath(room.companionId, parsedWallpaper.path),
+        )
+      : parsedWallpaper?.kind === "url"
+        ? parsedWallpaper.url
+        : undefined;
+  const showWallpaperImg = Boolean(
+    !custom && wallpaperImageUrl && failedWallpaperSrc !== wallpaperImageUrl,
+  );
+  const showWallpaperCss = Boolean(!custom && parsedWallpaper?.kind === "css");
+  const scopedCustomCss = scopeRoomCss(layout?.customCss);
   const running = (app: CompanionApp) =>
     windows.some((w) => w.id === app.id) || app.status === "running" || app.status === "starting";
   const pinned = layout?.dock ?? [];
@@ -244,7 +268,7 @@ export function RoomDesktop({
           setMenu({ app, anchor: e.currentTarget });
         }}
       >
-        <AppTile app={app} lit={running(app)} />
+        <AppTile app={app} lit={running(app)} environmentId={room.environmentId} />
         {label && (
           <span translate="no" className="max-w-full truncate text-[13px] font-medium">
             {app.name}
@@ -285,6 +309,25 @@ export function RoomDesktop({
       aria-label={t("room")}
       className="room-canvas flex flex-col overflow-hidden text-foreground [-webkit-app-region:no-drag]"
     >
+      {scopedCustomCss ? <style data-rubato-room-custom-css="">{scopedCustomCss}</style> : null}
+      {showWallpaperImg ? (
+        <img
+          data-rubato-room-wallpaper="image"
+          src={wallpaperImageUrl}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className="room-wallpaper-img"
+          onError={() => setFailedWallpaperSrc(wallpaperImageUrl)}
+        />
+      ) : showWallpaperCss && parsedWallpaper?.kind === "css" ? (
+        <div
+          data-rubato-room-wallpaper="css"
+          aria-hidden="true"
+          className="room-wallpaper-css"
+          style={{ background: parsedWallpaper.value }}
+        />
+      ) : null}
       {custom ? (
         frame(custom)
       ) : (
@@ -476,7 +519,7 @@ export function RoomDesktop({
                   translate="no"
                   className="mr-auto flex min-w-0 items-center gap-2 pl-1 text-[13px] font-semibold"
                 >
-                  <AppTile app={app} />
+                  <AppTile app={app} environmentId={room.environmentId} />
                   <span className="truncate">{app.name}</span>
                 </h2>
                 {threadId &&
