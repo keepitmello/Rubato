@@ -55,7 +55,7 @@ import { useRoomLaunches } from "./roomLaunches";
 import { roomTaskHeadline, roomTaskStatus, type RoomTask } from "@t3tools/shared/rubatoRoomDelivery";
 import { RoomLaunchCard, useOpenRoomLead } from "./RoomLaunchCard";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
-import { RoomReadReceipt, unreadRow, useDeliveryCopy, useRoomSources } from "./roomDelivery";
+import { RoomReadReceipt, useDeliveryCopy, useRoomSources } from "./roomDelivery";
 import { openSessionActivity } from "./sessionActivityNavigation";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { buildThreadFeed, createThreadFeedCache } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -859,7 +859,7 @@ function RoomBody(props: {
   const active = useAppActive();
   const visible = focused && active;
   const [selectedSpan, setSelectedSpan] = useState<{ readonly place: RoomSpanPlace; readonly summary: RoomSpanSummary | null } | null>(null);
-  const { tasks, cards, boundary, reading, chosen, progressOpen, setProgressOpen, selected, setPresentKey,
+  const { tasks, cards, reading, chosen, progressOpen, setProgressOpen, selected, setPresentKey,
     polling, proposals, waking, review, setReviewId } = useRoomSources(
     props.environmentId, props.companionId, visible, previewOpen || selectedSpan !== null,
   );
@@ -1050,8 +1050,6 @@ function RoomBody(props: {
     timeline.onViewableItemsChanged(info);
   }, [viewport, timeline.onViewableItemsChanged]);
   const listRef = useRef<FlatList<RoomItem>>(null);
-  const label = useDeliveryCopy();
-  const unread = useMemo(() => unreadRow(items, boundary), [items, boundary]);
   const [atBottom, setAtBottom] = useState(true);
   const canRead = visible && detailStatus === "live" && atBottom && !selected && !selectedSpan && !previewOpen &&
     !(progressOpen && tasks.length) && typed.next === null;
@@ -1127,31 +1125,28 @@ function RoomBody(props: {
     ({ item }: { readonly item: RoomItem }) => {
       const spanPlace = spanForRow.get(item.id);
       return (
-        <>
-          {item.id === unread ? <Text className="mt-3 text-center text-xs font-medium text-primary-text">{label("Unread")}</Text> : null}
-          <RoomRow
-            onPresent={present}
-            item={item}
-            companion={props.companion}
-            title={title}
-            environmentId={props.environmentId}
-            body={body}
-            colors={colors}
-            media={media}
-            fresh={seen.current !== null && !seen.current.has(item.id) && item.at >= newestSeenAt.current}
-            threadKey={threadKey}
-            dropped={dropped.has(item.id)}
-            reveal={reveal}
-            busyProposal={item.kind === "proposal" ? busyProposal : null}
-            onProposal={item.kind === "proposal" ? onProposal : undefined}
-            spanPlace={spanPlace}
-            spanSummary={spanPlace ? spanSummaries[spanPlace.index] : undefined}
-            onOpenSpan={openSpan}
-          />
-        </>
+        <RoomRow
+          onPresent={present}
+          item={item}
+          companion={props.companion}
+          title={title}
+          environmentId={props.environmentId}
+          body={body}
+          colors={colors}
+          media={media}
+          fresh={seen.current !== null && !seen.current.has(item.id) && item.at >= newestSeenAt.current}
+          threadKey={threadKey}
+          dropped={dropped.has(item.id)}
+          reveal={reveal}
+          busyProposal={item.kind === "proposal" ? busyProposal : null}
+          onProposal={item.kind === "proposal" ? onProposal : undefined}
+          spanPlace={spanPlace}
+          spanSummary={spanPlace ? spanSummaries[spanPlace.index] : undefined}
+          onOpenSpan={openSpan}
+        />
       );
     },
-    [label, unread, present, body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
+    [present, body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
   );
   return (
     <>

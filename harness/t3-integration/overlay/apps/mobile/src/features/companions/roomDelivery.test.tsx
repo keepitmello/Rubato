@@ -93,28 +93,31 @@ it("polls only while active, waits for the bottom and cancels a pending receipt 
   expect(state.post.mock.calls.filter(([, , action]) => action === "markRead")).toHaveLength(2);
 });
 
-it("pauses hidden room deliveries behind media or activity while preserving the visit boundary", async () => {
+it("pauses hidden room deliveries behind media or activity until the overlay closes", async () => {
   vi.useFakeTimers();
   let cursor = 201;
+  const latest: { current: ReturnType<typeof useRoomDelivery>["reading"] | null } = { current: null };
   state.post.mockImplementation(async (_env, _route, action) => action === "panel"
     ? { leads: [], finished: [] } : { ...snapshot, asOf: cursor });
   function Room({ covered }: { covered: boolean }) {
-    const { boundary } = useRoomDelivery(env, "segno", true, covered);
-    return <span>{boundary?.asOf}</span>;
+    const { reading } = useRoomDelivery(env, "segno", true, covered);
+    latest.current = reading;
+    return null;
   }
   const render = (covered: boolean) => act(async () => root.render(<Room covered={covered} />));
   const count = (action: string) => state.post.mock.calls.filter(([, , kind]) => kind === action).length;
   const counts = () => [count("presentations"), count("panel")];
   await render(false);
   expect(counts()).toEqual([1, 1]);
+  expect(latest.current?.getSnapshot()?.asOf).toBe(201);
   await render(true);
   cursor = 300;
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
   expect(counts()).toEqual([1, 1]);
-  expect(host.textContent).toBe("201");
+  expect(latest.current?.getSnapshot()?.asOf).toBe(201);
   await render(false);
   expect(counts()).toEqual([2, 2]);
-  expect(host.textContent).toBe("201");
+  expect(latest.current?.getSnapshot()?.asOf).toBe(300);
 });
 
 it("keeps arrivals unread until the full-screen proposal review closes", async () => {

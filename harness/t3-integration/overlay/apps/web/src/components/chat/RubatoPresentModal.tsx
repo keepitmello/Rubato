@@ -19,13 +19,11 @@ export function useRoomDelivery(environmentId: EnvironmentId | undefined, compan
   const { visible, focused } = useSyncExternalStore(subscribeDocumentActivity, getDocumentActivity, getDocumentActivity);
   const [cards, setCards] = useState<readonly PresentationCard[]>([]);
   const reading = useRef<{ snapshot?: RoomReadState; check?: (() => void) | undefined }>({});
-  const [opening, setOpening] = useState<RoomReadState | null>(null);
   const [key, setKey] = useState<string | null>(null);
   const [revision, refresh] = useState(0);
   const active = !hidden && visible && focused;
   useEffect(() => {
     if (!environmentId || !companionId || hidden || !visible) return;
-    let first = true;
     return startRoomPoll(3_000, async (signal) => {
       const read = await rubatoCompanion.presentations(environmentId, companionId, signal);
       const { presentations } = read;
@@ -37,12 +35,10 @@ export function useRoomDelivery(environmentId: EnvironmentId | undefined, compan
         });
         return unchanged ? current : presentations;
       });
-      if (active && first) setOpening(read.unreadCount ? read : null);
       if (active) {
         reading.current.snapshot = read;
         reading.current.check?.();
       }
-      first = false;
     });
   }, [environmentId, companionId, hidden, visible, active, revision]);
   const card = cards.find((item) => item.key === key);
@@ -56,10 +52,10 @@ export function useRoomDelivery(environmentId: EnvironmentId | undefined, compan
         setKey((open) => open === updated.key ? null : open);
       }} />
   ) : null;
-  return { cards, opening, modal, open: setKey, reading: active && !modal ? reading : null };
+  return { cards, modal, open: setKey, reading: active && !modal ? reading : null };
 }
 
-/** Keep the arrival boundary for this visit, even after the server acknowledges it. */
+/** Locate the first unread delivery in the loaded stream before sending a read receipt. */
 export function firstUnread(items: readonly SegnoChatItem[], opening: RoomReadState | null): string | undefined {
   if (!opening?.unreadCount) return undefined;
   const since = Math.max(opening.lastReadAt, opening.lastUserMessageAt);

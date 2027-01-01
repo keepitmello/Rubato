@@ -52,7 +52,6 @@ export function useRoomDelivery(environmentId: EnvironmentId, companionId: strin
   const selected = presentKey === null ? undefined : cards.find((card) => card.key === presentKey);
   const panelVisible = visible && !covered && !selected;
   const [reading] = useState(createRoomReading);
-  const [boundary, setBoundary] = useState<RoomReadState | null>(null);
   const [revision, refresh] = useState(0);
   const chosen = useCallback((card: PresentationCard) => {
     setCards((old) => old.map((item) => item.key === card.key && item.updatedAt <= card.updatedAt ? card : item));
@@ -60,17 +59,15 @@ export function useRoomDelivery(environmentId: EnvironmentId, companionId: strin
   }, []);
   useEffect(() => {
     if (!visible) {
-      setBoundary(null);
       reading.publish(null);
       return;
     }
-    if (covered) return; // Same visit: keep its unread boundary when the overlay closes.
+    if (covered) return;
     return startRoomPoll(5_000, async (signal) => {
       const snapshot = await postRubato<RoomDelivery>(environmentId, "/rubato/companion", "presentations",
         { companionId }, { signal, timeoutMs: 4_000 });
       if (signal.aborted) return false;
       setCards((old) => JSON.stringify(old) === JSON.stringify(snapshot.presentations) ? old : snapshot.presentations);
-      setBoundary((old) => old ?? snapshot);
       reading.publish(snapshot);
       return 3_000;
     });
@@ -86,7 +83,7 @@ export function useRoomDelivery(environmentId: EnvironmentId, companionId: strin
       return rows.length ? 3_000 : 10_000;
     });
   }, [environmentId, companionId, panelVisible]);
-  return { tasks, cards, reading, boundary, chosen, selected, setPresentKey };
+  return { tasks, cards, reading, chosen, selected, setPresentKey };
 }
 
 /** The full-screen review needs live proposal revisions, not the conversation sources behind it. */

@@ -33,21 +33,6 @@
 [data-rubato-present-card]:hover {
   border-color: var(--primary);
 }
-[data-rubato-room-unread] {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 8px 4px;
-  color: var(--primary);
-  font-size: 11px;
-}
-[data-rubato-room-unread]::before,
-[data-rubato-room-unread]::after {
-  content: "";
-  flex: 1;
-  height: 0.5px;
-  background: var(--rb-hairline);
-}
 [data-rubato-room-progress] {
   display: flex;
   align-items: center;

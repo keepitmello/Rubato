@@ -107,7 +107,7 @@ import { useRoomCalls } from "../../state/rubatoCall";
 import { proposalPlacement, shownProposals } from "../../state/rubatoCompanionModel";
 import { RubatoOnboardingChips, RubatoProposalCard, useCompanionProposals } from "./RubatoCompanionProposals";
 import { HiddenThreadContext } from "./backgroundThread";
-import { firstUnread, RubatoPresentCard, useReadAtBottom, useRoomDelivery } from "./RubatoPresentModal";
+import { RubatoPresentCard, useReadAtBottom, useRoomDelivery } from "./RubatoPresentModal";
 import { PROGRESS_HEIGHT, RoomPanelContext, RubatoRoomProgress } from "./RubatoRoomProgress";
 
 function forwardWheelToTimeline(event: WheelEvent, timeline: HTMLElement): void {
@@ -658,7 +658,6 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
   const calls = useRoomCalls(props.environmentId ?? null, companionId);
   const items = useMemo(() => segnoChatItems(withoutCallSpeech(messagesOf(props.entries), calls), delivery.cards),
     [props.entries, calls, delivery.cards]);
-  const unreadId = useMemo(() => firstUnread(items, delivery.opening), [items, delivery.opening]);
   const placement = useMemo(() => callPlacement(items, calls), [items, calls]);
   // What the companion proposes to change stands among the bubbles by when it was written.
   const proposals = useCompanionProposals(props.environmentId, hidden ? undefined : companionId, `${items.length}:${props.working}`);
@@ -1235,11 +1234,8 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
                   </Fragment>
                 );
               }
-              const divider = item.id === unreadId ?
-                <div role="separator" data-rubato-room-unread="">{uiText("Unread")}</div> : null;
               if (item.kind === "presentation") return (
                 <Fragment key={item.id}>
-                  {divider}
                   <RubatoPresentCard card={item.card} onOpen={() => delivery.open(item.card.key)} />
                 </Fragment>
               );
@@ -1251,7 +1247,6 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
                   {(placement.before.get(item.id) ?? []).map(callCard)}
                   {item.side === "segno" || !separated ? spanLine(place, `span:${item.id}`) : null}
                   {(proposalPlace.before.get(item.id) ?? []).map(proposalCard)}
-                  {divider}
                   <Bubbles
                     writing={writing}
                     item={item}

@@ -418,7 +418,7 @@ it("keeps the loaded message rail available when a presentation is newer than th
     .toEqual(["a", "b", "c", "d"]);
 });
 
-it("marks only a foreground visit at the bottom, retaining the opening boundary, not an approval", async () => {
+it("marks only a foreground visit at the bottom without showing an unread divider in the room", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   api.presentations.mockResolvedValue(snapshot);
   await act(async () => root.render(<HiddenThreadContext.Provider value={true}>{liveRoom}</HiddenThreadContext.Provider>));
@@ -427,9 +427,10 @@ it("marks only a foreground visit at the bottom, retaining the opening boundary,
   const scroller = host.querySelector<HTMLElement>("[data-rubato-segno-scroller]")!;
   scrollTo(scroller, 400);
   expect(api.markRead).not.toHaveBeenCalled();
+  expect(host.querySelector("[data-rubato-room-unread]")).toBeNull();
   scrollTo(scroller, 1500);
   expect(api.markRead).toHaveBeenCalledWith(env, "segno", snapshot.asOf);
-  expect(host.querySelector("[data-rubato-room-unread]")?.nextElementSibling?.hasAttribute("data-rubato-present-card")).toBe(true);
+  expect(host.querySelector("[data-rubato-room-unread]")).toBeNull();
   expect(api.choose).not.toHaveBeenCalled();
   expect(host.querySelector("[data-rubato-room-progress]")).toBeNull();
 });
