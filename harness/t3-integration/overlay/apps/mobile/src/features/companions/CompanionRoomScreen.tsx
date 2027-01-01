@@ -1226,7 +1226,7 @@ function RoomBody(props: {
         companionId={props.companionId}
         state={reading}
         active={canRead}
-        proposalReviewOpen={proposalReviewOpen}
+        covered={proposalReviewOpen || props.appsCovered}
         items={items}
       />
       <GestureDetector gesture={timeDrag}>

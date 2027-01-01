@@ -35,11 +35,11 @@ export function RoomReadReceipt(props: {
   readonly companionId: string;
   readonly state: ReturnType<typeof createRoomReading>;
   readonly active: boolean;
-  readonly proposalReviewOpen?: boolean;
+  readonly covered?: boolean;
   readonly items: readonly RoomItem[];
 }) {
   const snapshot = useSyncExternalStore(props.state.subscribe, props.state.getSnapshot);
-  useMarkRoomRead(props.environmentId, props.companionId, snapshot, props.active && !props.proposalReviewOpen, props.items);
+  useMarkRoomRead(props.environmentId, props.companionId, snapshot, props.active && !props.covered, props.items);
   return null;
 }
 
