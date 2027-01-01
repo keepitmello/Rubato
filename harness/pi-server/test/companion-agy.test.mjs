@@ -10,6 +10,7 @@ import { AGY_CONTEXT_WINDOW } from '../../rubato-pi/src/context-budget.mjs';
 import { SOURCE as CONTEXT_NOTES_SOURCE } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import {
   agyLaunch, t3StateDirOf, acpModelSelection,
+  buildInterruptedReplyNotice,
   DEFAULT_AGY_IDLE_TIMEOUT_MS,
   createCompanionAgyProvider,
   FRESH_COMPANION_WINDOW_SOURCE,
@@ -1692,6 +1693,136 @@ test('AGY MCP strips wait_for_exit on bash calls so foreground auto-detach stays
     { name: 'bash', args: { command: 'python3 collect.py', timeout: 1200 } },
     { name: 'eval', args: { code: '1+1', wait_for_exit: true } },
   ]);
+  route.close();
+});
+
+test('consecutive user interrupts prepend the partial aborted reply to the next native prompt without reopening the AGY session', async () => {
+  const entries = [];
+  let nextCustomId = 1;
+  const sessionManager = {
+    getSessionId: () => 'ordinary-interrupt-ctx',
+    getBranch: () => entries,
+    getEntries: () => entries,
+    appendCustomEntry(customType, data) {
+      entries.push({ id: `c${nextCustomId++}`, type: 'custom', customType, data });
+    },
+  };
+  let openCalls = 0;
+  const seenPrompts = [];
+  let turnIndex = 0;
+  const route = createCompanionAgyProvider({
+    companionId: 'ordinary-interrupt-ctx',
+    ordinary: true,
+    account: { model: 'gemini-4-neon-medium' },
+    sessionManager,
+    createAssistantMessageEventStream: () => {
+      let done;
+      const promise = new Promise(r => { done = r; });
+      return { push() {}, end(out) { done(out); }, result: promise };
+    },
+    getCurrentSystemPrompt: () => 'Lead prompt',
+    markResolved: () => {},
+    open: async () => {
+      openCalls += 1;
+      return {
+        sessionId: 'native-interrupt-session',
+        closed: false,
+        close() { this.closed = true; },
+        async prompt({ prompt, onUpdate, signal }) {
+          seenPrompts.push(prompt);
+          const idx = turnIndex++;
+          if (idx === 0) {
+            onUpdate({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hidden internal thought' } });
+            onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '지금 바로 구현 들어갈게!' } });
+            await new Promise((_, reject) => {
+              signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });
+            });
+          } else if (idx === 1) {
+            onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '두 번째로 또 바로 구현할게!' } });
+            await new Promise((_, reject) => {
+              signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });
+            });
+          } else if (idx === 2) {
+            // Aborted before any visible text is emitted
+            await new Promise((_, reject) => {
+              signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });
+            });
+          } else {
+            onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '알겠어, 오픈소스 조사부터 할게!' } });
+          }
+        },
+      };
+    },
+  });
+
+  const runTurn = async (id, text, abortAfterMs) => {
+    const userMsg = { role: 'user', content: text };
+    entries.push({ id, type: 'message', message: userMsg });
+    const controller = new AbortController();
+    if (abortAfterMs !== undefined) setTimeout(() => controller.abort(), abortAfterMs);
+    const stream = route.config.streamSimple(route.config.models[0], {
+      messages: entries.filter(e => e.type === 'message').map(e => e.message),
+    }, {
+      signal: controller.signal,
+      providerExecCwd: '/tmp',
+      providerOpenSessionMcp: async () => ({ url: 'http://localhost/mcp', headers: [{ value: 'tok' }], close() {} }),
+      providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    });
+    const out = await stream.result;
+    entries.push({ id: `a-${id}`, type: 'message', message: out });
+    return out;
+  };
+
+  const r1 = await runTurn('u1', 'OS 공간 하나 만들어줘', 15);
+  assert.equal(r1.stopReason, 'aborted');
+
+  const r2 = await runTurn('u2', '구현하지 말고 오픈소스 조사해', 15);
+  assert.equal(r2.stopReason, 'aborted');
+
+  const r3 = await runTurn('u3', '왜 또 구현한다는 거야?', 15);
+  assert.equal(r3.stopReason, 'aborted');
+
+  const r4 = await runTurn('u4', '지금 듣고 있어?');
+  assert.equal(r4.stopReason, 'stop');
+
+  const r5 = await runTurn('u5', '고마워');
+  assert.equal(r5.stopReason, 'stop');
+
+  // Native AGY session must be opened once and reused across all interrupts (preserving prompt cache).
+  assert.equal(openCalls, 1);
+  assert.equal(seenPrompts.length, 5);
+
+  // Turn 2 prompt carries turn 1's visible partial text (not hidden thinking) before u2.
+  assert.equal(seenPrompts[1].length, 2);
+  assert.match(seenPrompts[1][0].text, /interrupted by the user/);
+  assert.match(seenPrompts[1][0].text, /지금 바로 구현 들어갈게!/);
+  assert.doesNotMatch(seenPrompts[1][0].text, /hidden internal thought/);
+  assert.equal(seenPrompts[1][1].text, '구현하지 말고 오픈소스 조사해');
+
+  // Turn 3 prompt carries ONLY turn 2's partial text (never duplicates turn 1).
+  assert.equal(seenPrompts[2].length, 2);
+  assert.match(seenPrompts[2][0].text, /두 번째로 또 바로 구현할게!/);
+  assert.doesNotMatch(seenPrompts[2][0].text, /지금 바로 구현 들어갈게!/);
+  assert.equal(seenPrompts[2][1].text, '왜 또 구현한다는 거야?');
+
+  // Turn 4 prompt notes an interrupt before any visible text was shown.
+  assert.equal(seenPrompts[3].length, 2);
+  assert.match(seenPrompts[3][0].text, /before any response text was shown/);
+  assert.equal(seenPrompts[3][1].text, '지금 듣고 있어?');
+
+  // Turn 5 (after clean completion) has no interrupted notice.
+  assert.equal(seenPrompts[4].length, 1);
+  assert.equal(seenPrompts[4][0].text, '고마워');
+
+  // Truncation keeps both head and tail when partial text exceeds maxChars.
+  const longNotice = buildInterruptedReplyNotice([
+    { id: 'u-long', type: 'message', message: { role: 'user', content: 'hi' } },
+    { id: 'a-long', type: 'message', message: { role: 'assistant', stopReason: 'aborted', content: [{ type: 'text', text: `HEAD-${'x'.repeat(2000)}-TAIL` }] } },
+  ], 'u-long', { maxChars: 100 });
+  assert.match(longNotice, /HEAD-/);
+  assert.match(longNotice, /\[\.\.\.\]/);
+  assert.match(longNotice, /-TAIL/);
+
   route.close();
 });
 

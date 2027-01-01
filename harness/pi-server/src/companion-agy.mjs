@@ -1529,6 +1529,48 @@ const DRAIN_CHECK_MS = 200;
 const DRAIN_SETTLE_MS = 500;
 export const DRAINED_RESUME_PROMPT = 'Rubato restarted while you were working, and nothing you did so far was lost. ' +
   'Continue the task from where you stopped; do not repeat finished steps.';
+const INTERRUPTED_REPLY_MAX_CHARS = 1500;
+
+/**
+ * AGY ACP omits canceled assistant steps (`session/cancel`) from the model's next-turn context
+ * while keeping the user messages, which makes consecutive interrupts look like batched user
+ * inputs with no prior reply. Prepend a compact runtime note to the next native `session/prompt`
+ * so the existing AGY session and its prompt cache stay intact while the model sees what was
+ * shown on screen before the user interrupted.
+ */
+export function buildInterruptedReplyNotice(branch, submittedId, { maxChars = INTERRUPTED_REPLY_MAX_CHARS } = {}) {
+  if (!Array.isArray(branch) || !submittedId) return null;
+  const submittedIdx = branch.findIndex(entry => entry.id === submittedId);
+  if (submittedIdx < 0) return null;
+  const abortedReplies = branch
+    .slice(submittedIdx + 1)
+    .filter(entry => entry.type === 'message' && entry.message?.role === 'assistant' && entry.message?.stopReason === 'aborted');
+  if (!abortedReplies.length) return null;
+  const visibleParts = abortedReplies
+    .map((entry) => {
+      const content = entry.message.content;
+      if (typeof content === 'string') return content.trim();
+      if (!Array.isArray(content)) return '';
+      return content
+        .filter(item => item?.type === 'text' && typeof item.text === 'string')
+        .map(item => item.text)
+        .join('')
+        .trim();
+    })
+    .filter(Boolean);
+  if (!visibleParts.length) {
+    return '[Rubato runtime] Your previous reply was interrupted by the user before any response text was shown. ' +
+      'The following message is the user\'s new reply after interrupting.';
+  }
+  let excerpt = visibleParts.join('\n---\n');
+  if (excerpt.length > maxChars) {
+    const half = Math.max(1, Math.floor((maxChars - 7) / 2));
+    excerpt = `${excerpt.slice(0, half)}\n[...]\n${excerpt.slice(-half)}`;
+  }
+  return '[Rubato runtime] Your previous reply was interrupted by the user before finishing. ' +
+    `The user already saw the following partial reply on screen before interrupting:\n"""\n${excerpt}\n"""\n` +
+    'The following message is the user\'s new reply after interrupting.';
+}
 
 export function createCompanionAgyProvider({ account, companionId, scheduled, ordinary = false, modelId: explicitModelId,
   getThinkingLevel, resolveAccount, createAssistantMessageEventStream, getCurrentSystemPrompt,
@@ -1755,6 +1797,12 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           }
           let prompt = resumeOnly ? [{ type: 'text', text: DRAINED_RESUME_PROMPT }]
             : transcriptPrompt(context.messages, state?.submitted ? newUserSelection : undefined);
+          if (!resumeOnly && state?.submitted && state.phase !== 'ready' && state.phase !== 'drained') {
+            const interruptedNotice = buildInterruptedReplyNotice(branch, state.submitted);
+            if (interruptedNotice) {
+              prompt = [{ type: 'text', text: interruptedNotice }, ...prompt];
+            }
+          }
           await options.onPayload?.({ model: model.id, transport: 'acp' }, model);
           const requestedEffort = ordinary
             ? ((typeof options.reasoning === 'string' && options.reasoning !== 'off' ? options.reasoning : undefined)
