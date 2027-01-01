@@ -21,6 +21,9 @@ let terminalCleared = 0;
 let researchWork = 0;
 /** Active detached eval cells (codemode pending-work). */
 let codemodeWork = 0;
+/** Auto-compact pending state: in-flight (`active`) vs idle pre-expiry timer (`scheduled`). */
+let autoCompactActive = 0;
+let autoCompactScheduled = 0;
 // The cache warmer's live state as `get_cache_warming` reports it.
 let warming = { enabled: true, hours: 2, state: 'inactive' };
 // The service-tier extension's live state; `/fast on|off` and `/ultrafast on|off` flip it like
@@ -193,6 +196,19 @@ lines.on('line', (line) => {
         warming = { ...warming, state: warming.enabled ? 'scheduled' : 'inactive' };
         timer = setTimeout(settle, 10);
       }
+      else if (command.message?.includes('schedule-auto-compact')) {
+        autoCompactScheduled = 1;
+        timer = setTimeout(settle, 10);
+      }
+      else if (command.message?.includes('clear-auto-compact')) {
+        autoCompactActive = 0;
+        autoCompactScheduled = 0;
+        timer = setTimeout(settle, 10);
+      }
+      else if (command.message?.includes('busy-auto-compact')) {
+        autoCompactActive = 1;
+        timer = setTimeout(settle, 10);
+      }
       else if (command.message === 'lone') {
         emit({ type: 'message_update', message: { role: 'assistant', timestamp: Date.now(),
           content: [{ type: 'text', text: 'half of a pair \uD83D stays behind' }] } });
@@ -241,6 +257,8 @@ lines.on('line', (line) => {
         const mode = running ? 'steer' : 'turn';
         // A delivered `busy-children` ends its turn with a subagent still running.
         if (command.data.text === 'busy-children') pendingWork = 1;
+        if (command.data.text === 'schedule-auto-compact') autoCompactScheduled = 1;
+        if (command.data.text === 'busy-auto-compact') autoCompactActive = 1;
         deliveries.push({ data: command.data, mode });
         if (scripted.length) { data = scripted.shift(); break; }
         manager.appendCustomMessageEntry('rubato-session-message', `from ${command.data.from.title}: ${command.data.text}`, true, command.data);
@@ -276,6 +294,7 @@ lines.on('line', (line) => {
       if (command.name === 'rubato.terminal.clear-persisted') { terminalCleared += 1; terminalRunningBackgrounds = 0; terminalWatching = 0; terminalWork = 0; data = { cleared: true, count: terminalCleared }; break; }
       if (command.name === 'rubato.research.pending-work') { data = { active: researchWork, undelivered: 0 }; break; }
       if (command.name === 'rubato.codemode.pending-work') { data = { active: codemodeWork, undelivered: 0 }; break; }
+      if (command.name === 'rubato.auto-compact.pending') { data = { active: autoCompactActive, scheduled: autoCompactScheduled }; break; }
       if (command.name !== 'rubato.task.pending-work') { emit({ id: command.id, type: 'response', command: command.type, success: false, error: 'Unknown extension RPC request' }); return; }
       data = { active: pendingWork }; break;
     default: emit({ id: command.id, type: 'response', command: command.type, success: false, error: 'Unsupported fixture command' }); return;

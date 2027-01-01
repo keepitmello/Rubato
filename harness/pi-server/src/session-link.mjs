@@ -1195,6 +1195,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       + pendingCount(terminal)
       + pendingCount(research)
       + pendingCount(codemode)
+      // Only in-flight wrap-up/compaction/checkpoint (`active`) holds a finished lead; an idle pre-expiry timer (`scheduled`) must not delay companion notices.
       + count(autoCompact?.active)
       + (goalComing ? 1 : 0);
     return total > 0 ? total : taskStatusUnknown ? 1 : 0;

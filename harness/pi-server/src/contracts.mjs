@@ -28,7 +28,7 @@ export const TERMINAL_CLEAR_PERSISTED_REQUEST = 'rubato.terminal.clear-persisted
 export const RESEARCH_PENDING_WORK_REQUEST = 'rubato.research.pending-work';
 /** Answered by the codemode extension: active detached eval cells and queued completion notifications. */
 export const CODEMODE_PENDING_WORK_REQUEST = 'rubato.codemode.pending-work';
-/** Answered by the compaction extension: whether a pre-expiry auto-compact timer or wrap-up is active. */
+/** Answered by the compaction extension: `{ active, scheduled }` for in-flight wrap-up/compaction/checkpoint vs an idle pre-expiry timer. */
 export const AUTO_COMPACT_PENDING_WORK_REQUEST = 'rubato.auto-compact.pending';
 export const AUTO_COMPACT_GET_REQUEST = 'rubato.auto-compact.get';
 export const AUTO_COMPACT_SET_REQUEST = 'rubato.auto-compact.set';

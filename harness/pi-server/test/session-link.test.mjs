@@ -2678,3 +2678,24 @@ test('companion session_create defaults to leadLight (standard) when tier is omi
   const legacyMainLead = await api.create({ from: companion.id, cwd: root, title: 'Legacy main', text: 'Legacy escalation.', tier: 'main' });
   assert.equal(legacyMainLead.model, 'fixture/deep');
 });
+
+test('idle pre-expiry auto-compact timer does not hold companion completion notice', async (t) => {
+  const { api, root, make, client } = await setup(t, { followPollMs: 25 });
+  const companion = await make('Roo', { companion: true, companionId: 'roo' });
+  const created = await api.create({ from: companion.id, cwd: root, title: 'Pre-expiry timer lead', text: 'schedule-auto-compact' });
+
+  // The lead finishes its turn with an idle pre-expiry auto-compact timer armed (`scheduled: 1, active: 0`).
+  // Companion follow must notify the companion immediately instead of holding the notice for the timer duration.
+  await until(async () => {
+    const messages = (await api.read({ from: created.sessionId, sessionId: companion.id, messages: 10 })).messages;
+    return messages.some((m) => /Finished its turn\./.test(m.text ?? ''));
+  }, 5_000);
+
+  const c = await client();
+  await c.attach(created.sessionId);
+  const pending = await c.command({ type: 'get_pending_work' });
+  assert.equal(pending.streamBlocking, 0);
+  assert.equal(pending.autoCompactScheduled, 1);
+  assert.equal(pending.total, 1);
+  await c.close();
+});

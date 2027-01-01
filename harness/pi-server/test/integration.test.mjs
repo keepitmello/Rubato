@@ -472,6 +472,25 @@ test('idle unload waits on active research and detached eval work, and get_pendi
   assert.equal(warmPending.warming, 1);
   assert.equal(warmPending.total, 1);
   await client.command({ type: 'set_session_cache_warming', enabled: false });
+
+  // An idle pre-expiry auto-compact timer also holds the runtime (total > 0) without blocking presentation stream detach (streamBlocking === 0).
+  await client.command({ type: 'prompt', message: 'schedule-auto-compact' });
+  await until(async () => !(await client.snapshot()).state.isStreaming);
+  const autoCompactScheduledPending = await client.command({ type: 'get_pending_work' });
+  assert.equal(autoCompactScheduledPending.streamBlocking, 0);
+  assert.equal(autoCompactScheduledPending.autoCompactScheduled, 1);
+  assert.equal(autoCompactScheduledPending.autoCompact, 1);
+  assert.equal(autoCompactScheduledPending.total, 1);
+  await client.detach();
+  await delay(120);
+  assert.equal(
+    (await client.list()).find((entry) => entry.sessionId === session.sessionId)?.runtimeId,
+    original.runtimeId,
+    'scheduled pre-expiry auto-compact timer keeps detached runtime resident',
+  );
+  await client.attach(session.sessionId);
+  await client.command({ type: 'prompt', message: 'clear-auto-compact' });
+  await until(async () => !(await client.snapshot()).state.isStreaming);
   await client.detach();
   await until(async () => (await client.list()).find((entry) => entry.sessionId === session.sessionId)?.runtimeId === null);
 });

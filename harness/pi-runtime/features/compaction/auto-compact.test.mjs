@@ -1537,7 +1537,7 @@ test("AGY 25m pre-expiry checkpoint does not run after thread is settled or arch
   h.addAssistant("all done", { ts: base });
   await h.emitPi("agent_settled");
   assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + AGY_PRE_EXPIRY_SAVE_MS);
-  assert.equal(h.rpc.get(AUTO_COMPACT_PENDING_RPC)().active, 1);
+  assert.deepEqual(h.rpc.get(AUTO_COMPACT_PENDING_RPC)(), { active: 0, scheduled: 1 });
 
   // User settles the thread 2 minutes later. Even if no RPC arrives before 25m, timer firing skips the save.
   t.mock.timers.tick(2 * MIN);
@@ -1546,7 +1546,7 @@ test("AGY 25m pre-expiry checkpoint does not run after thread is settled or arch
   t.mock.timers.tick(AGY_PRE_EXPIRY_SAVE_MS - 2 * MIN);
   await flushMicrotasks();
   assert.equal(h.sent.length, 0, "settled thread must not fire 25m checkpoint");
-  assert.equal(h.rpc.get(AUTO_COMPACT_PENDING_RPC)().active, 0);
+  assert.deepEqual(h.rpc.get(AUTO_COMPACT_PENDING_RPC)(), { active: 0, scheduled: 0 });
   assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().enabled, true, "per-thread auto-compact preference stays intact");
   assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
 
@@ -1562,7 +1562,7 @@ test("AGY 25m pre-expiry checkpoint does not run after thread is settled or arch
 
   // Now user archives the thread while idle: pending-work check immediately clears the timer so idle unload can proceed.
   putThread("t-1", { archivedAt: new Date(Date.now()).toISOString() });
-  assert.equal(h.rpc.get(AUTO_COMPACT_PENDING_RPC)().active, 0);
+  assert.deepEqual(h.rpc.get(AUTO_COMPACT_PENDING_RPC)(), { active: 0, scheduled: 0 });
   assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
   t.mock.timers.tick(AGY_PRE_EXPIRY_SAVE_MS);
   await flushMicrotasks();
@@ -1614,7 +1614,7 @@ test("archived/settled mid-turn or at restart never schedules pre-expiry, and co
   };
   await handlers.get("agent_settled")({}, ctx);
   assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
-  assert.equal(rpc.get(AUTO_COMPACT_PENDING_RPC)().active, 0);
+  assert.deepEqual(rpc.get(AUTO_COMPACT_PENDING_RPC)(), { active: 0, scheduled: 0 });
 
   handlers.get("session_start")({}, ctx);
   assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
