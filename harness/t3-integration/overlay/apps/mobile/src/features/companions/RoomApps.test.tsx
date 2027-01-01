@@ -12,6 +12,7 @@ const s = vi.hoisted(() => ({
   share: vi.fn(),
   clip: vi.fn(),
   web: null as null | Record<string, unknown>,
+  webs: [] as Array<Record<string, unknown>>,
   inject: vi.fn(),
   menus: [] as Array<{
     actions: Array<{ id: string; title?: string }>;
@@ -89,8 +90,14 @@ vi.mock("react-native-webview", async () => {
   return {
     WebView: React.forwardRef((props: Record<string, unknown>, ref) => {
       s.web = props;
+      s.webs.push(props);
       React.useImperativeHandle(ref, () => ({ injectJavaScript: s.inject }));
-      return <div />;
+      return (
+        <div
+          data-mobile-webview=""
+          data-uri={String((props.source as { uri?: string } | undefined)?.uri ?? "")}
+        />
+      );
     }),
   };
 });
@@ -183,6 +190,7 @@ beforeEach(() => {
   root = createRoot(host);
   s.menus.length = 0;
   s.web = null;
+  s.webs.length = 0;
 
   s.os = "ios";
   s.mode = "dark";
@@ -571,12 +579,23 @@ it("renders custom app icons and Room wallpapers (companion asset, gradient, and
       ],
       shellAppId: null,
       defaultView: "room" as const,
-      ...(wallpaper ? { wallpaper } : {}),
+      ...(wallpaper
+        ? {
+            wallpaper,
+            ...(wallpaper === "assets/bg.webp"
+              ? {
+                  wallpaperUrl:
+                    "/rubato/companion-apps/segno/_asset?path=assets%2Fbg.webp&__rubato_media=tok1",
+                }
+              : {}),
+          }
+        : {}),
       canUndo: Boolean(wallpaper),
     },
     loaded: true,
     failed: false,
     baseUrl: "http://127.0.0.1:3773",
+    environmentId: env,
     companionId: "segno",
     refresh: vi.fn(),
     change: vi.fn(async () => {}),
@@ -584,6 +603,18 @@ it("renders custom app icons and Room wallpapers (companion asset, gradient, and
     stop: vi.fn(async () => {}),
     restart: vi.fn(async () => {}),
     remove: vi.fn(async () => {}),
+  });
+
+  s.post.mockImplementation(async (_e, _r, _a, body: { action: string; method?: string }) => {
+    if (body.action === "host" && body.method === "apps.url") {
+      return {
+        result: {
+          app: withIcon,
+          url: "/rubato/companion-apps/segno/notes/?__rubato_ticket=w1",
+        },
+      };
+    }
+    return { result: true };
   });
 
   await act(async () =>
@@ -601,7 +632,7 @@ it("renders custom app icons and Room wallpapers (companion asset, gradient, and
     (el) => el.src,
   );
   expect(imgs).toContain(
-    "http://127.0.0.1:3773/rubato/companion-apps/segno/_asset?path=assets%2Fbg.webp",
+    "http://127.0.0.1:3773/rubato/companion-apps/segno/_asset?path=assets%2Fbg.webp&__rubato_media=tok1",
   );
   expect(
     imgs.filter((u) => u === "http://127.0.0.1:3773/rubato/companion-apps/segno/_icon/notes?v=7")
@@ -620,4 +651,130 @@ it("renders custom app icons and Room wallpapers (companion asset, gradient, and
     ),
   );
   expect(host.querySelector("lineargradient")).toBeTruthy();
+});
+
+it("renders live widget WebViews on mobile Room with unlocked props, SDK bridge, expand-to-fullscreen, and offline fallback", async () => {
+  const widgetApp: CompanionApp = {
+    ...pinned,
+    id: "weather",
+    name: "날씨 위젯",
+    description: "실시간 날씨",
+    mode: "static",
+    status: "ready",
+  };
+  const brokenApp: CompanionApp = {
+    ...recent,
+    id: "broken",
+    name: "오프라인 위젯",
+    description: "연결 대기 중",
+  };
+  s.post.mockImplementation(
+    async (_e, _r, _a, body: { action: string; appId?: string; method?: string }) => {
+      if (body.action === "host" && body.method === "apps.url" && body.appId === "weather") {
+        return {
+          result: {
+            app: widgetApp,
+            url: "/rubato/companion-apps/segno/weather/?__rubato_ticket=wt1",
+          },
+        };
+      }
+      if (body.action === "host" && body.method === "apps.url" && body.appId === "broken") {
+        throw new Error("Server unreachable");
+      }
+      return { result: true };
+    },
+  );
+  const onOpen = vi.fn();
+  const refresh = vi.fn();
+  const shell = {
+    apps: [widgetApp, brokenApp, pinned],
+    layout: {
+      dock: [widgetApp.id],
+      items: [
+        { kind: "widget" as const, id: "w-weather", appId: "weather", x: 0, y: 0, w: 4, h: 2 },
+        { kind: "widget" as const, id: "w-broken", appId: "broken", x: 0, y: 2, w: 4, h: 2 },
+      ],
+      shellAppId: null,
+      defaultView: "room" as const,
+      canUndo: false,
+    },
+    loaded: true,
+    failed: false,
+    baseUrl: "http://127.0.0.1:3773",
+    environmentId: env,
+    companionId: "segno",
+    refresh,
+    change: vi.fn(async () => {}),
+    pin: vi.fn(async () => {}),
+    stop: vi.fn(async () => {}),
+    restart: vi.fn(async () => {}),
+    remove: vi.fn(async () => {}),
+  };
+
+  await act(async () =>
+    root.render(
+      <RoomAppsGrid
+        Dock={({ children }) => <div>{children}</div>}
+        shell={shell}
+        onOpen={onOpen}
+        onChat={vi.fn()}
+        top={80}
+      />,
+    ),
+  );
+
+  // Live widget requests its apps.url ticket and renders an inline WebView with unlocked props and no incognito.
+  const webviewEl = host.querySelector<HTMLDivElement>('[data-mobile-webview=""]');
+  expect(webviewEl?.dataset.uri).toBe(
+    "http://127.0.0.1:3773/rubato/companion-apps/segno/weather/?__rubato_ticket=wt1",
+  );
+  const widgetWeb = s.webs.find(
+    (w) =>
+      (w.source as { uri?: string } | undefined)?.uri ===
+      "http://127.0.0.1:3773/rubato/companion-apps/segno/weather/?__rubato_ticket=wt1",
+  )!;
+  expect(widgetWeb).toMatchObject({
+    domStorageEnabled: true,
+    sharedCookiesEnabled: true,
+    thirdPartyCookiesEnabled: true,
+    javaScriptEnabled: true,
+    javaScriptCanOpenWindowsAutomatically: true,
+    allowsLinkPreview: true,
+    nestedScrollEnabled: true,
+    allowFileAccess: false,
+  });
+  expect(widgetWeb.incognito).toBeUndefined();
+
+  // Theme sync & SDK bridge work inside the live widget WebView.
+  await act(async () => (widgetWeb.onLoadEnd as () => void)());
+  expect(s.inject.mock.calls.at(-1)![0]).toContain("rubato-theme");
+  await act(async () =>
+    (widgetWeb.onMessage as (e: unknown) => Promise<void>)({
+      nativeEvent: {
+        url: "http://127.0.0.1:3773/rubato/companion-apps/segno/weather/~s1/",
+        data: JSON.stringify({
+          type: "rubato-app",
+          id: "w-open",
+          method: "apps.open",
+          params: { appId: "notes" },
+        }),
+      },
+    }),
+  );
+  expect(onOpen).toHaveBeenCalledWith("notes");
+
+  // Compact header bar expand button launches fullscreen modal via onOpen(app.id).
+  const expandBtn = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="날씨 위젯, 전체 화면으로 보기"]',
+  )!;
+  expect(expandBtn).toBeTruthy();
+  await act(async () => expandBtn.click());
+  expect(onOpen).toHaveBeenCalledWith("weather");
+
+  // Offline / failing widget shows clean fallback description + retry/open controls instead of crashing.
+  expect(host.textContent).toContain("오프라인 위젯");
+  expect(host.textContent).toContain("연결 대기 중");
+  expect(
+    host.querySelector<HTMLButtonElement>('button[aria-label="오프라인 위젯, 다시 시도"]'),
+  ).toBeTruthy();
 });

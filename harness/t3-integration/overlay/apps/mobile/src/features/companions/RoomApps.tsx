@@ -78,6 +78,7 @@ const KO = {
   cancel: "취소하기",
   retry: "다시 시도",
   linkFailed: "이 링크를 열 수 없어요.",
+  expand: "전체 화면으로 보기",
   ready: "준비됨",
   starting: "시작 중…",
   running: "실행 중",
@@ -123,6 +124,7 @@ const EN: Record<keyof typeof KO, string> = {
   cancel: "Cancel",
   retry: "Try again",
   linkFailed: "Could not open this link.",
+  expand: "Expand to full screen",
   ready: "Ready",
   starting: "Starting…",
   running: "Running",
@@ -231,10 +233,12 @@ function AppIcon({
 
 function RoomWallpaperLayer({
   wallpaper,
+  wallpaperUrl,
   baseUrl,
   companionId,
 }: {
   readonly wallpaper: string | null | undefined;
+  readonly wallpaperUrl?: string | null;
   readonly baseUrl: string | null;
   readonly companionId: string;
 }) {
@@ -244,7 +248,10 @@ function RoomWallpaperLayer({
   if (parsed.kind === "asset" || parsed.kind === "url") {
     const uri =
       parsed.kind === "asset"
-        ? resolveMobileAssetUrl(baseUrl, roomWallpaperAssetPath(companionId, parsed.path))
+        ? resolveMobileAssetUrl(
+            baseUrl,
+            wallpaperUrl ?? roomWallpaperAssetPath(companionId, parsed.path),
+          )
         : parsed.url;
     if (!uri || failedUri === uri) return null;
     return (
@@ -539,6 +546,7 @@ export function useRoomApps(
     loaded,
     failed,
     baseUrl,
+    environmentId,
     companionId,
     refresh,
     change,
@@ -547,6 +555,470 @@ export function useRoomApps(
     restart,
     remove,
   };
+}
+
+function useMobileAppWebView({
+  environmentId,
+  companionId,
+  app,
+  widget = false,
+  onOpenApp,
+  onRoomChanged,
+  onTweak,
+  onClose,
+}: {
+  readonly environmentId: EnvironmentId | null;
+  readonly companionId: string;
+  readonly app: CompanionApp;
+  readonly widget?: boolean;
+  readonly onOpenApp?: (params: CompanionAppOpenParams) => boolean;
+  readonly onRoomChanged?: () => void;
+  readonly onTweak?: (draftText: string) => void;
+  readonly onClose?: () => void;
+}) {
+  const t = useAppsCopy();
+  const locale = useLocale();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
+  const webRef = useRef<WebView<object>>(null);
+  const alive = useRef(false);
+  const appRef = useRef(app);
+  useLayoutEffect(() => {
+    appRef.current = app;
+  }, [app]);
+  const authRetries = useRef(0);
+  const hadHttpErrorRef = useRef(false);
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const [src, setSrc] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [starting, setStarting] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [errorDetail, setErrorDetail] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+
+  const theme = useMemo(
+    () => buildAppTheme(themeAppearance, themeId, locale, themeVariables),
+    [themeAppearance, themeId, locale, themeVariables],
+  );
+  const themeRef = useRef(theme);
+  useLayoutEffect(() => {
+    themeRef.current = theme;
+  }, [theme]);
+  const send = useCallback(
+    (event: CompanionAppResponse) => webRef.current?.injectJavaScript(dispatchScript(event)),
+    [],
+  );
+
+  // One-use ticket: never prefetch/HEAD; increment tick to reload with a fresh ticket.
+  useEffect(() => {
+    const controller = new AbortController();
+    setSrc(null);
+    setFailed(false);
+    setErrorDetail(null);
+    setLoading(true);
+    if (!environmentId) {
+      setStarting(false);
+      setErrorDetail("offline");
+      setFailed(true);
+      setLoading(false);
+      return () => controller.abort();
+    }
+    const current = appRef.current;
+    const embedded = widget && isLocalApp(current);
+    const serverStopped = current.mode === "server" && current.status !== "running";
+    const needsStart = !embedded && serverStopped;
+    setStarting(serverStopped);
+    void (async () => {
+      const prepared = await awaitPrepared(environmentId, 5_000, controller.signal);
+      if (!prepared) throw new Error("offline");
+      let opened: { url?: string; app?: CompanionApp } | undefined;
+      if (embedded) {
+        const ticket = await appsPost<{ result?: { url?: string; app?: CompanionApp } }>(
+          environmentId,
+          companionId,
+          "host",
+          { appId: app.id, method: "apps.url", params: { appId: app.id } },
+          controller.signal,
+          30_000,
+        );
+        if (ticket?.result?.url) opened = ticket.result;
+      }
+      if (!opened?.url) {
+        if (needsStart) {
+          await appsPost(
+            environmentId,
+            companionId,
+            "start",
+            { appId: app.id },
+            controller.signal,
+            30_000,
+          );
+        }
+        opened = await appsPost<{ url?: string; app?: CompanionApp }>(
+          environmentId,
+          companionId,
+          "open",
+          { appId: app.id },
+          controller.signal,
+          25_000,
+        );
+        if (!needsStart && opened?.app?.mode === "server" && opened.app.status !== "running") {
+          if (!controller.signal.aborted) setStarting(true);
+          await appsPost(
+            environmentId,
+            companionId,
+            "start",
+            { appId: app.id },
+            controller.signal,
+            30_000,
+          );
+          opened = await appsPost<{ url?: string; app?: CompanionApp }>(
+            environmentId,
+            companionId,
+            "open",
+            { appId: app.id },
+            controller.signal,
+            25_000,
+          );
+        }
+      }
+      const url = opened?.url;
+      if (typeof url !== "string" || !url.trim()) {
+        throw new Error(current.error || "Missing app URL");
+      }
+      const resolved = /^https?:\/\//i.test(url)
+        ? url
+        : `${prepared.httpBaseUrl.replace(/\/+$/, "")}${url.startsWith("/") ? url : `/${url}`}`;
+      if (!controller.signal.aborted) {
+        setStarting(false);
+        setSrc(resolved);
+      }
+    })().catch((cause: unknown) => {
+      if (!controller.signal.aborted) {
+        setStarting(false);
+        setErrorDetail(errorMessage(cause));
+        setFailed(true);
+        setLoading(false);
+      }
+    });
+    return () => controller.abort();
+  }, [environmentId, companionId, app.id, widget, tick]);
+
+  useEffect(() => {
+    if (src) send({ type: "rubato-theme", theme });
+  }, [src, theme, send]);
+
+  const onMessage = useCallback(
+    async (event: WebViewMessageEvent) => {
+      if (!alive.current || !src || !environmentId) return;
+      const sender = event.nativeEvent.url;
+      if (!sender || !/^https?:\/\//i.test(sender) || allowAppNavigation(sender, src) !== "allow")
+        return;
+      const raw = event.nativeEvent.data;
+      if (typeof raw !== "string") return;
+      if (raw.length > MAX_BRIDGE_BYTES) {
+        const idMatch = /"id"\s*:\s*"([^"\\]+)"/.exec(raw.slice(0, 512));
+        if (idMatch?.[1] && alive.current) {
+          send({ type: "rubato-result", id: idMatch[1], error: "Message too large (limit 10 MB)" });
+        }
+        return;
+      }
+      let req: CompanionAppRequest;
+      try {
+        req = JSON.parse(raw) as CompanionAppRequest;
+      } catch {
+        return;
+      }
+      if (
+        req?.type !== "rubato-app" ||
+        typeof req.id !== "string" ||
+        typeof req.method !== "string"
+      )
+        return;
+      const params = req.params && typeof req.params === "object" ? req.params : {};
+      const reply = (payload: { result?: unknown; error?: string }) => {
+        if (alive.current) send({ type: "rubato-result", id: req.id, ...payload });
+      };
+      const dispatch = async () => {
+        const { method } = req;
+        if (method === "theme") return reply({ result: themeRef.current });
+        if (method === "apps.open") {
+          const appId = typeof params.appId === "string" ? params.appId.trim() : "";
+          if (!appId) return reply({ error: "Missing appId" });
+          const mode =
+            params.mode === "split" || params.mode === "tab" || params.mode === "fullscreen"
+              ? params.mode
+              : undefined;
+          if (!onOpenApp) return reply({ error: "App navigation unavailable" });
+          const opened = onOpenApp({ appId, ...(mode ? { mode } : {}) });
+          if (!opened) return reply({ error: "Mini app not found" });
+          return reply({ result: true });
+        }
+        if (
+          !isLocalApp(app) &&
+          method !== "data.read" &&
+          method !== "data.write" &&
+          method !== "data.list" &&
+          method !== "data.delete" &&
+          !app.permissions.includes(method)
+        ) {
+          return reply({ error: "Not allowed" });
+        }
+        if (method === "clipboard") {
+          if (typeof params.text !== "string") return reply({ error: "Missing text" });
+          await Clipboard.setStringAsync(params.text);
+          return reply({ result: true });
+        }
+        if (method === "share") {
+          const url = safeExternalUrl(params.url);
+          if (params.url !== undefined && !url) return reply({ error: "Invalid URL" });
+          const text = typeof params.text === "string" ? params.text : (url ?? "");
+          if (!text) return reply({ error: "Missing text" });
+          await Share.share({
+            message: text,
+            ...(typeof params.title === "string" && { title: params.title }),
+            ...(url && { url }),
+          });
+          return reply({ result: true });
+        }
+        if (method === "notify") {
+          if (typeof params.text !== "string" || !params.text.trim())
+            return reply({ error: "Missing text" });
+          Alert.alert(typeof params.title === "string" ? params.title : app.name, params.text);
+          return reply({ result: true });
+        }
+        if (method === "message") {
+          if (typeof params.text !== "string" || !params.text.trim())
+            return reply({ error: "Missing text" });
+          if (params.draft === true) {
+            if (!onTweak) return reply({ error: "Composer unavailable" });
+            onTweak(params.text);
+            onClose?.();
+            return reply({ result: true });
+          }
+        }
+        const { result } = await appsPost<{ result: unknown }>(environmentId, companionId, "host", {
+          appId: app.id,
+          method,
+          params,
+        });
+        if (/^(tabs|room|os)\./.test(method)) onRoomChanged?.();
+        reply({ result });
+      };
+      await dispatch().catch((cause: unknown) => reply({ error: errorMessage(cause) }));
+    },
+    [src, app, companionId, environmentId, onOpenApp, onRoomChanged, onTweak, onClose, send],
+  );
+
+  const manualReload = useCallback(() => {
+    authRetries.current = 0;
+    setTick((n) => n + 1);
+  }, []);
+
+  const renderWebView = (extra?: { readonly nestedScrollEnabled?: boolean }) => {
+    if (!src) return null;
+    return (
+      <WebView
+        ref={webRef}
+        key={src}
+        source={{ uri: src }}
+        style={{ flex: 1, backgroundColor: themeVariables["--color-sheet-solid"] }}
+        originWhitelist={["*"]}
+        onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
+          if (isTopFrame === false) return true;
+          const v = allowAppNavigation(url, src);
+          if (v === "allow") return true;
+          if (v === "external") {
+            const safe = safeExternalUrl(url);
+            if (safe) void Linking.openURL(safe).catch(() => Alert.alert(t("linkFailed")));
+          }
+          return false;
+        }}
+        onOpenWindow={({ nativeEvent }) => {
+          const safe = safeExternalUrl(nativeEvent.targetUrl);
+          if (safe) void Linking.openURL(safe).catch(() => Alert.alert(t("linkFailed")));
+        }}
+        onMessage={(e) => void onMessage(e)}
+        onLoadStart={() => {
+          hadHttpErrorRef.current = false;
+          setLoading(true);
+        }}
+        onLoadEnd={() => {
+          setLoading(false);
+          if (!hadHttpErrorRef.current) authRetries.current = 0;
+          send({ type: "rubato-theme", theme: themeRef.current });
+        }}
+        onError={() => {
+          setLoading(false);
+          setFailed(true);
+        }}
+        onHttpError={(e) => {
+          const status = e.nativeEvent.statusCode;
+          if (status === 401 && authRetries.current < 2) {
+            authRetries.current += 1;
+            hadHttpErrorRef.current = true;
+            setLoading(true);
+            setTick((n) => n + 1);
+            return;
+          }
+          if (status === 401 || status >= 500) {
+            hadHttpErrorRef.current = true;
+            setLoading(false);
+            setFailed(true);
+          }
+        }}
+        javaScriptEnabled
+        javaScriptCanOpenWindowsAutomatically={true}
+        domStorageEnabled={true}
+        sharedCookiesEnabled={true}
+        thirdPartyCookiesEnabled={true}
+        allowFileAccess={false}
+        allowFileAccessFromFileURLs={false}
+        allowUniversalAccessFromFileURLs={false}
+        mixedContentMode={src.startsWith("https://") ? "never" : "compatibility"}
+        allowsLinkPreview={true}
+        {...(extra?.nestedScrollEnabled ? { nestedScrollEnabled: true } : {})}
+      />
+    );
+  };
+
+  return {
+    src,
+    loading,
+    starting,
+    failed,
+    errorDetail,
+    manualReload,
+    renderWebView,
+  };
+}
+
+function RoomWidgetTile({
+  environmentId,
+  companionId,
+  baseUrl,
+  app,
+  item,
+  onOpen,
+  onOpenApp,
+  onRoomChanged,
+  onTweak,
+}: {
+  readonly environmentId: EnvironmentId | null;
+  readonly companionId: string;
+  readonly baseUrl: string | null;
+  readonly app: CompanionApp;
+  readonly item: CompanionRoomState["items"][number];
+  readonly onOpen: (appId: string) => void;
+  readonly onOpenApp: (params: CompanionAppOpenParams) => boolean;
+  readonly onRoomChanged: () => void;
+  readonly onTweak?: (draftText: string) => void;
+}) {
+  const t = useAppsCopy();
+  const theme = useUniwindTheme();
+  const title = item.title || app.name;
+  const iconUri = resolveMobileAssetUrl(baseUrl, app.iconUrl);
+  const contentHeight = item.h >= 3 ? 240 : item.h === 1 ? 132 : 188;
+  const { src, loading, starting, failed, errorDetail, manualReload, renderWebView } =
+    useMobileAppWebView({
+      environmentId,
+      companionId,
+      app,
+      widget: true,
+      onOpenApp,
+      onRoomChanged,
+      ...(onTweak ? { onTweak } : {}),
+    });
+
+  return (
+    <View
+      className="overflow-hidden bg-grouped-card"
+      style={{
+        borderRadius:
+          Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: theme["--color-border-subtle"],
+      }}
+    >
+      <View
+        className="min-h-11 flex-row items-center gap-2 pl-3 pr-0.5"
+        style={{
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: theme["--color-border-subtle"],
+        }}
+      >
+        <AppIcon icon={app.icon} iconUrl={iconUri} size={16} boxSize={24} borderRadius={7} />
+        <Text className="min-w-0 flex-1 text-sm font-semibold text-foreground" numberOfLines={1}>
+          {title}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${title}, ${t("expand")}`}
+          onPress={() => onOpen(app.id)}
+          className="size-11 shrink-0 items-center justify-center active:opacity-60"
+        >
+          <SymbolView
+            name="arrow.up.left.and.arrow.down.right"
+            size={15}
+            tintColorClassName="text-foreground-muted"
+          />
+        </Pressable>
+      </View>
+      <View className="bg-sheet-solid" style={{ height: contentHeight }}>
+        {failed ? (
+          <View className="flex-1 items-center justify-center gap-2 px-4 py-3">
+            <Text className="text-center text-sm text-foreground-muted" numberOfLines={2}>
+              {app.description?.trim() || errorDetail || t("openFailed")}
+            </Text>
+            <View className="flex-row items-center gap-2">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${title}, ${t("retry")}`}
+                onPress={manualReload}
+                className="min-h-11 justify-center rounded-xl bg-secondary px-4 py-2 active:opacity-70"
+              >
+                <Text className="text-xs font-semibold text-secondary-foreground">
+                  {t("retry")}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${title}, ${t("open")}`}
+                onPress={() => onOpen(app.id)}
+                className="min-h-11 justify-center rounded-xl bg-primary px-4 py-2 active:opacity-70"
+              >
+                <Text className="text-xs font-semibold text-primary-foreground">{t("open")}</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : src ? (
+          <>
+            {renderWebView({ nestedScrollEnabled: true })}
+            {loading ? (
+              <View
+                pointerEvents="none"
+                className="absolute inset-0 items-center justify-center bg-sheet-solid"
+              >
+                <ActivityIndicator />
+              </View>
+            ) : null}
+          </>
+        ) : (
+          <View className="flex-1 items-center justify-center gap-2 px-4">
+            <ActivityIndicator />
+            <Text className="text-xs text-foreground-muted">
+              {t(starting ? "startingApp" : "loading")}
+            </Text>
+          </View>
+        )}
+      </View>
+    </View>
+  );
 }
 
 export function AppLaunchCard({
@@ -624,6 +1096,7 @@ export function RoomAppsGrid({
   shell,
   onOpen,
   onChat,
+  onTweak,
   top,
   Dock,
 }: {
@@ -631,6 +1104,7 @@ export function RoomAppsGrid({
   shell: ReturnType<typeof useRoomApps>;
   onOpen: (id: string) => void;
   onChat: () => void;
+  onTweak?: (draftText: string) => void;
   top: number;
 }) {
   const { apps, layout } = shell;
@@ -641,6 +1115,14 @@ export function RoomAppsGrid({
   const [width, setWidth] = useState(320);
   const ordered = [...(layout?.items ?? [])].sort((a, b) => a.y - b.y || a.x - b.x);
   const find = (id: string) => apps.find((a) => a.id === id);
+  const openFromWidget = useCallback(
+    ({ appId }: CompanionAppOpenParams) => {
+      if (!apps.some((a) => a.id === appId)) return false;
+      onOpen(appId);
+      return true;
+    },
+    [apps, onOpen],
+  );
   const running = (a: CompanionApp) => a.status === "running" || a.status === "starting";
   const pinned = layout?.dock ?? [];
   const recent = apps
@@ -697,6 +1179,7 @@ export function RoomAppsGrid({
     <View className="flex-1 bg-screen" onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
       <RoomWallpaperLayer
         wallpaper={layout?.wallpaper}
+        wallpaperUrl={layout?.wallpaperUrl}
         baseUrl={shell.baseUrl}
         companionId={shell.companionId}
       />
@@ -729,32 +1212,17 @@ export function RoomAppsGrid({
                   key={i.id}
                   style={{ width: width < 350 || i.w >= 3 ? "100%" : "50%", padding: 6 }}
                 >
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => onOpen(app.id)}
-                    className="justify-between gap-2 bg-grouped-card p-4 active:opacity-70"
-                    style={{
-                      minHeight: i.h >= 3 ? 176 : i.h === 1 ? 112 : 144,
-                      borderRadius:
-                        Platform.OS === "android"
-                          ? MOBILE_SHAPE.group.android
-                          : MOBILE_SHAPE.group.ios,
-                      borderWidth: StyleSheet.hairlineWidth,
-                      borderColor: theme["--color-border-subtle"],
-                    }}
-                  >
-                    <AppIcon
-                      icon={app.icon}
-                      iconUrl={resolveMobileAssetUrl(shell.baseUrl, app.iconUrl)}
-                      size={26}
-                      boxSize={36}
-                      borderRadius={10}
-                    />
-                    <Text className="font-semibold text-foreground">{i.title || app.name}</Text>
-                    <Text className="text-sm text-foreground-muted" numberOfLines={3}>
-                      {app.description || t(app.status)}
-                    </Text>
-                  </Pressable>
+                  <RoomWidgetTile
+                    environmentId={shell.environmentId}
+                    companionId={shell.companionId}
+                    baseUrl={shell.baseUrl}
+                    app={app}
+                    item={i}
+                    onOpen={onOpen}
+                    onOpenApp={openFromWidget}
+                    onRoomChanged={shell.refresh}
+                    {...(onTweak ? { onTweak } : {})}
+                  />
                 </View>
               );
             })}
@@ -852,217 +1320,17 @@ export function RoomAppViewer(props: {
     onRemove,
   } = props;
   const t = useAppsCopy();
-  const locale = useLocale();
   const insets = useSafeAreaInsets();
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const webRef = useRef<WebView<object>>(null);
-  const alive = useRef(false);
-  const appRef = useRef(app);
-  useLayoutEffect(() => {
-    appRef.current = app;
-  }, [app]);
-  const authRetries = useRef(0);
-  const hadHttpErrorRef = useRef(false);
-  useLayoutEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-
-  const [src, setSrc] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [starting, setStarting] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [errorDetail, setErrorDetail] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-
-  const theme = useMemo(
-    () => buildAppTheme(themeAppearance, themeId, locale, themeVariables),
-    [themeAppearance, themeId, locale, themeVariables],
-  );
-  const themeRef = useRef(theme);
-  useLayoutEffect(() => {
-    themeRef.current = theme;
-  }, [theme]);
-  const send = useCallback(
-    (event: CompanionAppResponse) => webRef.current?.injectJavaScript(dispatchScript(event)),
-    [],
-  );
-
-  // One-use ticket: never prefetch/HEAD; increment tick to reload with a fresh ticket.
-  useEffect(() => {
-    const controller = new AbortController();
-    setSrc(null);
-    setFailed(false);
-    setErrorDetail(null);
-    setLoading(true);
-    const current = appRef.current;
-    const needsStart = current.mode === "server" && current.status !== "running";
-    setStarting(needsStart);
-    void (async () => {
-      const prepared = await awaitPrepared(environmentId, 5_000, controller.signal);
-      if (!prepared) throw new Error("offline");
-      if (needsStart) {
-        await appsPost(
-          environmentId,
-          companionId,
-          "start",
-          { appId: app.id },
-          controller.signal,
-          30_000,
-        );
-      }
-      let opened = await appsPost<{ url: string; app?: CompanionApp }>(
-        environmentId,
-        companionId,
-        "open",
-        { appId: app.id },
-        controller.signal,
-        25_000,
-      );
-      if (!needsStart && opened.app?.mode === "server" && opened.app.status !== "running") {
-        if (!controller.signal.aborted) setStarting(true);
-        await appsPost(
-          environmentId,
-          companionId,
-          "start",
-          { appId: app.id },
-          controller.signal,
-          30_000,
-        );
-        opened = await appsPost<{ url: string; app?: CompanionApp }>(
-          environmentId,
-          companionId,
-          "open",
-          { appId: app.id },
-          controller.signal,
-          25_000,
-        );
-      }
-      const url = opened.url;
-      const resolved = /^https?:\/\//i.test(url)
-        ? url
-        : `${prepared.httpBaseUrl.replace(/\/+$/, "")}${url.startsWith("/") ? url : `/${url}`}`;
-      if (!controller.signal.aborted) {
-        setStarting(false);
-        setSrc(resolved);
-      }
-    })().catch((cause: unknown) => {
-      if (!controller.signal.aborted) {
-        setStarting(false);
-        setErrorDetail(errorMessage(cause));
-        setFailed(true);
-        setLoading(false);
-      }
+  const { src, loading, starting, failed, errorDetail, manualReload, renderWebView } =
+    useMobileAppWebView({
+      environmentId,
+      companionId,
+      app,
+      ...(onOpenApp ? { onOpenApp } : {}),
+      ...(onRoomChanged ? { onRoomChanged } : {}),
+      onTweak,
+      onClose,
     });
-    return () => controller.abort();
-  }, [environmentId, companionId, app.id, tick]);
-
-  useEffect(() => {
-    if (src) send({ type: "rubato-theme", theme });
-  }, [src, theme, send]);
-
-  const onMessage = useCallback(
-    async (event: WebViewMessageEvent) => {
-      if (!alive.current || !src) return;
-      const sender = event.nativeEvent.url;
-      if (!sender || !/^https?:\/\//i.test(sender) || allowAppNavigation(sender, src) !== "allow")
-        return;
-      const raw = event.nativeEvent.data;
-      if (typeof raw !== "string") return;
-      if (raw.length > MAX_BRIDGE_BYTES) {
-        const idMatch = /"id"\s*:\s*"([^"\\]+)"/.exec(raw.slice(0, 512));
-        if (idMatch?.[1] && alive.current) {
-          send({ type: "rubato-result", id: idMatch[1], error: "Message too large (limit 10 MB)" });
-        }
-        return;
-      }
-      let req: CompanionAppRequest;
-      try {
-        req = JSON.parse(raw) as CompanionAppRequest;
-      } catch {
-        return;
-      }
-      if (
-        req?.type !== "rubato-app" ||
-        typeof req.id !== "string" ||
-        typeof req.method !== "string"
-      )
-        return;
-      const params = req.params && typeof req.params === "object" ? req.params : {};
-      const reply = (payload: { result?: unknown; error?: string }) => {
-        if (alive.current) send({ type: "rubato-result", id: req.id, ...payload });
-      };
-      const dispatch = async () => {
-        const { method } = req;
-        if (method === "theme") return reply({ result: themeRef.current });
-        if (method === "apps.open") {
-          const appId = typeof params.appId === "string" ? params.appId.trim() : "";
-          if (!appId) return reply({ error: "Missing appId" });
-          const mode =
-            params.mode === "split" || params.mode === "tab" || params.mode === "fullscreen"
-              ? params.mode
-              : undefined;
-          if (!onOpenApp) return reply({ error: "App navigation unavailable" });
-          const opened = onOpenApp({ appId, ...(mode ? { mode } : {}) });
-          if (!opened) return reply({ error: "Mini app not found" });
-          return reply({ result: true });
-        }
-        if (
-          !isLocalApp(app) &&
-          method !== "data.read" &&
-          method !== "data.write" &&
-          method !== "data.list" &&
-          method !== "data.delete" &&
-          !app.permissions.includes(method)
-        ) {
-          return reply({ error: "Not allowed" });
-        }
-        if (method === "clipboard") {
-          if (typeof params.text !== "string") return reply({ error: "Missing text" });
-          await Clipboard.setStringAsync(params.text);
-          return reply({ result: true });
-        }
-        if (method === "share") {
-          const url = safeExternalUrl(params.url);
-          if (params.url !== undefined && !url) return reply({ error: "Invalid URL" });
-          const text = typeof params.text === "string" ? params.text : (url ?? "");
-          if (!text) return reply({ error: "Missing text" });
-          await Share.share({
-            message: text,
-            ...(typeof params.title === "string" && { title: params.title }),
-            ...(url && { url }),
-          });
-          return reply({ result: true });
-        }
-        if (method === "notify") {
-          if (typeof params.text !== "string" || !params.text.trim())
-            return reply({ error: "Missing text" });
-          Alert.alert(typeof params.title === "string" ? params.title : app.name, params.text);
-          return reply({ result: true });
-        }
-        if (method === "message") {
-          if (typeof params.text !== "string" || !params.text.trim())
-            return reply({ error: "Missing text" });
-          if (params.draft === true) {
-            onTweak(params.text);
-            onClose();
-            return reply({ result: true });
-          }
-        }
-        const { result } = await appsPost<{ result: unknown }>(environmentId, companionId, "host", {
-          appId: app.id,
-          method,
-          params,
-        });
-        if (/^(tabs|room|os)\./.test(method)) onRoomChanged?.();
-        reply({ result });
-      };
-      await dispatch().catch((cause: unknown) => reply({ error: errorMessage(cause) }));
-    },
-    [src, app, companionId, environmentId, onOpenApp, onRoomChanged, onTweak, onClose, send],
-  );
 
   const canRestart = app.mode === "server";
   const canStop =
@@ -1084,14 +1352,9 @@ export function RoomAppViewer(props: {
     onTweak(t(withError ? "tweakErrorPrompt" : "tweakPrompt").replace("{name}", app.name));
     onClose();
   };
-  const manualReload = () => {
-    authRetries.current = 0;
-    setTick((n) => n + 1);
-  };
   const restart = () => {
-    authRetries.current = 0;
     void onRestart(app)
-      .then(() => setTick((n) => n + 1))
+      .then(() => manualReload())
       .catch(() => Alert.alert(t("updateFailed")));
   };
 
@@ -1215,66 +1478,7 @@ export function RoomAppViewer(props: {
           </View>
         ) : src ? (
           <>
-            <WebView
-              ref={webRef}
-              key={src}
-              source={{ uri: src }}
-              style={{ flex: 1, backgroundColor: themeVariables["--color-sheet-solid"] }}
-              originWhitelist={["*"]}
-              onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
-                if (isTopFrame === false) return true;
-                const v = allowAppNavigation(url, src);
-                if (v === "allow") return true;
-                if (v === "external") {
-                  const safe = safeExternalUrl(url);
-                  if (safe) void Linking.openURL(safe).catch(() => Alert.alert(t("linkFailed")));
-                }
-                return false;
-              }}
-              onOpenWindow={({ nativeEvent }) => {
-                const safe = safeExternalUrl(nativeEvent.targetUrl);
-                if (safe) void Linking.openURL(safe).catch(() => Alert.alert(t("linkFailed")));
-              }}
-              onMessage={(e) => void onMessage(e)}
-              onLoadStart={() => {
-                hadHttpErrorRef.current = false;
-                setLoading(true);
-              }}
-              onLoadEnd={() => {
-                setLoading(false);
-                if (!hadHttpErrorRef.current) authRetries.current = 0;
-                send({ type: "rubato-theme", theme: themeRef.current });
-              }}
-              onError={() => {
-                setLoading(false);
-                setFailed(true);
-              }}
-              onHttpError={(e) => {
-                const status = e.nativeEvent.statusCode;
-                if (status === 401 && authRetries.current < 2) {
-                  authRetries.current += 1;
-                  hadHttpErrorRef.current = true;
-                  setLoading(true);
-                  setTick((n) => n + 1);
-                  return;
-                }
-                if (status === 401 || status >= 500) {
-                  hadHttpErrorRef.current = true;
-                  setLoading(false);
-                  setFailed(true);
-                }
-              }}
-              javaScriptEnabled
-              javaScriptCanOpenWindowsAutomatically={true}
-              domStorageEnabled={true}
-              sharedCookiesEnabled={true}
-              thirdPartyCookiesEnabled={true}
-              allowFileAccess={false}
-              allowFileAccessFromFileURLs={false}
-              allowUniversalAccessFromFileURLs={false}
-              mixedContentMode={src.startsWith("https://") ? "never" : "compatibility"}
-              allowsLinkPreview={true}
-            />
+            {renderWebView()}
             {loading ? (
               <View
                 pointerEvents="none"

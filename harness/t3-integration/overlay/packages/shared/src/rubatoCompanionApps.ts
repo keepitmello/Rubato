@@ -45,6 +45,7 @@ export interface CompanionRoomState {
   readonly shellAppId: string | null;
   readonly defaultView: "chat" | "room";
   readonly wallpaper?: string | null;
+  readonly wallpaperUrl?: string | null;
   readonly customCss?: string | null;
   readonly canUndo: boolean;
 }
@@ -368,10 +369,112 @@ export function roomWallpaperAssetPath(companionId: string, relativePath: string
   return `/rubato/companion-apps/${encodeURIComponent(companionId)}/_asset?path=${encodeURIComponent(relativePath)}`;
 }
 
+function sanitizeScopedCssBody(input: string): string {
+  const out: string[] = [];
+  const stack: Array<"{" | "(" | "["> = [];
+  let i = 0;
+  while (i < input.length) {
+    const ch = input[i]!;
+    if (ch === "/" && input[i + 1] === "*") {
+      const end = input.indexOf("*/", i + 2);
+      if (end >= 0) {
+        out.push(input.slice(i, end + 2));
+        i = end + 2;
+      } else {
+        out.push(input.slice(i), "*/");
+        i = input.length;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      out.push(quote);
+      i += 1;
+      let closed = false;
+      while (i < input.length) {
+        const c = input[i]!;
+        if (c === "\\") {
+          if (i + 1 >= input.length) {
+            i += 1;
+            break;
+          }
+          if (input[i + 1] === "\r" && input[i + 2] === "\n") {
+            out.push("\\\r\n");
+            i += 3;
+            continue;
+          }
+          out.push("\\", input[i + 1]!);
+          i += 2;
+          continue;
+        }
+        if (c === quote) {
+          out.push(quote);
+          i += 1;
+          closed = true;
+          break;
+        }
+        if (c === "\n" || c === "\r" || c === "\f") {
+          // Per CSS Syntax Level 3, an unescaped newline ends a string as <bad-string-token>.
+          out.push(quote, c);
+          i += 1;
+          closed = true;
+          break;
+        }
+        out.push(c);
+        i += 1;
+      }
+      if (!closed) out.push(quote);
+      continue;
+    }
+    if (ch === "\\") {
+      if (i + 1 >= input.length) {
+        i += 1;
+        continue;
+      }
+      const next = input[i + 1]!;
+      if (next === "\n" || next === "\r" || next === "\f") {
+        out.push(next);
+        i += 2;
+        continue;
+      }
+      out.push("\\", next);
+      i += 2;
+      continue;
+    }
+    if (ch === "{" || ch === "(" || ch === "[") {
+      stack.push(ch);
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+    if (ch === "}" || ch === ")" || ch === "]") {
+      const expected = ch === "}" ? "{" : ch === ")" ? "(" : "[";
+      if (stack.at(-1) === expected) {
+        stack.pop();
+        out.push(ch);
+      }
+      i += 1;
+      continue;
+    }
+    out.push(ch);
+    i += 1;
+  }
+  while (stack.length > 0) {
+    const open = stack.pop();
+    out.push(open === "{" ? "}" : open === "(" ? ")" : "]");
+  }
+  // Neutralize </style AFTER delimiter balancing so dropped tokens cannot reconstruct it.
+  return out
+    .join("")
+    .replace(/<\/(?=\s*style)/gi, "<\\/")
+    .trim();
+}
+
 export function scopeRoomCss(css: string | null | undefined): string {
   if (typeof css !== "string") return "";
   const trimmed = css.trim();
   if (!trimmed) return "";
-  if (/^@scope\b/i.test(trimmed)) return trimmed;
-  return `@scope ([data-rubato-apps-canvas]) {\n${trimmed}\n}`;
+  const body = sanitizeScopedCssBody(trimmed);
+  if (!body) return "";
+  return `@scope ([data-rubato-apps-canvas]) {\n${body}\n}`;
 }

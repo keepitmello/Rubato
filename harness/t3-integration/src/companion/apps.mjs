@@ -4,27 +4,109 @@ import { readdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { landsInside, segnoPaths, writeFileAtomic } from '../../../companion/home.mjs';
-import { listCompanions } from '../../../companion/registry.mjs';
 import { runtimeFor, staticFile } from '../../../companion/apps/runtime.mjs';
 import { createScheduleService } from '../schedule/service.mjs';
 
 const prefix = '/rubato/companion-apps/';
 const sessions = new Map();
-const companionHomes = new Map();
+const mediaTokens = new Map();
+const mediaTokenByScope = new Map();
 const sessionMs = 12 * 60 * 60_000;
+const mediaRotateMs = Math.floor(sessionMs / 2);
 const ROOT_ESCAPE_PREFIX = '__rubato_root__/';
 const GATEWAY_COOKIES = /^(?:rubato_app|rubato_session|t3[_-](?:session|auth))$/i;
 const ASSET_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'svg', 'ico']);
 
-function resolveCompanionHome(companionId, env = process.env) {
-  if (typeof companionId !== 'string' || !/^[\w-]+$/.test(companionId)) return null;
-  if (companionHomes.has(companionId)) return companionHomes.get(companionId);
-  try {
-    const found = listCompanions(env).find(c => c.id === companionId);
-    if (found?.home) return found.home;
-  } catch {}
-  if (companionId === 'segno') return segnoPaths(env).home;
+function getMediaToken(companionId, home) {
+  const scopeKey = `${companionId}\0${home}`;
+  const existing = mediaTokenByScope.get(scopeKey);
+  if (existing) {
+    const entry = mediaTokens.get(existing);
+    if (entry && entry.expires - Date.now() > mediaRotateMs) return existing;
+  }
+  const token = randomBytes(24).toString('base64url');
+  const entry = { companionId, home, scopeKey, expires: Date.now() + sessionMs };
+  mediaTokens.set(token, entry);
+  mediaTokenByScope.set(scopeKey, token);
+  const expire = () => {
+    if (mediaTokens.get(token) !== entry) return;
+    const remaining = entry.expires - Date.now();
+    if (remaining > 0) {
+      setTimeout(expire, remaining).unref();
+      return;
+    }
+    mediaTokens.delete(token);
+    if (mediaTokenByScope.get(scopeKey) === token) mediaTokenByScope.delete(scopeKey);
+  };
+  setTimeout(expire, sessionMs).unref();
+  return token;
+}
+
+export function revokeMediaTokens(companionId, home) {
+  for (const [token, entry] of mediaTokens) {
+    if (entry.companionId === companionId && (!home || entry.home === home)) {
+      mediaTokens.delete(token);
+      if (mediaTokenByScope.get(entry.scopeKey) === token) mediaTokenByScope.delete(entry.scopeKey);
+    }
+  }
+}
+
+function authorizeMedia(request, companionId, url) {
+  const now = Date.now();
+  const token = url.searchParams.get('__rubato_media');
+  if (token) {
+    const entry = mediaTokens.get(token);
+    if (entry && entry.companionId === companionId && entry.expires > now) {
+      return entry.home;
+    }
+  }
+  const cookie = request.headers.get('cookie')?.match(/(?:^|;\s*)rubato_app=([\w-]+)/)?.[1];
+  if (cookie) {
+    const sess = sessions.get(cookie);
+    if (sess && !sess.ticket && sess.expires > now && sess.scope.startsWith(`${prefix}${companionId}/`)) {
+      return sess.home;
+    }
+  }
   return null;
+}
+
+function appendMediaToken(urlPath, token) {
+  const sep = urlPath.includes('?') ? '&' : '?';
+  return `${urlPath}${sep}__rubato_media=${encodeURIComponent(token)}`;
+}
+
+function assetWallpaperPath(raw) {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (!value || value.length > 2048 || /[\u0000-\u001f\u007f]/.test(value)) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return null;
+  if (/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(value)) return null;
+  if (value.startsWith('/') || value.startsWith('\\') || /(^|[\\/])\.\.([\\/]|$)/.test(value)) return null;
+  const normalized = value.replace(/^(?:\.\/)+/, '').replace(/\\/g, '/');
+  if (!normalized || !/\.(?:png|jpe?g|webp|gif|avif|svg|ico)$/i.test(normalized)) return null;
+  return normalized;
+}
+
+function decorateApp(app, companionId, home) {
+  if (!app || typeof app !== 'object' || typeof app.iconUrl !== 'string' || !app.iconUrl.startsWith(prefix)) return app;
+  return { ...app, iconUrl: appendMediaToken(app.iconUrl, getMediaToken(companionId, home)) };
+}
+
+function decorateRoom(room, companionId, home) {
+  if (!room || typeof room !== 'object') return room;
+  const rel = assetWallpaperPath(room.wallpaper);
+  if (!rel) return room;
+  const base = `${prefix}${encodeURIComponent(companionId)}/_asset?path=${encodeURIComponent(rel)}`;
+  return { ...room, wallpaperUrl: appendMediaToken(base, getMediaToken(companionId, home)) };
+}
+
+function decoratePayload(payload, companionId, home) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const next = { ...payload };
+  if (Array.isArray(next.apps)) next.apps = next.apps.map(app => decorateApp(app, companionId, home));
+  if (next.app && typeof next.app === 'object') next.app = decorateApp(next.app, companionId, home);
+  if (next.room && typeof next.room === 'object') next.room = decorateRoom(next.room, companionId, home);
+  return next;
 }
 
 function issue(scope, home, ticket = false) {
@@ -76,14 +158,13 @@ async function host(env, app, { method, params = {} }, send, options = {}) {
     throw new Error(`Permission not granted: ${method}`);
   const { home, memory } = segnoPaths(env);
   const id = env.RUBATO_COMPANION_ID || 'segno';
-  companionHomes.set(id, home);
   if (method === 'message') {
     if (typeof params.text !== 'string' || !params.text.trim()) throw new Error('Missing message');
     await send(`[Companion app: ${app.id}]\n${params.text}`);
     return true;
   }
   if (method === 'apps.list') {
-    return runtimeFor(home).run({ action: 'list', companionId: id });
+    return decoratePayload(await runtimeFor(home).run({ action: 'list', companionId: id }), id, home);
   }
   if (method === 'apps.url') {
     const targetId = typeof params.appId === 'string' ? params.appId.trim() : '';
@@ -97,11 +178,11 @@ async function host(env, app, { method, params = {} }, send, options = {}) {
     const scope = `${prefix}${id}/${targetId}/`;
     const ticketPath = `${scope}?__rubato_ticket=${issue(scope, home, true)}`;
     const url = options.origin ? new URL(ticketPath, options.origin).href : ticketPath;
-    return { app: readyApp, path: ticketPath, url };
+    return { app: decorateApp(readyApp, id, home), path: ticketPath, url };
   }
   if (method === 'room.get') {
     const { room } = await runtimeFor(home).run({ action: 'list', companionId: id });
-    return room;
+    return decorateRoom(room, id, home);
   }
   if (method === 'room.set') {
     const input = params && typeof params === 'object' ? params : {};
@@ -115,7 +196,7 @@ async function host(env, app, { method, params = {} }, send, options = {}) {
       ...('wallpaper' in input ? { wallpaper: input.wallpaper } : {}),
       ...('customCss' in input ? { customCss: input.customCss } : {}),
     });
-    return room;
+    return decorateRoom(room, id, home);
   }
   if (method === 'room.undo') {
     const input = params && typeof params === 'object' ? params : {};
@@ -124,7 +205,7 @@ async function host(env, app, { method, params = {} }, send, options = {}) {
       companionId: id,
       ...('reset' in input ? { reset: input.reset } : {}),
     });
-    return room;
+    return decorateRoom(room, id, home);
   }
   if (method === 'tabs.list') {
     const { tabs, defaultTab } = await runtimeFor(home).run({ action: 'list' });
@@ -230,7 +311,6 @@ async function host(env, app, { method, params = {} }, send, options = {}) {
 export async function manageApps(env, input, send, options = {}) {
   const { home } = segnoPaths(env);
   const id = env.RUBATO_COMPANION_ID || 'segno';
-  companionHomes.set(id, home);
   const runtime = runtimeFor(home);
   const { action, appId } = input;
   if (action === 'host' || action === 'launch') {
@@ -247,9 +327,9 @@ export async function manageApps(env, input, send, options = {}) {
       if (!thread) throw new Error('Open the companion room first');
       await bridge.appendSessionMessage(thread, item);
     });
-    return { app, ...delivery };
+    return { app: decorateApp(app, id, home), ...delivery };
   }
-  const result = await runtime.run({ ...input, companionId: id });
+  const result = decoratePayload(await runtime.run({ ...input, companionId: id }), id, home);
   if (action === 'remove' || action === 'open') {
     const scope = `${prefix}${id}/${appId}/`;
     if (action === 'remove') {
@@ -333,10 +413,8 @@ async function streamImageFile(request, file) {
   return new Response(request.method === 'HEAD' ? null : Readable.toWeb(createReadStream(file)), { headers });
 }
 
-async function serveCompanionAsset(request, companionId, rawPath, env) {
+async function serveCompanionAsset(request, home, rawPath) {
   if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405 });
-  const home = resolveCompanionHome(companionId, env);
-  if (!home) return new Response('Companion not found', { status: 404 });
   let rel;
   try { rel = validateRelativePath(rawPath); } catch { return new Response('Invalid asset path', { status: 400 }); }
   const segs = rel.split(/[\\/]/).filter(seg => seg && seg !== '.');
@@ -355,10 +433,8 @@ async function serveCompanionAsset(request, companionId, rawPath, env) {
   return streamImageFile(request, realFile);
 }
 
-async function serveAppIcon(request, companionId, appId, env) {
+async function serveAppIcon(request, home, appId) {
   if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405 });
-  const home = resolveCompanionHome(companionId, env);
-  if (!home) return new Response('Companion not found', { status: 404 });
   let resolved;
   try {
     resolved = runtimeFor(home).iconFile(appId);
@@ -392,10 +468,11 @@ function forwardHeaders(request, base) {
     else headers.delete('cookie');
   }
   const referer = headers.get('referer');
-  if (referer && referer.includes('__rubato_ticket=')) {
+  if (referer && (referer.includes('__rubato_ticket=') || referer.includes('__rubato_media='))) {
     try {
       const parsed = new URL(referer);
       parsed.searchParams.delete('__rubato_ticket');
+      parsed.searchParams.delete('__rubato_media');
       headers.set('referer', parsed.href);
     } catch {}
   }
@@ -461,9 +538,19 @@ export async function serveApp(request, env = process.env) {
   if (url.pathname === `${prefix}_kit.css`) return new Response(await readFile(new URL('./app-kit.css', import.meta.url)),
     { headers: { 'content-type': 'text/css; charset=utf-8', 'access-control-allow-origin': '*', 'cache-control': 'no-cache' } });
   const assetMatch = /^\/rubato\/companion-apps\/([\w-]+)\/_asset$/.exec(url.pathname);
-  if (assetMatch) return serveCompanionAsset(request, assetMatch[1], url.searchParams.get('path'), env);
+  if (assetMatch) {
+    if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405 });
+    const home = authorizeMedia(request, assetMatch[1], url);
+    if (!home) return new Response('Unauthorized', { status: 401, headers: { 'cache-control': 'private, no-store' } });
+    return serveCompanionAsset(request, home, url.searchParams.get('path'));
+  }
   const iconMatch = /^\/rubato\/companion-apps\/([\w-]+)\/_icon\/([\w-]+)$/.exec(url.pathname);
-  if (iconMatch) return serveAppIcon(request, iconMatch[1], iconMatch[2], env);
+  if (iconMatch) {
+    if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405 });
+    const home = authorizeMedia(request, iconMatch[1], url);
+    if (!home) return new Response('Unauthorized', { status: 401, headers: { 'cache-control': 'private, no-store' } });
+    return serveAppIcon(request, home, iconMatch[2]);
+  }
   const match = /^\/rubato\/companion-apps\/([\w-]+)\/([\w-]+)\/(?:~([\w-]+)\/)?(.*)$/.exec(url.pathname);
   if (!match) return new Response(null, { status: 404 });
   const [, id, appId, token, relative] = match;

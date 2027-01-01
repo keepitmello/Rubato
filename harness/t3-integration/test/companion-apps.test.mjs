@@ -8,7 +8,7 @@ import vm from 'node:vm';
 import { runtimeFor } from '../../companion/apps/runtime.mjs';
 import { writeState } from '../../companion/companion.mjs';
 import { RubatoPiBridge } from '../src/bridge.mjs';
-import { serveApp } from '../src/companion/apps.mjs';
+import { revokeMediaTokens, serveApp } from '../src/companion/apps.mjs';
 import { createCompanionService, handleCompanionRequest } from '../src/companion/service.mjs';
 
 const get = (url, init) => serveApp(new Request(new URL(url, 'http://local'), init));
@@ -273,7 +273,7 @@ test('local apps have ungated host stores (read/write/list/delete/base64/colon/s
 });
 
 test('companion _asset wallpaper route, _icon route with landsInside guards, and room.set wallpaper/customCss', async t => {
-  const { post, home, root, dir } = await setup(t, { icon: 'assets/pin.svg' });
+  const { post, open, home, root, dir } = await setup(t, { icon: 'assets/pin.svg' });
   const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   const svgBody = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>';
   await mkdir(path.join(home, 'assets'), { recursive: true });
@@ -288,38 +288,102 @@ test('companion _asset wallpaper route, _icon route with landsInside guards, and
   await writeFile(outside, pngBytes);
   await symlink(outside, path.join(home, 'escaped.png'));
 
-  // list exposes iconUrl for custom SVG icon
-  const listed = await post('list', { appId: undefined });
-  assert.match(listed.apps[0].iconUrl, /^\/rubato\/companion-apps\/segno\/_icon\/places\?v=\d+$/);
+  // Unauthenticated _asset and _icon requests are rejected with 401.
+  assert.equal((await get('/rubato/companion-apps/segno/_icon/places')).status, 401);
+  assert.equal((await get('/rubato/companion-apps/segno/_icon/places?__rubato_media=bogus')).status, 401);
+  assert.equal((await get('/rubato/companion-apps/segno/_asset?path=wallpaper.png')).status, 401);
+  assert.equal((await get('/rubato/companion-apps/segno/_asset?path=wallpaper.png&__rubato_media=bogus')).status, 401);
 
-  // _icon serves custom app icon cleanly without needing an app-session ticket, and sandboxes SVG
+  // list and get expose scoped media tokens on app.iconUrl.
+  const listed = await post('list', { appId: undefined });
+  assert.match(listed.apps[0].iconUrl, /^\/rubato\/companion-apps\/segno\/_icon\/places\?v=\d+&__rubato_media=[\w-]+$/);
+  const fetchedApp = await post('get');
+  assert.equal(fetchedApp.app.iconUrl, listed.apps[0].iconUrl);
+  const segnoToken = new URL(listed.apps[0].iconUrl, 'http://local').searchParams.get('__rubato_media');
+  assert.ok(segnoToken);
+
+  // _icon serves custom app icon repeatedly with the reusable media token and sandboxes SVG.
   const iconRes = await get(listed.apps[0].iconUrl);
   assert.equal(iconRes.status, 200);
   assert.equal(iconRes.headers.get('content-type'), 'image/svg+xml');
   assert.equal(iconRes.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(iconRes.headers.get('content-security-policy'), 'sandbox');
   assert.equal(await iconRes.text(), svgBody);
-  assert.equal((await get('/rubato/companion-apps/segno/_icon/missing')).status, 404);
+  assert.equal((await get(listed.apps[0].iconUrl)).status, 200);
+  assert.equal((await get(`/rubato/companion-apps/segno/_icon/missing?__rubato_media=${segnoToken}`)).status, 404);
 
-  // _asset serves safe companion-home images and blocks traversal, symlinks outside home, and non-image secrets
-  const wpPng = await get('/rubato/companion-apps/segno/_asset?path=wallpaper.png');
+  // set_room and undo_shell attach scoped media tokens to room.wallpaperUrl for companion-home images.
+  const withPng = await post('set_room', { appId: undefined, wallpaper: 'wallpaper.png' });
+  assert.match(withPng.room.wallpaperUrl, /^\/rubato\/companion-apps\/segno\/_asset\?path=wallpaper\.png&__rubato_media=[\w-]+$/);
+  const wpPng = await get(withPng.room.wallpaperUrl);
   assert.equal(wpPng.status, 200);
   assert.equal(wpPng.headers.get('content-type'), 'image/png');
   assert.equal(wpPng.headers.get('x-content-type-options'), 'nosniff');
   assert.deepEqual(Buffer.from(await wpPng.arrayBuffer()), pngBytes);
+  // Reusable across reloads (not a one-use ticket).
+  assert.equal((await get(withPng.room.wallpaperUrl)).status, 200);
 
-  const wpWebp = await get('/rubato/companion-apps/segno/_asset?path=assets/bg.webp');
+  const withWebp = await post('set_room', { appId: undefined, wallpaper: 'assets/bg.webp' });
+  const wpWebp = await get(withWebp.room.wallpaperUrl);
   assert.equal(wpWebp.status, 200);
   assert.equal(wpWebp.headers.get('content-type'), 'image/webp');
 
-  const wpSvg = await get('/rubato/companion-apps/segno/_asset?path=assets/pattern.svg');
+  // list also includes authenticated room.wallpaperUrl; undo_shell restores previous wallpaperUrl.
+  const listedStyled = await post('list', { appId: undefined });
+  assert.equal(listedStyled.room.wallpaperUrl, withWebp.room.wallpaperUrl);
+  const undonePng = await post('undo_shell', { appId: undefined });
+  assert.equal(undonePng.room.wallpaper, 'wallpaper.png');
+  assert.equal((await get(undonePng.room.wallpaperUrl)).status, 200);
+  const resetClean = await post('undo_shell', { appId: undefined, reset: true });
+  assert.equal('wallpaperUrl' in resetClean.room, false);
+
+  // Active app session cookie for the same companion/home is also accepted.
+  const { cookie: segnoCookie } = await open();
+  const wpViaCookie = await get('/rubato/companion-apps/segno/_asset?path=wallpaper.png', { headers: { cookie: segnoCookie } });
+  assert.equal(wpViaCookie.status, 200);
+  const iconViaCookie = await get('/rubato/companion-apps/segno/_icon/places', { headers: { cookie: segnoCookie } });
+  assert.equal(iconViaCookie.status, 200);
+
+  const wpSvg = await get(`/rubato/companion-apps/segno/_asset?path=assets/pattern.svg&__rubato_media=${segnoToken}`);
   assert.equal(wpSvg.status, 200);
   assert.equal(wpSvg.headers.get('content-security-policy'), 'sandbox');
 
-  assert.equal((await get('/rubato/companion-apps/segno/_asset?path=../outside.png')).status, 400);
-  assert.equal((await get('/rubato/companion-apps/segno/_asset?path=escaped.png')).status, 403);
-  assert.equal((await get('/rubato/companion-apps/segno/_asset?path=settings.json')).status, 403);
-  assert.equal((await get('/rubato/companion-apps/segno/_asset?path=missing.png')).status, 404);
+  // Authenticated _asset still blocks traversal, symlinks outside home, and non-image secrets.
+  assert.equal((await get(`/rubato/companion-apps/segno/_asset?path=../outside.png&__rubato_media=${segnoToken}`)).status, 400);
+  assert.equal((await get(`/rubato/companion-apps/segno/_asset?path=escaped.png&__rubato_media=${segnoToken}`)).status, 403);
+  assert.equal((await get(`/rubato/companion-apps/segno/_asset?path=settings.json&__rubato_media=${segnoToken}`)).status, 403);
+  assert.equal((await get(`/rubato/companion-apps/segno/_asset?path=missing.png&__rubato_media=${segnoToken}`)).status, 404);
+
+  // Cross-companion isolation: companion A token/cookie cannot fetch companion B's _asset or _icon, and vice versa.
+  const otherHome = path.join(dir, 'garden');
+  const otherAppDir = path.join(otherHome, 'apps', 'places');
+  await mkdir(path.join(dir, '.rubato'), { recursive: true });
+  await writeFile(path.join(dir, '.rubato', 'companions.json'), JSON.stringify({
+    companions: [{ id: 'garden', title: 'Garden', memoryAgent: 'garden', home: otherHome }],
+  }));
+  await mkdir(path.join(otherAppDir, 'app'), { recursive: true });
+  await writeFile(path.join(otherAppDir, 'rubato-app.json'), JSON.stringify({ id: 'places', name: 'Garden', mode: 'static', icon: 'icon.svg' }));
+  await writeFile(path.join(otherAppDir, 'app', 'index.html'), '<h1>Garden</h1>');
+  await writeFile(path.join(otherAppDir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>');
+  await writeFile(path.join(otherHome, 'garden-wall.png'), pngBytes);
+  const otherRuntime = runtimeFor(otherHome);
+  t.after(() => otherRuntime.dispose());
+
+  const gardenList = await post('list', { companionId: 'garden', appId: undefined });
+  const gardenRoom = await post('set_room', { companionId: 'garden', appId: undefined, wallpaper: 'garden-wall.png' });
+  const gardenToken = new URL(gardenList.apps[0].iconUrl, 'http://local').searchParams.get('__rubato_media');
+  assert.ok(gardenToken);
+  assert.notEqual(gardenToken, segnoToken);
+  assert.equal((await get(gardenList.apps[0].iconUrl)).status, 200);
+  assert.equal((await get(gardenRoom.room.wallpaperUrl)).status, 200);
+  // Segno token/cookie cannot read Garden _asset or _icon.
+  assert.equal((await get(`/rubato/companion-apps/garden/_asset?path=garden-wall.png&__rubato_media=${segnoToken}`)).status, 401);
+  assert.equal((await get(`/rubato/companion-apps/garden/_icon/places?__rubato_media=${segnoToken}`)).status, 401);
+  assert.equal((await get('/rubato/companion-apps/garden/_asset?path=garden-wall.png', { headers: { cookie: segnoCookie } })).status, 401);
+  assert.equal((await get('/rubato/companion-apps/garden/_icon/places', { headers: { cookie: segnoCookie } })).status, 401);
+  // Garden token cannot read Segno _asset or _icon.
+  assert.equal((await get(`/rubato/companion-apps/segno/_asset?path=wallpaper.png&__rubato_media=${gardenToken}`)).status, 401);
+  assert.equal((await get(`/rubato/companion-apps/segno/_icon/places?__rubato_media=${gardenToken}`)).status, 401);
 
   // Host SDK room.set forwards wallpaper & customCss and room.undo restores
   const host = async (method, params) => (await post('host', { method, params })).result;
@@ -328,10 +392,18 @@ test('companion _asset wallpaper route, _icon route with landsInside guards, and
     customCss: '.room-dock { gap: 24px; }',
   });
   assert.equal(styled.wallpaper, 'assets/bg.webp');
+  assert.match(styled.wallpaperUrl, /^\/rubato\/companion-apps\/segno\/_asset\?path=assets%2Fbg\.webp&__rubato_media=[\w-]+$/);
+  assert.equal((await get(styled.wallpaperUrl)).status, 200);
   assert.equal(styled.customCss, '.room-dock { gap: 24px; }');
   const undone = await host('room.undo', {});
   assert.equal('wallpaper' in undone, false);
+  assert.equal('wallpaperUrl' in undone, false);
   assert.equal('customCss' in undone, false);
+
+  // Revoking media tokens invalidates existing tokens immediately.
+  revokeMediaTokens('segno', home);
+  assert.equal((await get(listed.apps[0].iconUrl)).status, 401);
+  assert.equal((await get(gardenList.apps[0].iconUrl)).status, 200);
 });
 
 test('proxy forwards upstream auth/cookies/CSP/redirects while stripping only Rubato gateway credentials and resolving file URLs', async t => {

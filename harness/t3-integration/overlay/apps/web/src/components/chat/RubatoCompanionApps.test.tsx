@@ -390,6 +390,7 @@ it("renders custom app icon images with SVG fallback on error, and renders Room 
     shellAppId: null,
     defaultView: "room",
     wallpaper: "assets/bg.webp",
+    wallpaperUrl: "/rubato/companion-apps/segno/_asset?path=assets%2Fbg.webp&__rubato_media=tok1",
     customCss: ".room-dock { bottom: 32px; }",
     canUndo: true,
   };
@@ -425,7 +426,7 @@ it("renders custom app icon images with SVG fallback on error, and renders Room 
   await renderDesktop(baseLayout);
   const wpImg = host.querySelector<HTMLImageElement>('[data-rubato-room-wallpaper="image"]');
   expect(wpImg?.src).toBe(
-    "http://127.0.0.1:3773/rubato/companion-apps/segno/_asset?path=assets%2Fbg.webp",
+    "http://127.0.0.1:3773/rubato/companion-apps/segno/_asset?path=assets%2Fbg.webp&__rubato_media=tok1",
   );
   const styleEl = host.querySelector<HTMLStyleElement>("style[data-rubato-room-custom-css]");
   expect(styleEl?.textContent).toContain("@scope ([data-rubato-apps-canvas])");
@@ -436,8 +437,93 @@ it("renders custom app icon images with SVG fallback on error, and renders Room 
   await renderDesktop({
     ...baseLayout,
     wallpaper: "linear-gradient(135deg, #102030, #304050)",
+    wallpaperUrl: null,
     customCss: null,
   });
   expect(host.querySelector('[data-rubato-room-wallpaper="css"]')).toBeTruthy();
   expect(host.querySelector("style[data-rubato-room-custom-css]")).toBeNull();
+});
+
+it("guarantees @scope ([data-rubato-apps-canvas]) isolation against @scope bypass, </style> breakout, and unmatched braces", () => {
+  const outerPrefix = "@scope ([data-rubato-apps-canvas]) {\n";
+  const assertStrictlyInsideScope = (scoped: string) => {
+    expect(scoped.startsWith(outerPrefix)).toBe(true);
+    expect(scoped.endsWith("\n}")).toBe(true);
+    expect(scoped).not.toMatch(/<\/\s*style/i);
+    // Walk the inner body with CSS string/comment/escape awareness: brace depth must never dip below 0 and must end at 0.
+    const inner = scoped.slice(outerPrefix.length, -2);
+    let depth = 0;
+    for (let i = 0; i < inner.length; i += 1) {
+      const ch = inner[i]!;
+      if (ch === "/" && inner[i + 1] === "*") {
+        const end = inner.indexOf("*/", i + 2);
+        expect(end).toBeGreaterThan(i + 1);
+        i = end + 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        const q = ch;
+        let closed = false;
+        for (i += 1; i < inner.length; i += 1) {
+          if (inner[i] === "\\") {
+            i += 1;
+            continue;
+          }
+          if (inner[i] === q) {
+            closed = true;
+            break;
+          }
+          expect(inner[i]).not.toBe("\n");
+        }
+        expect(closed).toBe(true);
+        continue;
+      }
+      if (ch === "\\") {
+        i += 1;
+        continue;
+      }
+      if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        expect(depth).toBeGreaterThanOrEqual(0);
+      }
+    }
+    expect(depth).toBe(0);
+  };
+
+  // Caller-supplied @scope is never allowed to bypass the outer canvas scope.
+  const scopePayload = scopeRoomCss("@scope (body) { .sidebar { display: none; } }");
+  assertStrictlyInsideScope(scopePayload);
+  expect(scopePayload).toContain("@scope (body)");
+
+  // </style> payloads (including uppercase, whitespace, and split-by-dropped-brace tricks) are neutralized.
+  for (const payload of [
+    ".a { color: red; }</style><script>alert(1)</script>",
+    ".a { content: '</STYLE>'; }",
+    "/* </style> */ .a { color: red; }",
+    "</st}yle><img src=x onerror=alert(1)>",
+  ]) {
+    assertStrictlyInsideScope(scopeRoomCss(payload));
+  }
+
+  // Unmatched closing braces, escaped backslash before }, bad-string newline breakouts, and unclosed blocks stay inside @scope.
+  for (const payload of [
+    "} body { background: red; }",
+    ".a { color: red; } } body { background: red; }",
+    ".a { color: red; } \\\\} body { background: red; }",
+    '.a { content: "\n} } body { background: red; }',
+    ".a { width: calc(100% } } body { background: red; }",
+    '.a::after { content: "}"; /* } */ color: blue;',
+    ".a { color: red; /* unclosed comment",
+    '.a { content: "unclosed',
+  ]) {
+    assertStrictlyInsideScope(scopeRoomCss(payload));
+  }
+
+  // Pure unmatched closing braces produce empty string (no style tag).
+  expect(scopeRoomCss("}}}")).toBe("");
+
+  // Valid CSS with braces inside strings and comments passes through intact.
+  const valid = '.a::after { content: "a}b"; } /* } */ .b { width: calc(100% - 8px); }';
+  expect(scopeRoomCss(valid)).toBe(`${outerPrefix}${valid}\n}`);
 });

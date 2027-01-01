@@ -1686,6 +1686,7 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
               shell={miniApps}
               onOpen={openTool}
               onChat={() => select(false)}
+              onTweak={handleTweak}
               top={measures.headerBottom}
             />
           )

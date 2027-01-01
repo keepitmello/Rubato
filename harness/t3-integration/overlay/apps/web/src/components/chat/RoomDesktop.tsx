@@ -139,7 +139,7 @@ export function RoomDesktop({
     parsedWallpaper?.kind === "asset"
       ? resolveRoomAssetUrl(
           room.environmentId,
-          roomWallpaperAssetPath(room.companionId, parsedWallpaper.path),
+          layout?.wallpaperUrl ?? roomWallpaperAssetPath(room.companionId, parsedWallpaper.path),
         )
       : parsedWallpaper?.kind === "url"
         ? parsedWallpaper.url
