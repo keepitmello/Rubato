@@ -217,11 +217,11 @@ test("buildHandoffInput uses escaped typed JSONL, preserves middle user correcti
   assert.match(clipped.prompt, /CLIPPED RECORDS: big1/);
 });
 
-test("validateHandoffText and compileHandoff reject non-stop, missing sections, overlimit bytes, and fabricated IDs", async () => {
+test("validateHandoffText and compileHandoff reject non-stop, refusals, empty stubs, overlimit bytes, and fabricated IDs while allowing natural free-form structure", async () => {
   assert.equal(cleanHandoffOutput("   "), null);
   assert.equal(validateHandoffText("No, I cannot.").ok, false);
-  assert.equal(validateHandoffText("## Confirmed direction & constraints\n- only one").ok, false);
-  assert.equal(validateHandoffText(validHandoff({ confirmed: "" })).ok, false);
+  assert.equal(validateHandoffText("## 방향\n- None\n## 다음\n- 없음", { hasRealInput: true }).ok, false);
+  assert.equal(validateHandoffText("## 지금 흐름\n- 저녁 약속은 금요일 7시로 정함 [item_id=u1]", { validItemIds: new Set(["u1"]) }).ok, true);
   assert.equal(validateHandoffText(validHandoff({ confirmed: "x".repeat(200) }), { maxNoteBytes: 100 }).ok, false);
   assert.equal(validateHandoffText(validHandoff({ confirmed: "Bad [item_id=invented]" }), { validItemIds: new Set(["u1"]) }).ok, false);
   assert.equal(validateHandoffText(validHandoff({ confirmed: "Good [item_id=u1]" }), { validItemIds: new Set(["u1"]) }).ok, true);

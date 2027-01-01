@@ -25,13 +25,6 @@ export const DEFAULT_TOOL_SUMMARY_CHARS = 180;
 export const LARGE_TOOL_OUTPUT_THRESHOLD = 400;
 export const MAX_COMM_TEXT_CHARS = 2_000;
 
-export const REQUIRED_HANDOFF_SECTIONS = Object.freeze([
-  "## Confirmed direction & constraints",
-  "## Discarded paths & failed attempts",
-  "## Verified facts & context",
-  "## Open threads & next step",
-]);
-
 const REASONING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const MODEL_ID_PATTERN = /^[A-Za-z0-9][\w.-]*\/[^\s]{1,200}$/;
 const ITEM_ID_REF_PATTERN = /\[item_id=([A-Za-z0-9_.:-]+)\]/g;
@@ -49,7 +42,7 @@ const SKIP_CUSTOM_MESSAGE_TYPES = new Set([
   "rubato-context-continue",
 ]);
 
-export const HANDOFF_SYSTEM_PROMPT = `You compile the rollover handoff note (\`${CHECKPOINT_NOTE}\`) for a Rubato conversation moving into a fresh context window.
+const HANDOFF_PROMPT_HEADER = `You compile the rollover handoff note (\`${CHECKPOINT_NOTE}\`) for a Rubato conversation moving into a fresh context window.
 
 Input format:
 - \`previous_handoff\` is a JSON object containing the prior note (if any) and its source.
@@ -59,21 +52,26 @@ Input format:
 Output contract:
 - Output ONLY the updated markdown content of \`${CHECKPOINT_NOTE}\` with no preamble and no outer code fence.
 - Write in the conversation's primary language (Korean if mostly Korean, English otherwise).
-- Include ALL four exact markdown headings, each with concrete non-empty content (write \`- None\` only if a section truly has no items):
+- Organize naturally to fit the conversation (no forced English headings or empty placeholder sections). Keep it tight, high-signal, and accurate.
+- Attach exact item ID references (for example \`[item_id=abc123]\`) ONLY from \`item_id\` fields present in \`closing_window_records\` or already cited in \`previous_handoff\`. Never invent item IDs.`;
 
-## Confirmed direction & constraints
-Goals, user agreements, explicit constraints, preferences, and acceptance criteria. Never drop a confirmed item unless the user explicitly reversed it.
+const ORDINARY_HANDOFF_FOCUS = `What must survive across the window cut (include only what actually applies; never pad absent topics):
+- Confirmed direction, goals, user agreements, explicit constraints, preferences, and acceptance criteria — preserve live items from \`previous_handoff\` unless the user explicitly reversed them.
+- Discarded paths, rejected ideas, failed attempts with reasons, and reversed earlier decisions — note what was dropped and why so the next window never resurrects dead ideas.
+- Verified facts, research findings, user-stated context, and key paths/values not already obvious from workspace files.
+- Open threads, deferred promises, external/live state with last-checked timestamps, any omitted/clipped coverage gaps reported in the input, and the immediate next step.`;
 
-## Discarded paths & failed attempts
-Rejected ideas, failed attempts with reasons, and any earlier decision that was reversed (move reversed decisions here explicitly and state why, so the next window never resurrects dead ideas).
+const COMPANION_HANDOFF_FOCUS = `What must survive across the window cut so the companion wakes up with continuity of both relationship and live responsibilities (adapt naturally to casual chat or active work; omit topics that did not come up):
+- Live conversation flow, mood, promises, and delivered commitments/questions across app and messenger channels.
+- Active preferences, boundaries, and decisions — plus anything changed or dropped so the next window does not repeat stale assumptions. Preserve live items from \`previous_handoff\` unless superseded.
+- Newly learned facts, people, schedules, and context not yet stored elsewhere.
+- Open threads, waiting replies, active leads/tasks (if any), any omitted/clipped coverage gaps reported in the input, and what to follow up on next.`;
 
-## Verified facts & context
-Verified research findings, user-stated facts, key file paths/symbols/values, and delivered companion commitments/questions not already obvious from workspace files.
+export function handoffSystemPrompt({ companion = false } = {}) {
+  return `${HANDOFF_PROMPT_HEADER}\n\n${companion ? COMPANION_HANDOFF_FOCUS : ORDINARY_HANDOFF_FOCUS}`;
+}
 
-## Open threads & next step
-Unresolved questions, deferred promises, external/live state with last-checked timestamps, any omitted/clipped coverage gaps reported in the input, and the immediate next step.
-
-Attach exact item ID references (for example \`[item_id=abc123]\`) ONLY from \`item_id\` fields present in \`closing_window_records\` or already cited in \`previous_handoff\`. Never invent item IDs.`;
+export const HANDOFF_SYSTEM_PROMPT = handoffSystemPrompt({ companion: false });
 
 function stripJsonc(raw) {
   return String(raw ?? "")
@@ -430,6 +428,16 @@ function extractItemIdRefs(text) {
   return refs;
 }
 
+function extractPriorItemIds(text) {
+  const refs = extractItemIdRefs(text);
+  if (typeof text !== "string") return refs;
+  // Legacy now.md notes frequently cited 8-hex entry IDs inside backticks or `#id` notation.
+  for (const match of text.matchAll(/(?:`|#|\b)([a-f0-9]{8})\b/gu)) {
+    if (match[1]) refs.add(match[1]);
+  }
+  return refs;
+}
+
 /**
  * Format the closing window into typed escaped JSONL records with priority packing:
  * Tier 1: authoritative instructions (human/messenger/delegated, plus companion external)
@@ -481,7 +489,7 @@ export function buildHandoffInput({
   }
 
   const records = [];
-  const priorItemIds = extractItemIdRefs(priorNote?.text);
+  const priorItemIds = extractPriorItemIds(priorNote?.text);
   const pushRecord = (itemId, priority, payload) => {
     const json = JSON.stringify({ item_id: itemId, ...payload });
     records.push({ index: records.length, itemId, priority, payload, json });
@@ -738,31 +746,24 @@ export function cleanHandoffOutput(raw) {
  * - contains all 4 required markdown headings with non-empty content in each section
  * - cited `[item_id=...]` tags must exist in `validItemIds` when provided
  */
+const REFUSAL_ONLY_PATTERN = /^(?:no[,.]?\s*)?(?:i\s+(?:cannot|can't|won't|am unable to)|sorry[,.]?\s*i\s+(?:cannot|can't)|죄송하지만|도와드릴 수 없|처리할 수 없)/iu;
+
 export function validateHandoffText(raw, { maxNoteBytes = 1_000_000, validItemIds, hasRealInput = false } = {}) {
   const text = cleanHandoffOutput(raw);
   if (!text) return { ok: false, error: "empty-output" };
   if (Buffer.byteLength(text) > maxNoteBytes) return { ok: false, error: "output-exceeds-max-bytes" };
-  const positions = REQUIRED_HANDOFF_SECTIONS.map((heading) => {
-    const idx = text.indexOf(heading);
-    return { heading, idx };
+  const nonEmptyLines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const hasHeading = nonEmptyLines.some((line) => /^#{1,4}\s+\S/.test(line));
+  if (!hasHeading && nonEmptyLines.length <= 2 && text.length < 240 && REFUSAL_ONLY_PATTERN.test(text)) {
+    return { ok: false, error: "refusal-output" };
+  }
+  const substantiveLines = nonEmptyLines.filter((line) => {
+    if (/^#{1,6}\s+/.test(line)) return false;
+    if (/^[-*]\s*$/.test(line)) return false;
+    return !/^[-*]?\s*(?:none|none yet|n\/a|없음|해당\s*없음)\.?\s*$/iu.test(line);
   });
-  for (const pos of positions) {
-    if (pos.idx < 0) return { ok: false, error: `missing-section:${pos.heading}` };
-  }
-  let substantiveSections = 0;
-  for (let i = 0; i < positions.length; i += 1) {
-    const current = positions[i];
-    const nextIdx = positions
-      .filter((p) => p.idx > current.idx)
-      .reduce((min, p) => Math.min(min, p.idx), text.length);
-    const body = text.slice(current.idx + current.heading.length, nextIdx).trim();
-    const cleaned = body.replace(/^[-*]\s*$/gm, "").trim();
-    if (!cleaned) return { ok: false, error: `empty-section:${current.heading}` };
-    const isNoneOnly = /^[-*]?\s*(?:none|none yet|없음|해당\s*없음)\.?\s*$/iu.test(cleaned);
-    if (!isNoneOnly) substantiveSections += 1;
-  }
-  if (hasRealInput && substantiveSections === 0) {
-    return { ok: false, error: "empty-all-sections" };
+  if (substantiveLines.length === 0) {
+    return { ok: false, error: hasRealInput ? "empty-all-sections" : "empty-output" };
   }
   if (validItemIds instanceof Set) {
     for (const ref of extractItemIdRefs(text)) {
@@ -872,6 +873,7 @@ export async function compileHandoff({
     ?? null;
   const attempts = [];
   const triedKeys = new Set();
+  const systemPrompt = handoffSystemPrompt({ companion: Boolean(receiver?.companion ?? env.RUBATO_PI_ROLE === "companion") });
 
   const runCandidate = async (candidate, source) => {
     signal?.throwIfAborted();
@@ -899,7 +901,7 @@ export async function compileHandoff({
         const res = await withBoundedTimeout((attemptSignal) => agyRunner({
           model: candidate.model,
           thinking: candidate.reasoning,
-          systemPrompt: HANDOFF_SYSTEM_PROMPT,
+          systemPrompt,
           message: built.prompt,
           cwd,
           env,
@@ -929,7 +931,7 @@ export async function compileHandoff({
           return null;
         }
         const requestContext = {
-          systemPrompt: HANDOFF_SYSTEM_PROMPT,
+          systemPrompt,
           messages: [{
             role: "user",
             content: [{ type: "text", text: built.prompt }],
