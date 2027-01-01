@@ -64,7 +64,7 @@ jobs:
             ~/.npm
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+          key: ${{ runner.os }}-npm-electron-${{ steps.meta.outputs.t3_pin }}-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
           restore-keys: |
             ${{ runner.os }}-npm-electron-
 
@@ -146,7 +146,7 @@ jobs:
             ~/.npm
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+          key: ${{ runner.os }}-npm-electron-${{ steps.meta.outputs.t3_pin }}-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
 
       - name: Save CocoaPods and React Native caches
         if: ${{ (github.event_name != 'workflow_dispatch' || inputs.warm_ios_pods) && steps.cache-pods.outputs.cache-hit != 'true' }}
@@ -191,7 +191,7 @@ jobs:
             ~/AppData/Local/npm-cache
             ~/AppData/Local/electron/Cache
             ~/AppData/Local/electron-builder/Cache
-          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+          key: ${{ runner.os }}-npm-electron-${{ steps.meta.outputs.t3_pin }}-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
           restore-keys: |
             ${{ runner.os }}-npm-electron-
 
@@ -230,7 +230,7 @@ jobs:
             ~/AppData/Local/npm-cache
             ~/AppData/Local/electron/Cache
             ~/AppData/Local/electron-builder/Cache
-          key: ${{ runner.os }}-npm-electron-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/upstream.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
+          key: ${{ runner.os }}-npm-electron-${{ steps.meta.outputs.t3_pin }}-${{ hashFiles('harness/pi-server/package*.json', 'harness/pi-runtime/package*.json', 'harness/companion/call-agent/package*.json', 'harness/t3-integration/packaging/electron-builder.rubato.mjs') }}
 
   warm-linux:
     name: Warm Linux (pnpm for Android/OTA)
