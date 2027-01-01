@@ -1408,23 +1408,26 @@ function RoomHeader({
     </Pressable>
   );
   const toggle = (
-    <View className="flex-row items-center rounded-full bg-secondary">
-      {[false, true].map((v) => (
-        <Pressable
-          key={String(v)}
-          accessibilityRole="button"
-          accessibilityState={{ selected: room === v }}
-          onPress={() => select(v)}
-          className={`min-h-11 min-w-11 items-center justify-center rounded-full px-2 ${v === room ? "bg-grouped-card" : ""}`}
-        >
-          <Text
-            className={`text-sm font-semibold ${v === room ? "text-foreground" : "text-foreground-muted"}`}
-          >
-            {t(v ? "room" : "tabChat")}
-          </Text>
-        </Pressable>
-      ))}
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={room ? t("tabChat") : `${title}, ${t("enter")}`}
+      onPress={() => select(!room)}
+      className="min-h-11 flex-row items-center justify-center gap-1.5 rounded-full bg-primary px-2 active:opacity-70"
+      style={{ width: 2 * HEADER_BUTTON }}
+    >
+      <SymbolView
+        name={room ? "text.bubble" : "square.grid.2x2"}
+        size={18}
+        tintColorClassName="text-primary-foreground"
+      />
+      <Text
+        className="shrink text-sm font-semibold text-primary-foreground"
+        adjustsFontSizeToFit
+        numberOfLines={1}
+      >
+        {t(room ? "tabChat" : "enter")}
+      </Text>
+    </Pressable>
   );
   return (
     <View

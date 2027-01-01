@@ -4,7 +4,7 @@ import type { ComponentType, PropsWithChildren } from "react";
 import { MenuView, type MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
-  appGlyph,
+  appVector,
   type CompanionApp,
   type CompanionAppOpenParams,
   type CompanionAppRequest,
@@ -13,6 +13,7 @@ import {
   type CompanionAppsListResult,
   type CompanionRoomState,
 } from "@t3tools/shared/rubatoCompanionApps";
+import Svg, { Path } from "react-native-svg";
 import * as Clipboard from "expo-clipboard";
 
 import { useLocale } from "gt-react-native";
@@ -45,6 +46,7 @@ const KO = {
   tabChat: "대화",
   noRecords: "아직 기록이 없어요.",
   room: "방",
+  enter: "방 열기",
   undo: "이전 방으로 되돌리기",
   reset: "기본 방으로 되돌리기",
   shell: "기본 OS 셸로 쓰기",
@@ -89,6 +91,7 @@ const EN: Record<keyof typeof KO, string> = {
   tabChat: "Chat",
   noRecords: "No records yet.",
   room: "Room",
+  enter: "Room",
   undo: "Restore previous room",
   reset: "Restore default room",
   shell: "Use as room shell",
@@ -152,16 +155,34 @@ function errorMessage(cause: unknown): string {
   return "Request failed";
 }
 
-function AppIcon({ icon, size = 18 }: { readonly icon?: string; readonly size?: number }) {
-  const glyph = appGlyph(icon);
-  if (glyph)
-    return (
-      <Text style={{ fontSize: size }} accessible={false}>
-        {glyph}
-      </Text>
-    );
+function AppIcon({
+  icon,
+  size = 18,
+  tile = false,
+}: {
+  readonly icon?: string;
+  readonly size?: number;
+  readonly tile?: boolean;
+}) {
+  const { path, tone } = appVector(icon);
+  const theme = useUniwindTheme();
+  const stroke =
+    !tile || tone % 3 === 2
+      ? theme["--color-primary-text"]
+      : tone % 3 === 0
+        ? theme["--color-primary-foreground"]
+        : theme["--color-screen"];
   return (
-    <SymbolView name="square.grid.2x2" size={size} tintColorClassName="text-foreground-muted" />
+    <Svg width={size} height={size} viewBox="0 0 24 24" accessible={false}>
+      <Path
+        d={path}
+        stroke={stroke}
+        strokeWidth={1.9}
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
 }
 
@@ -423,7 +444,7 @@ export function AppLaunchCard({
       className="min-h-11 flex-row items-center gap-3 self-start rounded-2xl border-border bg-card px-4 py-3 active:opacity-75"
       style={{ maxWidth: "88%", borderWidth: StyleSheet.hairlineWidth }}
     >
-      <AppIcon icon={app.icon} size={18} />
+      <AppIcon icon={app.icon} size={24} />
       <View className="min-w-0 shrink">
         <Text className="font-semibold text-foreground" numberOfLines={2}>
           {app.name}
@@ -462,18 +483,25 @@ export function RoomAppsGrid({
   const ordered = [...(layout?.items ?? [])].sort((a, b) => a.y - b.y || a.x - b.x);
   const find = (id: string) => apps.find((a) => a.id === id);
   const running = (a: CompanionApp) => a.status === "running" || a.status === "starting";
-  const dock = [...new Set([...(layout?.dock ?? []), ...apps.filter(running).map((a) => a.id)])];
+  const pinned = layout?.dock ?? [];
+  const recent = apps
+    .filter((a) => !pinned.includes(a.id) && !running(a) && a.lastOpenedAt)
+    .sort((a, b) => Date.parse(b.lastOpenedAt!) - Date.parse(a.lastOpenedAt!))
+    .slice(0, 2);
+  const dock = [
+    ...pinned,
+    ...apps.filter((a) => !pinned.includes(a.id) && running(a)).map((a) => a.id),
+    ...recent.map((a) => a.id),
+  ];
   const cell = Math.max(68, (width - 24) / Math.max(3, Math.floor((width - 24) / 88)));
   function icon(app: CompanionApp, small = false) {
-    const tone = ["bg-primary/20", "bg-secondary", "bg-primary/30", "bg-primary/10"][
-      app.id.charCodeAt(0) % 4
-    ];
+    const tone = ["bg-primary", "bg-foreground", "bg-grouped-card"][appVector(app.icon).tone % 3];
     return (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={app.name}
         className="items-center justify-center gap-1 active:opacity-60"
-        style={{ width: small ? 48 : cell, minHeight: small ? 54 : 96 }}
+        style={{ width: small ? 50 : cell, minHeight: small ? 54 : 96 }}
         onPress={() => onOpen(app.id)}
       >
         <View
@@ -485,7 +513,7 @@ export function RoomAppsGrid({
             borderWidth: StyleSheet.hairlineWidth,
           }}
         >
-          <AppIcon icon={app.icon} size={small ? 24 : 30} />
+          <AppIcon tile icon={app.icon} size={small ? 24 : 30} />
         </View>
         {running(app) && <View className="size-1 rounded-full bg-primary" />}
         {!small && (
@@ -525,13 +553,14 @@ export function RoomAppsGrid({
               return (
                 <View
                   key={i.id}
-                  style={{ width: width < 350 || i.w >= 4 ? "100%" : "50%", padding: 6 }}
+                  style={{ width: width < 350 || i.w >= 3 ? "100%" : "50%", padding: 6 }}
                 >
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => onOpen(app.id)}
-                    className="min-h-36 justify-between gap-2 bg-grouped-card p-4 active:opacity-70"
+                    className="justify-between gap-2 bg-grouped-card p-4 active:opacity-70"
                     style={{
+                      minHeight: i.h >= 3 ? 176 : i.h === 1 ? 112 : 144,
                       borderRadius:
                         Platform.OS === "android"
                           ? MOBILE_SHAPE.group.android
@@ -572,9 +601,23 @@ export function RoomAppsGrid({
           style={{ flexGrow: 0, flexShrink: 1 }}
           contentContainerStyle={{ paddingHorizontal: 5, gap: 3 }}
         >
-          {dock.map((id) => {
+          {dock.map((id, index) => {
             const app = find(id);
-            return app ? <View key={id}>{icon(app, true)}</View> : null;
+            return app ? (
+              <View key={id} className="flex-row items-center">
+                {index === pinned.length && index > 0 && (
+                  <View
+                    style={{
+                      height: 32,
+                      width: StyleSheet.hairlineWidth,
+                      marginHorizontal: 6,
+                      backgroundColor: theme["--color-border-subtle"],
+                    }}
+                  />
+                )}
+                {icon(app, true)}
+              </View>
+            ) : null;
           })}
         </ScrollView>
         <Pressable

@@ -361,6 +361,7 @@ it("keeps Room widgets, app windows, and a recoverable custom shell independent 
     onmessage = ({data}) => {
       const theme = data.theme || data.result;
       if (theme?.mode) {
+        document.documentElement.dataset.mode = theme.mode;
         document.documentElement.style.setProperty('--bg', theme.colors?.background || (theme.mode === 'dark' ? '#121318' : '#f8fafc'));
         document.documentElement.style.setProperty('--fg', theme.colors?.foreground || (theme.mode === 'dark' ? '#eef1f6' : '#0f172a'));
         document.documentElement.style.setProperty('--card', theme.colors?.card || (theme.mode === 'dark' ? '#1a1c24' : '#ffffff'));
@@ -390,7 +391,7 @@ it("keeps Room widgets, app windows, and a recoverable custom shell independent 
     permissions: [],
     status: "ready",
     pinned: false,
-    lastOpenedAt: null,
+    lastOpenedAt: id === "music" ? "2026-12-28T20:00:00Z" : null,
   }));
   const starter = {
     dock: appsList.slice(0, 4).map((a) => a.id),
@@ -398,18 +399,26 @@ it("keeps Room widgets, app windows, and a recoverable custom shell independent 
     defaultView: "chat",
     canUndo: false,
     items: [
-      ...appsList
-        .slice(0, 4)
-        .map(({ id }, i) => ({
-          kind: "widget",
-          id: `w-${id}`,
-          appId: id,
-          x: i * 2,
-          y: 0,
-          w: 2,
-          h: 2,
-        })),
-      ...appsList.map(({ id }, x) => ({ kind: "app", id, appId: id, x, y: 2, w: 1, h: 1 })),
+      ...appsList.slice(0, 4).map(({ id }, i) => ({
+        kind: "widget",
+        id: `w-${id}`,
+        appId: id,
+        ...[
+          { x: 0, y: 0, w: 4, h: 3 },
+          { x: 4, y: 0, w: 2, h: 2 },
+          { x: 6, y: 0, w: 2, h: 2 },
+          { x: 0, y: 3, w: 4, h: 1 },
+        ][i]!,
+      })),
+      ...appsList.map(({ id }, i) => ({
+        kind: "app",
+        id,
+        appId: id,
+        x: 4 + (i % 4),
+        y: 2 + Math.floor(i / 4),
+        w: 1,
+        h: 1,
+      })),
     ],
   };
   let room = starter;
@@ -427,11 +436,13 @@ it("keeps Room widgets, app windows, and a recoverable custom shell independent 
         "",
       )}</svg><div class="caption"><b>점심 지도</b>　저장한 곳 3개</div><div class="large"><b>서촌 손국수</b>　도보 6분 · 잔치국수 8,000원<hr>광화문 우동　 ·　 을지로 커피</div>`,
     routine: `<article><b>루틴 체크</b><div class="ring"><strong>75<small>%</small></strong></div><center>4개 중 3개 완료</center><div class="large">✓　아침 스트레칭<hr>✓　책 20분 읽기<hr>✓　물 여섯 잔 마시기<hr>○　저녁 산책</div></article>`,
-    diary: `<article class="diary"><b>오늘의 일기</b><p>12월 28일 월요일</p><h2>겨울 햇살</h2>창가에 드리운 긴 그림자.<br>커피가 식는 동안 가만히<br>햇살을 따라 앉았다. <span>☕</span></article>`,
-    budget: `<article><b>가계부</b><p>이번 주 지출</p><strong>128,400원</strong><div class="bars">${[29, 53, 32, 77, 45, 66, 92].map((h, i) => `<div style="height:${h}%;opacity:${i === 6 ? 1 : 0.35}"></div>`).join("")}</div><footer>월 화 수 목 금 토 일</footer></article>`,
+    diary: `<article class="diary"><b>오늘의 일기</b><p>12월 28일 월요일</p><h2>겨울 햇살</h2>창가에 드리운 긴 그림자.<br>커피가 식는 동안 가만히<br>햇살을 따라 앉았다.</article>`,
+    budget: `<article class="budget"><b>가계부</b><p>이번 주 지출</p><strong>128,400원</strong><div class="bars">${[29, 53, 32, 77, 45, 66, 92].map((h, i) => `<div style="height:${h}%;opacity:${i === 6 ? 1 : 0.35}"></div>`).join("")}</div><footer>월 화 수 목 금 토 일</footer></article>`,
   };
   const doc = (id: string) => `<!DOCTYPE html><meta charset="utf-8"><style>
-  *{box-sizing:border-box}body{margin:0;font:14px/1.55 system-ui;color:var(--fg);background:var(--card)}section{position:relative;height:100vh;overflow:hidden;background:var(--card)}article{padding:20px;height:100%}b{font-size:16px}strong{font-size:25px;letter-spacing:-.7px}small{font-size:13px}p{opacity:.67;font-size:12px;margin:12px 0 3px}h2{margin:13px 0 7px}.diary{background:linear-gradient(145deg,#ffca6d38,#e4965422);line-height:1.75}.diary span{position:absolute;bottom:8px;right:15px;font-size:26px}.ring{display:grid;place-items:center;margin:13px auto 9px;width:112px;height:112px;border-radius:50%;background:conic-gradient(#31b397 75%,#30ae912b 0)}.ring strong{width:90px;height:90px;border-radius:50%;background:var(--card);text-align:center;line-height:90px}.caption,.large{position:absolute;bottom:14px;left:14px;right:14px;background:var(--card);border-radius:14px;padding:11px 14px;font-size:13px}.large{display:none}.bars,footer{display:flex;justify-content:space-between;align-items:end;height:76px}.bars div{width:10%;background:var(--primary);border-radius:5px}footer{height:21px;font-size:11px;word-spacing:1px;opacity:.6;text-align:justify;display:block;text-align-last:justify}hr{border:none;border-top:1px solid var(--bd);margin:12px 0}
+  *{box-sizing:border-box}body{margin:0;font:14px/1.55 system-ui;color:var(--fg);background:var(--card)}section{position:relative;height:100vh;overflow:hidden;background:var(--card)}article{padding:20px;height:100%}b{font-size:16px}strong{font-size:25px;letter-spacing:-.7px}small{font-size:13px}p{opacity:.67;font-size:12px;margin:12px 0 3px}h2{margin:13px 0 7px}.diary{background:linear-gradient(145deg,#ffca6d38,#e4965422);line-height:1.75}.ring{display:grid;place-items:center;margin:13px auto 9px;width:112px;height:112px;border-radius:50%;background:conic-gradient(#31b397 75%,#30ae912b 0)}.ring strong{width:90px;height:90px;border-radius:50%;background:var(--card);text-align:center;line-height:90px}.caption,.large{position:absolute;bottom:14px;left:14px;right:14px;background:var(--card);border-radius:14px;padding:11px 14px;font-size:13px}.large{display:none}.bars,footer{display:flex;justify-content:space-between;align-items:end;height:76px}.bars div{width:10%;background:var(--primary);border-radius:5px}footer{height:21px;font-size:11px;word-spacing:1px;opacity:.6;text-align:justify;display:block;text-align-last:justify}hr{border:none;border-top:1px solid var(--bd);margin:12px 0}
+  [data-mode=dark] section>svg {filter:brightness(.64) saturate(.82)}
+  @media(max-height:160px){.budget{padding:12px 20px}.budget p{margin:0}.budget strong{font-size:22px}.bars,footer{position:absolute;left:44%;right:5%}.bars{top:14px;height:54px}footer{bottom:9px}}
   @media(min-height:360px){.large{display:block;padding:20px;font-size:15px}.caption{bottom:auto;top:16px;width:max-content}.ring{margin-top:32px;width:155px;height:155px}.ring strong{width:124px;height:124px;line-height:124px;font-size:34px}}
   main{background:linear-gradient(155deg,#47835320,#e6af4820),var(--bg);min-height:100vh;padding:9vh 8vw}main section{height:230px;border-radius:18px;cursor:pointer}main .large{display:none}main .ring{margin:13px auto;width:104px;height:104px}main .ring strong{width:84px;height:84px;line-height:84px;font-size:24px}main h1{font-size:36px;font-weight:500;letter-spacing:-1.4px;margin:4px 0 32px}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}aside{margin-top:32px;font-size:17px}aside b{margin-right:20px}
   </style>${
@@ -504,19 +515,19 @@ it("keeps Room widgets, app windows, and a recoverable custom shell independent 
   await page.viewport(1280, 800);
   const view = (hidden: boolean) => (
     <Activity mode={hidden ? "hidden" : "visible"}>
-    <HiddenThreadContext value={hidden}>
-      <MockRoomShell>
-        <RubatoSegnoChat
-          entries={entries}
-          working={false}
-          cwd={undefined}
-          environmentId={environmentId}
-          bottomInset={72}
-          threadId={threadId}
-          threadKey={scopedThreadKey(ref)}
-        />
-      </MockRoomShell>
-    </HiddenThreadContext>
+      <HiddenThreadContext value={hidden}>
+        <MockRoomShell>
+          <RubatoSegnoChat
+            entries={entries}
+            working={false}
+            cwd={undefined}
+            environmentId={environmentId}
+            bottomInset={72}
+            threadId={threadId}
+            threadKey={scopedThreadKey(ref)}
+          />
+        </MockRoomShell>
+      </HiddenThreadContext>
     </Activity>
   );
   await using screen = await render(view(false), { locale: "ko" });
@@ -551,13 +562,22 @@ it("keeps Room widgets, app windows, and a recoverable custom shell independent 
   };
   expect(document.querySelectorAll("[data-room-view]")).toHaveLength(2);
   expect(one(home)?.textContent).toBe("방");
+  expect(one(".room-portal")!.getBoundingClientRect().bottom).toBeLessThan(
+    one("[data-rubato-segno-art][data-shown]")!.getBoundingClientRect().top,
+  );
+  expect(one(".room-portal")!.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
   await pair("01-chat");
   await click("[data-rubato-room-more]");
   await expect.poll(() => one("[data-rubato-room-menu-search]")).toBeTruthy();
   expect(one("[data-rubato-room-menu-illustration]")).toBeTruthy();
   await userEvent.keyboard("{Escape}");
-  await click(home);
+  expect(one(".room-portal")?.textContent).toContain("방 열기");
+  expect(one(card)?.querySelector("svg path")).toBeTruthy();
+  await click(".room-portal");
   await expect.poll(() => document.querySelectorAll(".room-widget iframe").length).toBe(4);
+  expect(one(".room-dock .room-divider + div [data-launch=music]")).toBeTruthy();
+  expect(one(".room-canvas")?.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
+  expect(document.querySelectorAll(".room-grid .room-tile svg path")).toHaveLength(samples.length);
   await pair("02-room");
   expect(tools.mock.calls.some(([input]) => input.method === "apps.url")).toBe(true);
   await click("[data-room-edit]");
@@ -588,7 +608,7 @@ it("keeps Room widgets, app windows, and a recoverable custom shell independent 
   await move('[data-item="lunch"]', 0, 124);
   await expect.poll(() => room.items.find((i) => i.id === "lunch")?.y).toBe(3);
   await move('[data-item="w-lunch"] [aria-label="크기 조절하기"]', 125, 0);
-  await expect.poll(() => room.items.find((i) => i.id === "w-lunch")?.w).toBe(3);
+  await expect.poll(() => room.items.find((i) => i.id === "w-lunch")?.w).toBe(5);
   expect(mapWidget.contentWindow).toBe(mapDocument);
   await click("[data-room-edit]");
   await click("[data-rubato-room-more]");
@@ -603,6 +623,8 @@ it("keeps Room widgets, app windows, and a recoverable custom shell independent 
   expect(frame.getAttribute("allow")).toContain("clipboard-write");
   await click('.room-dock [data-launch="routine"]');
   await expect.poll(() => one(`${routine} iframe`)).toBeTruthy();
+  expect(document.querySelectorAll(".room-window header .room-tile svg")).toHaveLength(2);
+  expect(document.querySelectorAll(".room-dock [data-running]")).toHaveLength(2);
   await pair("03-windows");
   const before = one(lunch)!.getBoundingClientRect();
   await move(`${lunch} header`, 24, 26);

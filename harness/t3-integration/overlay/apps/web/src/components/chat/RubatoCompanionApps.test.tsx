@@ -21,7 +21,7 @@ vi.mock("./RubatoCompanionFace", () => ({
   focusRoomComposer: mocks.focusRoomComposer,
 }));
 
-import { arrange, focusApp } from "./RoomDesktop";
+import { arrange, focusApp, widgetFootprint } from "./RoomDesktop";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { setUiLanguage } from "../../rubatoI18n";
 import { AppLaunchCard, AppRunner, RoomApps, starterRoom } from "./RubatoCompanionApps";
@@ -312,4 +312,22 @@ it("seeds old lists and reflows occupied cells below a widget", () => {
       2,
     ).map((i) => i.y),
   ).toEqual([0, 2, 2]);
+});
+
+it("suggests asymmetric widgets on wide boards without overwriting saved sizes", () => {
+  const widgets = Array.from({ length: 4 }, (_, i) => ({
+    id: String(i),
+    appId: String(i),
+    kind: "widget" as const,
+    x: 0,
+    ...widgetFootprint(i, 8),
+  }));
+  expect(arrange(widgets, 8).map(({ x, y, w, h }) => [x, y, w, h])).toEqual([
+    [0, 0, 4, 3],
+    [4, 0, 2, 2],
+    [6, 0, 2, 2],
+    [0, 3, 4, 1],
+  ]);
+  expect(widgetFootprint(0, 2).w).toBe(2);
+  expect(arrange([{ ...widgets[0]!, w: 3 }], 8)[0]?.w).toBe(3);
 });

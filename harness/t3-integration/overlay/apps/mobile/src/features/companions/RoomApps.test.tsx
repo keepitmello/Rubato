@@ -66,6 +66,7 @@ vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
+vi.mock("react-native-svg", () => ({ default: "svg", Path: "path" }));
 vi.mock("react-native-webview", async () => {
   const React = await import("react");
   return {
@@ -262,7 +263,11 @@ it("opens launch cards and retries a failed list", async () => {
   expect(host.textContent).not.toContain("더 이상 사용할 수 없는");
   await act(async () => host.querySelector("button")!.click());
   expect(onRetry).toHaveBeenCalledTimes(1);
-  await act(async () => root.render(<AppLaunchCard app={pinned} onOpen={onOpen} />));
+  await act(async () =>
+    root.render(<AppLaunchCard app={{ ...pinned, icon: "📝" }} onOpen={onOpen} />),
+  );
+  expect(host.querySelector("svg path")).toBeTruthy();
+  expect(host.textContent).not.toContain("📝");
   await act(async () => host.querySelector("button")!.click());
   expect(onOpen).toHaveBeenCalledWith("notes");
 });

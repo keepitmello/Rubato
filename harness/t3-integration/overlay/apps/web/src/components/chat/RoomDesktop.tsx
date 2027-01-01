@@ -1,8 +1,4 @@
-import {
-  appGlyph,
-  type CompanionApp,
-  type CompanionRoomState,
-} from "@t3tools/shared/rubatoCompanionApps";
+import { type CompanionApp, type CompanionRoomState } from "@t3tools/shared/rubatoCompanionApps";
 import {
   Activity,
   useLayoutEffect,
@@ -11,7 +7,6 @@ import {
   type PointerEvent,
   type Dispatch,
   type SetStateAction,
-  type CSSProperties,
 } from "react";
 import {
   ArrowDownRight,
@@ -32,6 +27,7 @@ import { Menu, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
 import { Button } from "../ui/button";
 import {
   AppRunner,
+  AppTile,
   appendComposerDraft,
   useMiniAppsCopy,
   type useCompanionAppsShell,
@@ -72,27 +68,18 @@ export function arrange(items: readonly Item[], cols: number) {
   }
   return placed;
 }
+// Saved layouts always win. Only new widgets get a suggested footprint.
+export function widgetFootprint(count: number, cols: number) {
+  if (cols >= 8 && count === 0) return { w: 4, h: 3, y: 0 };
+  if (cols >= 8 && count === 3) return { w: 4, h: 1, y: 3 };
+  return { w: 2, h: 2, y: 0 };
+}
 function fit(b: Box, width: number, height: number) {
   const w = clamp(b.w, 310, width),
     h = clamp(b.h, 190, height);
   return { w, h, x: clamp(b.x, 0, width - w), y: clamp(b.y, 0, height - h) };
 }
 const edges = ["n", "e", "s", "w", "ne", "se", "sw", "nw"];
-function Tile({ app, lit }: { app: CompanionApp; lit: boolean }) {
-  const tones = ["--primary", "--success", "--info", "--foreground"];
-  const index = Array.from(app.id).reduce((n, c) => n + c.charCodeAt(0), 0) % tones.length;
-  return (
-    <span
-      aria-hidden
-      translate="no"
-      className="room-tile"
-      data-running={lit || undefined}
-      style={{ "--tone": `var(${tones[index]})` } as CSSProperties}
-    >
-      {appGlyph(app.icon) ?? Array.from(app.name)[0]}
-    </span>
-  );
-}
 export function RoomDesktop({
   room,
   shell,
@@ -140,9 +127,12 @@ export function RoomDesktop({
   const custom = layout?.shellAppId ? appFor(layout.shellAppId) : null;
   const running = (app: CompanionApp) =>
     windows.some((w) => w.id === app.id) || app.status === "running" || app.status === "starting";
-  const dock = [
-    ...new Set([...(layout?.dock ?? []), ...apps.filter(running).map((app) => app.id)]),
-  ];
+  const pinned = layout?.dock ?? [];
+  const recent = apps
+    .filter((a) => !pinned.includes(a.id) && !running(a) && a.lastOpenedAt)
+    .sort((a, b) => Date.parse(b.lastOpenedAt!) - Date.parse(a.lastOpenedAt!))
+    .slice(0, 2);
+  const extras = [...apps.filter((a) => !pinned.includes(a.id) && running(a)), ...recent];
   const showDock = !custom || windows.some((w) => !w.hidden) || (customDock && windows.length > 0);
   const previousShell = useRef(custom?.id);
   useLayoutEffect(() => {
@@ -152,7 +142,7 @@ export function RoomDesktop({
     if (custom) setWindows((ws) => ws.map((w) => ({ ...w, hidden: true })));
   }, [custom?.id, setWindows]);
   const width = size.width,
-    height = Math.max(0, size.height - (showDock ? 92 : 0));
+    height = Math.max(0, size.height - (showDock ? 108 : 0));
   // Respect the server’s 12-column seed and a denser, hand-arranged board on wide panes.
   const extent = (layout?.items ?? []).reduce((n, i) => Math.max(n, i.x + i.w), 8);
   const cols = clamp(Math.floor((width - 40) / 80), 2, Math.min(12, extent));
@@ -227,7 +217,11 @@ export function RoomDesktop({
       },
       (cancel) => {
         setPreview(undefined);
-        if (cancel || (next.x === item.x && next.y === item.y && next.w === item.w && next.h === item.h)) return;
+        if (
+          cancel ||
+          (next.x === item.x && next.y === item.y && next.w === item.w && next.h === item.h)
+        )
+          return;
         // Resolve collisions in favour of the dragged tile, then preserve DOM order. Moving
         // an existing iframe node would discard its live document and reuse its spent ticket.
         const placed = arrange([next, ...items.filter((a) => a.id !== item.id)], cols);
@@ -250,7 +244,7 @@ export function RoomDesktop({
           setMenu({ app, anchor: e.currentTarget });
         }}
       >
-        <Tile app={app} lit={running(app)} />
+        <AppTile app={app} lit={running(app)} />
         {label && (
           <span translate="no" className="max-w-full truncate text-[13px] font-medium">
             {app.name}
@@ -270,16 +264,17 @@ export function RoomDesktop({
   }
   function place(kind: Item["kind"]) {
     if (!target) return;
+    const widgets = items.filter((i) => i.kind === "widget");
     const tile = {
       kind,
       id: `${kind}-${Date.now()}`,
       appId: target.id,
       x: 0,
-      y: 0,
-      w: kind === "widget" ? Math.min(cols, 3) : 1,
-      h: kind === "widget" ? 2 : 1,
+      ...(kind === "widget" ? widgetFootprint(widgets.length, cols) : { w: 1, h: 1, y: 0 }),
     };
-    void save({ items: arrange([tile, ...items], cols) });
+    void save({
+      items: arrange([...widgets, tile, ...items.filter((i) => i.kind === "app")], cols),
+    });
     showDrawer(false);
   }
   const front = Math.max(0, ...windows.filter((w) => !w.hidden).map((w) => w.z));
@@ -294,7 +289,7 @@ export function RoomDesktop({
         frame(custom)
       ) : (
         <>
-          <div className="flex-1 overflow-auto px-5 pt-14 pb-28">
+          <div className="room-scroll flex-1 overflow-auto px-5 pt-14 pb-28">
             {!apps.length ? (
               <div className="mx-auto mt-24 max-w-xs text-center text-sm text-muted-foreground">
                 {shell.failed ? (
@@ -477,8 +472,12 @@ export function RoomDesktop({
                   if (!(e.target as Element).closest("button")) toggle();
                 }}
               >
-                <h2 translate="no" className="mr-auto truncate pl-1 text-[13px] font-semibold">
-                  {appGlyph(app.icon)} {app.name}
+                <h2
+                  translate="no"
+                  className="mr-auto flex min-w-0 items-center gap-2 pl-1 text-[13px] font-semibold"
+                >
+                  <AppTile app={app} />
+                  <span className="truncate">{app.name}</span>
                 </h2>
                 {threadId &&
                   control(t("tweak"), SquarePen, () => {
@@ -542,10 +541,14 @@ export function RoomDesktop({
           <button type="button" title={t("tabChat")} aria-label={t("tabChat")} onClick={chat}>
             <MessageCircle />
           </button>
-          {dock.map((id) => {
+          {pinned.map((id) => {
             const app = appFor(id);
             return app ? <div key={id}>{icon(app, false)}</div> : null;
           })}
+          <span aria-hidden className="room-divider" />
+          {extras.map((app) => (
+            <div key={app.id}>{icon(app, false)}</div>
+          ))}
           <button
             type="button"
             aria-label={t("title")}

@@ -1,7 +1,7 @@
 import { RoomDesktop, type WindowState, focusApp } from "./RoomDesktop";
 import type { CompanionApp } from "@t3tools/shared/rubatoCompanionApps";
 import {
-  RoomApps, useMiniAppsCopy,
+  AppTile, RoomApps, useMiniAppsCopy,
   useCompanionAppsShell,
   type AppOpenMode,
 } from "./RubatoCompanionApps";
@@ -18,6 +18,8 @@ import { retainEqual } from "../../state/rubatoRoomCache";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowUpRightIcon,
+  ArrowRightIcon,
+  LayoutGridIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   EllipsisIcon,
@@ -62,6 +64,7 @@ import { RoomPanelContext } from "./RubatoRoomProgress";
 import { CompanionHeaderSearchContext } from "./RubatoRoomFind";
 import {
   ROOM_PANEL_DOCK_MIN_PX,
+  ROOM_TOPBAR_PX,
   resolveCompanionRoomLayout,
 
   type CompanionRoomLayout,
@@ -588,6 +591,13 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [tasksOpen]);
+  const portalApps = [
+    ...new Set([...(shell.layout?.dock ?? []), ...(shell.apps ?? []).map((a) => a.id)]),
+  ]
+    .map((id) => shell.apps?.find((a) => a.id === id))
+    .filter((app): app is CompanionApp => !!app)
+    .slice(0, 4);
+  const portalHeight = roomSize.height - ROOM_TOPBAR_PX - layout.artHeight;
   const inHeader = headerActionsHost !== null;
   const actionButtonVariant = inHeader ? "ghost" : "outline";
   const actionButtonClass = inHeader
@@ -603,9 +613,10 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
               type="button"
               data-room-view={key}
               aria-pressed={inRoom === (key === "room")}
-              className="h-7 min-w-12 cursor-pointer px-3 text-[13px]"
+              className="flex h-7 min-w-12 cursor-pointer items-center justify-center gap-1.5 px-3 text-[13px]"
               onClick={() => setView(key)}
             >
+              {key === "room" && <LayoutGridIcon aria-hidden size={15} />}
               {t(key === "chat" ? "tabChat" : "room")}
             </button>
           ))}
@@ -746,6 +757,38 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
                       style={{ left: layout.stageLeft, width: layout.stageWidth }}
                       className="pointer-events-none absolute top-[var(--workspace-topbar-height,3.25rem)] bottom-0 flex min-h-0 flex-col"
                     >
+                      {environmentId &&
+                      layout.stageWidth >= 196 &&
+                      portalHeight >= 108 &&
+                      !(layout.showInlineTasks && panel.held.length) ? (
+                        <div
+                          className="room-portal-slot"
+                          style={{
+                            height: portalHeight,
+                            width: layout.artWidth || layout.stageWidth,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="room-portal"
+                            onClick={() => setView("room")}
+                          >
+                            {portalHeight >= 168 && portalApps.length > 0 && (
+                              <span className="room-preview">
+                                {portalApps.map((app) => (
+                                  <AppTile key={app.id} app={app} />
+                                ))}
+                              </span>
+                            )}
+                            <span className="flex w-full items-center gap-2">
+                              <span className="mr-auto truncate" translate="no">
+                                {t("portal").replace("{name}", identity.title)}
+                              </span>
+                              <ArrowRightIcon aria-hidden size={19} />
+                            </span>
+                          </button>
+                        </div>
+                      ) : null}
                       {layout.showArt ? (
                         <div
                           className="absolute bottom-0 left-0"

@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
-  appGlyph,
+  appVector,
   type CompanionApp,
   type CompanionAppOpenParams,
   type CompanionAppRequest,
@@ -11,7 +11,7 @@ import {
   type CompanionRoomState,
 } from "@t3tools/shared/rubatoCompanionApps";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
-import { ChevronRightIcon, LayoutGridIcon, Loader2Icon } from "lucide-react";
+import { ChevronRightIcon, Loader2Icon } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -66,6 +66,7 @@ const KO = {
   reset: "기본 방으로 되돌리기",
   undo: "이전 방으로 되돌리기",
   room: "방",
+  portal: "{name}의 방 열기",
   tabChat: "대화",
   empty: "필요한 기능을 컴패니언에게 이야기해 보세요. 함께 만든 미니앱이 여기에 표시돼요.",
   missing: "더 이상 사용할 수 없는 미니앱이에요.",
@@ -117,6 +118,7 @@ const EN: Record<keyof typeof KO, string> = {
   reset: "Restore default room",
   undo: "Restore previous room",
   room: "Room",
+  portal: "Open {name}’s room",
   tabChat: "Chat",
   empty: "Tell your companion what you need. Mini apps you make together will appear here.",
   missing: "This mini app is no longer available.",
@@ -197,10 +199,21 @@ function request<T>(
   );
 }
 
-function Icon({ app }: { app: CompanionApp }) {
+export function AppTile({ app, lit }: { app: CompanionApp; lit?: boolean }) {
+  const { path, tone } = appVector(app.icon);
   return (
-    <span aria-hidden className="shrink-0 text-xl leading-none" translate="no">
-      {appGlyph(app.icon) ?? <LayoutGridIcon className="size-5 text-primary" />}
+    <span aria-hidden className="room-tile" data-tone={tone} data-running={lit || undefined}>
+      <svg
+        viewBox="0 0 24 24"
+        width="58%"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d={path} />
+      </svg>
     </span>
   );
 }
@@ -240,7 +253,7 @@ export function AppLaunchCard({ id }: { id: string }) {
       onClick={() => tools?.open(app)}
     >
       <span className="flex items-center gap-3">
-        <Icon app={app} />
+        <AppTile app={app} />
         <span className="min-w-0 flex-1" translate="no">
           <strong className="block truncate font-semibold">{app.name}</strong>
           {detail && <span className="mt-0.5 block truncate text-muted-foreground">{detail}</span>}

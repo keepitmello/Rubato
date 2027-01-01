@@ -169,24 +169,114 @@
   isolation: isolate;
   background:
     radial-gradient(
-      ellipse at 100% 90%,
-      color-mix(in oklch, var(--success) 21%, transparent),
-      transparent 65%
+      ellipse 100% 95% at 104% 116%,
+      color-mix(in oklch, var(--primary) 33%, transparent) 20%,
+      color-mix(in oklch, var(--success) 9%, transparent) 73%,
+      transparent 73.3%
     ),
     radial-gradient(
-      ellipse at 15% 0%,
-      color-mix(in oklch, var(--info) 20%, transparent),
-      transparent 62%
+      ellipse 120% 104% at 88% 123%,
+      transparent 52%,
+      color-mix(in oklch, var(--card) 35%, transparent) 78%,
+      transparent 78.3%
     ),
-    linear-gradient(135deg, transparent, color-mix(in oklch, var(--primary) 10%, transparent)),
+    radial-gradient(
+      ellipse at 0% 80%,
+      color-mix(in oklch, var(--info) 24%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse at 95% 0%,
+      color-mix(in oklch, var(--primary) 17%, transparent),
+      transparent 75%
+    ),
     var(--background);
   border-top: 0.5px solid var(--rb-hairline);
+}
+.room-portal-slot {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+}
+.room-portal {
+  pointer-events: auto;
+  cursor: pointer;
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(94%, 286px);
+  padding: 20px;
+  border-radius: 24px;
+  text-align: left;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--foreground);
+  background:
+    radial-gradient(
+      ellipse at 95% 0%,
+      color-mix(in oklch, var(--primary) 16%, transparent),
+      transparent 80%
+    ),
+    linear-gradient(155deg, color-mix(in oklch, var(--info) 13%, var(--card)), var(--card));
+  box-shadow:
+    inset 0 1px var(--rb-rim),
+    0 0 0 0.5px var(--rb-hairline),
+    var(--rb-shadow-float);
+}
+.room-portal > span:last-child svg {
+  color: var(--primary);
+  flex: none;
+}
+.room-preview {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.room-preview .room-tile {
+  width: min(21%, 48px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .room-portal,
+  .room-tile,
+  .room-dock > button {
+    transition:
+      transform 0.18s ease,
+      filter 0.18s ease;
+  }
+  .room-portal:hover,
+  .room-launch:hover .room-tile,
+  .room-dock > button:hover {
+    transform: translateY(-3px);
+    filter: brightness(1.05);
+  }
+  .room-portal:active,
+  .room-launch:active .room-tile,
+  .room-dock > button:active {
+    transform: scale(0.96);
+  }
+  .room-canvas {
+    transition:
+      opacity 0.2s,
+      scale 0.22s;
+  }
+  @starting-style {
+    .room-canvas {
+      opacity: 0;
+      scale: 0.99;
+    }
+  }
+}
+.room-scroll {
+  display: flex;
+  flex-direction: column;
 }
 .room-grid {
   display: grid;
   gap: 20px;
   grid-auto-rows: 104px;
-  max-width: 1040px;
+  width: min(100%, 1040px);
   margin: auto;
   user-select: none;
 }
@@ -218,27 +308,65 @@
   gap: 12px;
 }
 .room-tile {
+  --tone: var(--info);
   display: grid;
   place-items: center;
   position: relative;
-  width: 62px;
+  flex: none;
+  width: 64px;
   aspect-ratio: 1;
-  border-radius: 25%;
-  font-size: 33px;
-  line-height: 1;
-  background: linear-gradient(
-    145deg,
-    color-mix(in oklch, var(--tone) 25%, var(--card)),
-    color-mix(in oklch, var(--tone) 65%, var(--card))
-  );
+  border-radius: 26%;
+  color: var(--background);
+  background:
+    radial-gradient(
+      ellipse at 42% -20%,
+      color-mix(in oklch, var(--card) 36%, transparent),
+      transparent 78%
+    ),
+    linear-gradient(165deg, var(--tone), color-mix(in oklch, var(--tone) 78%, var(--foreground)));
   box-shadow:
-    inset 0 1px 0 var(--rb-rim),
-    0 0 0 0.5px var(--rb-hairline),
-    0 5px 10px color-mix(in oklch, var(--tone) 14%, transparent);
-  transition: transform 0.16s;
+    inset 0 1.5px 1px var(--rb-rim),
+    inset 0 0 0 0.5px var(--rb-hairline),
+    0 2px 3px var(--rb-hairline),
+    0 6px 14px color-mix(in oklch, var(--tone) 15%, transparent);
 }
-.room-launch:hover .room-tile {
-  transform: translateY(-2px);
+@supports (corner-shape: squircle) {
+  .room-tile {
+    corner-shape: squircle;
+    border-radius: 44%;
+  }
+}
+.room-tile[data-tone="1"] {
+  --tone: var(--success);
+}
+.room-tile[data-tone="2"] {
+  --tone: var(--primary);
+}
+.room-tile[data-tone="3"] {
+  --tone: color-mix(in oklch, var(--info) 32%, var(--foreground));
+}
+.room-tile[data-tone="4"] {
+  --tone: var(--foreground);
+}
+.room-tile:is([data-tone="5"], [data-tone="7"]) {
+  background: linear-gradient(
+    165deg,
+    var(--card),
+    color-mix(in oklch, var(--tone) 18%, var(--card))
+  );
+  color: var(--tone);
+}
+.room-tile[data-tone="7"] {
+  --tone: var(--success);
+}
+.room-tile[data-tone="6"] {
+  --tone: color-mix(in oklch, var(--info) 66%, var(--primary));
+}
+[data-rubato-app-card] .room-tile {
+  width: 36px;
+}
+.room-window .room-tile {
+  width: 23px;
 }
 .room-tile[data-running]::after {
   content: "";
@@ -269,14 +397,19 @@
 }
 .room-dock {
   position: absolute;
-  bottom: 16px;
+  bottom: 18px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 12px;
-  border-radius: 24px;
-  padding: 10px 12px 14px;
+  gap: 17px;
+  border-radius: 29px;
+  padding: 14px 18px 17px;
+  background: linear-gradient(
+    165deg,
+    color-mix(in oklch, var(--card) 74%, transparent),
+    color-mix(in oklch, var(--card) 42%, transparent)
+  );
   width: max-content;
   max-width: calc(100% - 28px);
   overflow-x: auto;
@@ -287,8 +420,8 @@
   place-items: center;
   flex: none;
   cursor: pointer;
-  width: 44px;
-  height: 44px;
+  width: 50px;
+  height: 50px;
   border-radius: 13px;
   background: var(--rb-fill-control);
 }
@@ -297,21 +430,34 @@
   background: var(--primary);
 }
 .room-dock .room-tile {
-  width: 44px;
-  font-size: 25px;
+  width: 50px;
+}
+.room-divider {
+  height: 40px;
+  flex: none;
+  border-left: 0.5px solid color-mix(in oklch, var(--foreground) 32%, transparent);
+  box-shadow: 1px 0 var(--rb-rim);
 }
 .room-window {
   position: absolute;
-  border-radius: 16px;
+  border-radius: 19px;
   user-select: none;
+}
+.room-window > iframe {
+  border-radius: 0 0 19px 19px;
+}
+.room-window:not([data-front]) > header {
+  color: var(--muted-foreground);
 }
 .room-window[data-front] {
   box-shadow:
     0 0 0 0.5px var(--rb-hairline-strong),
+    0 18px 52px color-mix(in oklch, var(--foreground) 14%, transparent),
     var(--rb-shadow-pop);
 }
 .room-window > header {
-  border-radius: 16px 16px 0 0;
+  border-radius: 19px 19px 0 0;
+  background: color-mix(in oklch, var(--card) 81%, transparent);
   box-shadow: none;
   border-bottom: 0.5px solid var(--rb-hairline);
 }
