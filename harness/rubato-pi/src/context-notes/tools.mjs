@@ -32,11 +32,11 @@ export function createContextNotesTools(getController, T, notesActive = historyN
   const int = (max = 100) => optional(T.Integer({ minimum: 1, maximum: max }));
   const flag = () => optional(T.Boolean());
   const definitions = [
-    ["notes_list_files_by_prefix", "작업 노트 목록", "List virtual note paths in the current session and branch (including read-only auto-generated user.md after a window change). These are not filesystem paths.",
+    ["notes_list_files_by_prefix", "작업 노트 목록", "List virtual note paths in the current session and branch (such as handoff.md, reference notes, or legacy now.md). These are not filesystem paths.",
       { prefix: optional(str()), max_results: int(), after_path: optional(str()),
         file_order_by: optional(T.Union(["name", "created_at", "updated_at"].map((v) => T.Literal(v)))),
         file_order: optional(T.Union([T.Literal("ascending"), T.Literal("descending")])) }, (c, p) => c.store.noteList(p)],
-    ["notes_read_file", "작업 노트 읽기", "Read virtual notes by inclusive 1-based lines (negative lines count from the end), or offset_chars/limit_chars for character paging. Follow the returned continuation. After a window change, read now.md (working state) and user.md (auto-generated read-only prior user exchanges).",
+    ["notes_read_file", "작업 노트 읽기", "Read virtual notes by inclusive 1-based lines (negative lines count from the end), or offset_chars/limit_chars for character paging. Follow the returned continuation. After a window change, read handoff.md (or legacy now.md if migrating).",
       { path: str(), start_line: optional(T.Integer()), stop_line: optional(T.Integer()),
         offset_chars: optional(T.Integer({ minimum: 0 })), limit_chars: int(20000) },
       (c, p) => {
@@ -49,13 +49,13 @@ export function createContextNotesTools(getController, T, notesActive = historyN
     ["notes_search_contents", "작업 노트 검색", "Search note lines by case-sensitive literal substring. Read matching files for details.",
       { query: T.String({ minLength: 1, maxLength: 2000 }), path_prefix: optional(str()),
         max_files: int(50), max_matches_per_file: int(50), recent_file_first: flag(), after_path: optional(str()) }, (c, p) => c.store.noteSearch(p)],
-    ["notes_write_file", "작업 노트 저장", "Create or replace a working note (save to now.md for a new_context checkpoint; other paths are reference material; user.md is auto-generated read-only and cannot be written). Save goal, decisions, failed approaches, progress, next steps and original item references. Maximum 1,000,000 UTF-8 bytes per note.",
+    ["notes_write_file", "작업 노트 저장", "Create or replace a virtual working note (handoff.md is compiled automatically at rollover; write handoff.md manually only during a checkpoint fallback turn, and use other paths for durable reference notes; user.md is read-only). Maximum 1,000,000 UTF-8 bytes per note.",
       { path: str(), text: str() }, (c, p, ctx, id, signal) => c.writeNote(p, ctx, { operationId: id, signal }), "sequential"],
-    ["notes_append_to_file", "작업 노트에 추가", "Append exactly the supplied text, without an automatic newline (user.md is auto-generated read-only and cannot be appended to). Note writes persist independently of the active context.",
+    ["notes_append_to_file", "작업 노트에 추가", "Append exactly the supplied text, without an automatic newline (user.md is read-only and cannot be appended to). Note writes persist independently of the active context.",
       { path: str(), text: str() }, (c, p, ctx, id, signal) => c.writeNote(p, ctx, { append: true, operationId: id, signal }), "sequential"],
-    ["new_context", "새 문맥 창으로 전환", "Start a fresh context window without summarizing, keeping files, jobs, and history intact. Save a current checkpoint to now.md first; running work tools afterward invalidates it. Commits at the tool-round boundary and continues in the fresh window.",
+    ["new_context", "새 문맥 창으로 전환", "Start a fresh context window without summarizing, keeping files, jobs, and history intact. Compiles handoff.md from the prior handoff and closing window at the tool-round boundary, then continues in the fresh window.",
       {}, (c, _p, ctx, _id, signal) => c.requestWindow(ctx, signal), "sequential"],
-    ["get_context_remaining", "남은 문맥 확인", "Get the input budget, current estimate and window IDs. Save a checkpoint to now.md before the budget is exhausted.",
+    ["get_context_remaining", "남은 문맥 확인", "Get the input budget, current estimate and window IDs.",
       {}, (c) => ({ ...c.usage(), window: c.window, mode: "history-notes" })],
   ];
   return definitions.map(([name, label, description, properties, action, executionMode = "parallel"]) => ({

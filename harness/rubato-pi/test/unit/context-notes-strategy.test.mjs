@@ -7,7 +7,7 @@ import { AGY_CONTEXT_WINDOW, GROK_HARD_TOKENS, displayContextWindow, windowBudge
 import { ContextNotesController, GUIDANCE, guidanceFor, periodicNotesNudge } from "../../src/context-notes/controller.mjs";
 import { contextNotesConfig } from "../../src/context-notes/config.mjs";
 import { CHECKPOINT_NOTE, NUDGE_ENTRY, REMINDER_ENTRY, messageText } from "../../src/context-notes/protocol.mjs";
-import { BYTE_NUDGE_TEXT, NUDGE_TEXT, REMINDER_TEXT } from "../../src/context-notes/reminder.mjs";
+import { BYTE_NUDGE_TEXT, NUDGE_TEXT, REMINDER_TEXT, reminderAnchor } from "../../src/context-notes/reminder.mjs";
 import { REQUEST_BYTE_WARNING } from "../../src/context-notes/request-budget.mjs";
 
 const ASTRA = { provider: "openai-codex", id: "gpt-6-astra", contextWindow: 272000, maxTokens: 128000 };
@@ -23,7 +23,8 @@ function setup(t, model, env = {}, runtimeEnv = undefined) {
   f.ctx.getContextUsage = () => ({ tokens });
   f.addMessage("user", "Goal: migrate the cache layer without changing the public API.");
   const c = new ContextNotesController(f.pi, f.ctx, { requireEngine: false, config: contextNotesConfig(env),
-    ...(runtimeEnv ? { env: runtimeEnv } : {}) });
+    ...(runtimeEnv ? { env: runtimeEnv } : {}),
+    handoffOptions: { loadModels: async () => [], runAgyTurn: async () => ({ code: 1, stdout: "" }) } });
   t.after(() => c.close());
   let call = 0;
   // One completed tool round of real work; the provider meter ends at `at` tokens.
@@ -67,7 +68,7 @@ test("Claude: notes are on, nothing rolls over automatically, even near the phys
 });
 
 for (const [name, model] of [["DeepSeek", DEEPSEEK], ["Gemini", GEMINI]]) {
-  test(`${name}: nudges keep notes fresh but never start a new context below the hard line`, async (t) => {
+  test(`${name}: no periodic nudges and no automatic rollover below the hard line`, async (t) => {
     const f = setup(t, model);
     const budget = f.c.usage();
     assert.equal(budget.strategy, "hard-safety");
@@ -79,7 +80,7 @@ for (const [name, model] of [["DeepSeek", DEEPSEEK], ["Gemini", GEMINI]]) {
     assert.equal(f.c.window.number, 0); assert.equal(f.sent.length, 0);
     f.work(deep + budget.nudgeTokens);
     const messages = f.prepare();
-    assert.equal(count(messages, NUDGE_TEXT), 1);
+    assert.equal(count(messages, NUDGE_TEXT), 0);
     await f.c.turnEnd({}, f.ctx);
     assert.equal(f.c.window.number, 0); assert.equal(f.sent.length, 0);
   });
@@ -151,41 +152,27 @@ test("Astra: reminder at 238,656, rollover-only from 90%, and a stale note does 
   assert.equal(f.c.window.number, 1);
 });
 
-test("nudges are append-only: every earlier request is an exact prefix of the next", (t) => {
-  const f = setup(t, ASTRA); // 54,400-token interval on a 272K window
+test("periodic mid-window nudges are disabled across normal work and preserve exact prefixes", (t) => {
+  const f = setup(t, ASTRA);
   f.work(10_000);
   const first = f.prepare();
-  f.work(40_000);
-  const second = f.prepare();
-  assert.equal(count(second, NUDGE_TEXT), 0);
   f.work(70_000);
-  const third = f.prepare();
-  assert.equal(count(third, NUDGE_TEXT), 1);
-  assert.equal(messageText(third.at(-1)), NUDGE_TEXT, "a new nudge goes after the last message");
-  f.work(90_000);
-  const fourth = f.prepare();
-  assert.equal(count(fourth, NUDGE_TEXT), 1, "one nudge per interval");
-  // A note resets the interval; the next nudge again needs a full interval of new work.
-  f.save(); f.work(140_000);
-  assert.equal(count(f.prepare(), NUDGE_TEXT), 1);
+  const second = f.prepare();
   f.work(150_000);
-  const sixth = f.prepare();
-  assert.equal(count(sixth, NUDGE_TEXT), 2);
-  for (const [earlier, later] of [[first, second], [second, third], [third, fourth], [fourth, sixth]]) {
-    assert.deepEqual(later.slice(0, earlier.length), earlier);
+  const third = f.prepare();
+  for (const messages of [first, second, third]) {
+    assert.equal(count(messages, NUDGE_TEXT), 0);
   }
-  assert.equal(f.branch().filter((e) => e.customType === NUDGE_ENTRY).length, 2);
-  // Restarting the controller rebuilds the same request.
-  f.c.close();
-  const again = new ContextNotesController(f.pi, f.ctx, { requireEngine: false, config: contextNotesConfig({}) });
-  t.after(() => again.close());
-  assert.deepEqual(again.prepareContext({ messages: f.build().messages }, f.ctx).messages, sixth);
+  assert.equal(f.branch().filter((e) => e.customType === NUDGE_ENTRY).length, 0);
+  assert.equal(f.c.store.diagnostics().filter((e) => e.event === "note_nudge_recorded").length, 0);
+  assert.deepEqual(second.slice(0, first.length), first);
+  assert.deepEqual(third.slice(0, second.length), second);
 });
 
-test("a nudge does not make a note stale and does not block new_context", async (t) => {
+test("a legacy stored nudge does not make a note stale and does not block new_context", async (t) => {
   const f = setup(t, DEEPSEEK);
   f.work(10_000); f.work(260_000);
-  assert.equal(count(f.prepare(), NUDGE_TEXT), 1);
+  assert.equal(count(f.prepare(), NUDGE_TEXT), 0);
   f.save();
   f.prepare();
   assert.doesNotThrow(() => f.c.requestWindow(f.ctx));
@@ -194,26 +181,26 @@ test("a nudge does not make a note stale and does not block new_context", async 
   assert.equal(count(f.prepare(), NUDGE_TEXT), 0, "the new window starts without the old nudges");
 });
 
-test("the nudge interval follows RUBATO_CONTEXT_NOTE_NUDGE_RATIO and 0 turns it off", (t) => {
+test("periodic nudges stay disabled even when RUBATO_CONTEXT_NOTE_NUDGE_RATIO is set", (t) => {
   const off = setup(t, DEEPSEEK, { RUBATO_CONTEXT_NOTE_NUDGE_RATIO: "0" });
   off.work(10_000); off.work(900_000);
   assert.equal(count(off.prepare(), NUDGE_TEXT), 0);
   const tight = setup(t, DEEPSEEK, { RUBATO_CONTEXT_NOTE_NUDGE_RATIO: "0.05" });
   tight.work(10_000); tight.work(61_000);
-  assert.equal(count(tight.prepare(), NUDGE_TEXT), 1);
+  assert.equal(count(tight.prepare(), NUDGE_TEXT), 0);
 });
 
 const COMPANION_ENV = { RUBATO_PI_ROLE: "companion" };
 
-test("the companion gets no periodic notes nudge; a lead in the same engine still does", (t) => {
+test("neither lead nor companion gets periodic notes nudges", (t) => {
   const lead = setup(t, DEEPSEEK, {}, { RUBATO_PI_ROLE: "lead" });
   const companion = setup(t, DEEPSEEK, {}, COMPANION_ENV);
   for (const f of [lead, companion]) { f.work(20_000); f.save(); f.work(20_000 + 2 * f.c.usage().nudgeTokens); }
-  assert.equal(count(lead.prepare(), NUDGE_TEXT), 1);
+  assert.equal(count(lead.prepare(), NUDGE_TEXT), 0);
   assert.equal(count(companion.prepare(), NUDGE_TEXT), 0);
   assert.equal(companion.c.store.diagnostics().filter((e) => e.event === "note_nudge_recorded").length, 0);
   assert.equal(periodicNotesNudge(COMPANION_ENV), false);
-  assert.equal(periodicNotesNudge({}), true, "a runtime without a role is a lead");
+  assert.equal(periodicNotesNudge({}), false);
 });
 
 test("the companion keeps the hard limits: the byte warning and the checkpoint at the hard line", async (t) => {
@@ -228,14 +215,14 @@ test("the companion keeps the hard limits: the byte warning and the checkpoint a
   assert.equal(hardLine.c.checkpointRequested, true);
 });
 
-test("the companion's guidance does not promise a periodic notice", () => {
+test("guidance never promises a periodic notice or mandatory user.md read", () => {
   for (const model of [OPUS, DEEPSEEK]) {
-    assert.match(guidanceFor(model), /a periodic notice asks you to refresh them/);
-    const companion = guidanceFor(model, undefined, { periodicNudge: false });
-    assert.doesNotMatch(companion, /periodic/);
-    assert.match(companion, /Keep notes current while you work\. /);
+    const text = guidanceFor(model);
+    assert.doesNotMatch(text, /periodic/i);
+    assert.match(text, /handoff\.md/);
+    assert.match(text, /Do not read "user\.md" automatically/);
   }
-  assert.equal(guidanceFor(ASTRA, undefined, { periodicNudge: false }), GUIDANCE, "Astra's text never promised one");
+  assert.equal(guidanceFor(ASTRA), GUIDANCE);
 });
 
 test("a server compaction that shrinks the context does not hide accumulated work", (t) => {
@@ -245,32 +232,28 @@ test("a server compaction that shrinks the context does not hide accumulated wor
   f.work(80_000);
   assert.equal(count(f.prepare(), NUDGE_TEXT), 0, "140K + 40K so far");
   f.work(110_000);
-  assert.equal(count(f.prepare(), NUDGE_TEXT), 1);
+  assert.equal(count(f.prepare(), NUDGE_TEXT), 0, "periodic nudges are retired");
 });
 
-test("user turns since the last note nudge before the full interval", (t) => {
+test("user turns without rollover do not trigger periodic nudges", (t) => {
   const f = setup(t, OPUS); // 200K interval; 4 user turns with 20K of work nudge early
   f.work(10_000);
   for (const text of ["use the staging bucket", "no, keep the old key names", "skip the CLI for now"]) {
     f.addMessage("user", text); f.work(f.c.usage().tokens + 10_000);
   }
-  assert.equal(count(f.prepare(), NUDGE_TEXT), 0, "three user turns are not enough");
+  assert.equal(count(f.prepare(), NUDGE_TEXT), 0);
   f.addMessage("user", "and do not touch the migration file"); f.work(50_000);
-  assert.equal(count(f.prepare(), NUDGE_TEXT), 1);
-  // The nudge resets the count; turns with little work do not nudge again.
-  for (let i = 0; i < 4; i++) { f.addMessage("user", `ok ${i}`); f.work(52_000 + i * 1_000); }
-  assert.equal(count(f.prepare(), NUDGE_TEXT), 1, "four turns but under 20K of work");
-  f.save();
-  for (let i = 0; i < 4; i++) { f.addMessage("user", `next ${i}`); f.work(60_000 + i * 10_000); }
-  assert.equal(count(f.prepare(), NUDGE_TEXT), 2, "a note resets the count; four more turns nudge again");
+  assert.equal(count(f.prepare(), NUDGE_TEXT), 0);
 });
 
 test("only the checkpoint note can carry a window; other notes are reference material", async (t) => {
   const f = setup(t, ASTRA);
   f.work(20_000);
   f.save("Segno outfit palette: grey tone-on-tone.", "design.md");
+  f.c.requestCheckpoint();
   assert.throws(() => f.c.requestWindow(f.ctx), new RegExp(CHECKPOINT_NOTE));
   // Past the target line a turn that ended on the reference note alone is not a fresh checkpoint.
+  f.c.checkpointRequested = false;
   f.work(Math.ceil(f.c.usage().target) + 1_000);
   f.save("Updated palette.", "design.md");
   await f.c.turnEnd({}, f.ctx);
@@ -281,19 +264,20 @@ test("only the checkpoint note can carry a window; other notes are reference mat
   assert.equal(f.c.window.number, 1);
 });
 
-test("saving another note file does not reset the nudge count", (t) => {
+test("saving another note file does not emit periodic nudges", (t) => {
   const f = setup(t, OPUS); // 200K interval
   f.work(10_000); f.save();
   f.work(150_000); f.save("tried X, failed because Y", "scratch.md");
   f.work(230_000);
-  assert.equal(count(f.prepare(), NUDGE_TEXT), 1, "220K since the checkpoint note, whatever else was written");
+  assert.equal(count(f.prepare(), NUDGE_TEXT), 0);
 });
 
-test("the guidance keeps one checkpoint note that also holds what failed", () => {
+test("the guidance centers on handoff.md rollover without manual now.md upkeep", () => {
   for (const model of [ASTRA, GROK, OPUS, DEEPSEEK]) {
     const text = guidanceFor(model);
     assert.ok(text.includes(CHECKPOINT_NOTE));
-    assert.match(text, /tried and failed/);
+    assert.match(text, /Dream model pass/);
+    assert.match(text, /Do not spend mid-window turns maintaining now\.md/);
     assert.doesNotMatch(text, /log\.md/);
   }
   for (const model of [ASTRA, GROK, { provider: "agy", id: "main/gemini-4-neon", contextWindow: AGY_CONTEXT_WINDOW }]) {
@@ -308,11 +292,12 @@ test("the guidance keeps one checkpoint note that also holds what failed", () =>
 test("a nudge stored with an earlier text still opens and is resent byte for byte", (t) => {
   const f = setup(t, DEEPSEEK);
   f.work(10_000); f.work(260_000);
-  f.prepare();
   const old = "<context_notes_nudge>A substantial amount of work has accumulated since your working notes were last saved. If material state changed (goal, user requirements, decisions, progress, failed approaches and why, next steps, hard-to-recover IDs, commands or errors, window/item references), update your notes with the notes tools now, then continue. If nothing material changed, just continue. This is not a request to stop or to start a new context.</context_notes_nudge>";
-  f.branch().find((e) => e.customType === NUDGE_ENTRY).data.text = old;
+  const last = f.build().messages.at(-1);
+  f.pi.appendEntry(NUDGE_ENTRY, { ...reminderAnchor([last], f.c.window.windowId, old), atTokens: 260_000, growth: 250_000 });
   f.c.close();
-  const again = new ContextNotesController(f.pi, f.ctx, { requireEngine: false, config: contextNotesConfig({}) });
+  const again = new ContextNotesController(f.pi, f.ctx, { requireEngine: false, config: contextNotesConfig({}),
+    handoffOptions: { loadModels: async () => [], runAgyTurn: async () => ({ code: 1, stdout: "" }) } });
   t.after(() => again.close());
   const messages = again.prepareContext({ messages: f.build().messages }, f.ctx).messages;
   assert.equal(count(messages, old), 1);

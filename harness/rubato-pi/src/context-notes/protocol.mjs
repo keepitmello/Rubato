@@ -6,14 +6,15 @@ export const PREPARE_ENTRY = "rubato.context-window.prepare.v1";
 export const MODE_ENTRY = "rubato.context-mode.v1";
 export const NOTE_ENTRY = "rubato.context-note.v1";
 /**
- * The note a window change carries forward. Other note files are reference material; only a
- * save of this one counts as a checkpoint, so a model that writes elsewhere cannot hand the
- * next window a stale current state.
+ * The handoff note compiled at every window rollover and carried into the fresh window.
+ * Other note files are reference material; only a save of this one counts as a checkpoint.
  */
-export const CHECKPOINT_NOTE = "now.md";
+export const HANDOFF_NOTE = "handoff.md";
+export const LEGACY_CHECKPOINT_NOTE = "now.md";
+export const CHECKPOINT_NOTE = HANDOFF_NOTE;
 /**
- * System-generated, read-only virtual note populated at window rollover boundaries
- * with clean chronological user exchanges from prior windows.
+ * Legacy read-only virtual note kept for backward compatibility with older sessions
+ * and inspectors. Rollover no longer directs models to read it.
  */
 export const USER_HISTORY_NOTE = "user.md";
 /**

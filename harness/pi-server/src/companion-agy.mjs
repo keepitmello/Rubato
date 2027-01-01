@@ -128,7 +128,7 @@ function neutralizeMidWindowRolloverCarrier(block) {
     if (!parsed.previousWindowId && !(Number.isSafeInteger(parsed.number) && parsed.number > 0)) return block;
     const updated = {
       ...parsed,
-      hint: 'Ongoing context window resumed from transcript above; do not treat this as a fresh window rollover or re-read stale boundary user.md.',
+      hint: 'Ongoing context window resumed from transcript above; do not treat this as a fresh window rollover or re-read handoff.md.',
     };
     const rest = text.slice(end + CONTEXT_NOTES_BOOTSTRAP_END.length);
     return { ...block, text: `${CONTEXT_NOTES_BOOTSTRAP_PREFIX}${JSON.stringify(updated)}${CONTEXT_NOTES_BOOTSTRAP_END}${rest}` };
@@ -1526,7 +1526,7 @@ export function transcriptPrompt(messages, newUserSelection) {
   }
   // When re-bootstrapping mid-window (at least one assistant turn already completed in this window
   // AND quoted history is actually emitted), neutralize the rollover read-directive hint so the
-  // model does not hallucinate a fresh window transition and re-read stale boundary user.md.
+  // model does not hallucinate a fresh window transition and re-read handoff.md.
   const hasCompletedTurnInWindow = recent.length > 0 && historySource.some(message => message?.role === 'assistant');
   const carrierBlocks = carrier ? toAcpContentBlocks(carrier.content) : [];
   const blocks = hasCompletedTurnInWindow && carrierBlocks.length === 1 && carrierBlocks[0]?.type === 'text'

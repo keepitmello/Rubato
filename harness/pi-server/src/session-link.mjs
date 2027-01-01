@@ -45,7 +45,7 @@ import {
 import { assertCheckpointFresh } from '../../rubato-pi/src/context-notes/checkpoint.mjs';
 import { SUMMARY_MODE, historyNotesEnabled } from '../../rubato-pi/src/context-notes/config.mjs';
 import { defaultContextModeForModel, recordedModeFromBranch } from '../../rubato-pi/src/context-notes/mode-policy.mjs';
-import { CHECKPOINT_NOTE, NOTE_ENTRY, branchWindow, lastUserId, notePath } from '../../rubato-pi/src/context-notes/protocol.mjs';
+import { CHECKPOINT_NOTE, LEGACY_CHECKPOINT_NOTE, NOTE_ENTRY, branchWindow, lastUserId, notePath } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { readAuthoritativeBranch } from '../../rubato-pi/src/context-notes/history-source.mjs';
 import { stripTerminalT3Context } from '../../rubato-pi/src/context-notes/continuity.mjs';
 import { branchOf, createInspector, isAgentId, mergeLiveEntries, projectEntriesForSearch, readEntries, readLiveEntries, turnAround, windowTurn, INSPECT_LIMITS } from './session-inspect.mjs';
@@ -351,14 +351,17 @@ function agyCacheView(activityAt, nowMs) {
 
 function isCheckpointNoteEntry(entry) {
   if (entry?.type !== 'custom' || entry.customType !== NOTE_ENTRY) return false;
-  try { return notePath(entry.data?.path) === CHECKPOINT_NOTE; }
+  try {
+    const resolved = notePath(entry.data?.path);
+    return resolved === CHECKPOINT_NOTE || resolved === LEGACY_CHECKPOINT_NOTE;
+  }
   catch { return false; }
 }
 
 /**
  * Mirrors auto-compact.mjs `before_agent_start` + ContextNotesController `rollOnReturn`:
  * returns true only when delivering a message right now will deterministically switch to
- * a fresh context window at zero model cost using an already-fresh `now.md` checkpoint.
+ * a fresh context window at zero model cost using an already-fresh `handoff.md` checkpoint.
  */
 export function willRollOnReturnForBranch(branch, model, { env = process.env, compactionSettings, cache, warmingUntil, nowMs = Date.now() } = {}) {
   if (!Array.isArray(branch) || branch.length === 0 || !model) return false;

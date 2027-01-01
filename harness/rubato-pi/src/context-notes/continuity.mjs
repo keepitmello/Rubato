@@ -1,4 +1,4 @@
-import { CHECKPOINT_NOTE, NOTE_ENTRY, SOURCE } from "./protocol.mjs";
+import { CHECKPOINT_NOTE, LEGACY_CHECKPOINT_NOTE, NOTE_ENTRY, SOURCE } from "./protocol.mjs";
 
 // Classify the journal entry before Pi projects custom messages as user turns.
 // The same session-link sender is a peer to a companion, not its supervisor.
@@ -230,7 +230,7 @@ export function evidence(branch, end, receiver = {}, trigger, { budget } = {}) {
 export function checkpointGap(branch, receiver) {
   const partial = evidence(branch, branch.length, receiver).partial.filter(row => INSTRUCTIONS.includes(row.origin));
   if (!partial.length) return "";
-  return `\n현재 기준 다음 창에서 원문이 일부 생략될 범위: item_id=${partial[0].item_id} ~ ${partial.at(-1).item_id} 중 ${partial.length}건. 이 구간에서 여전히 유효한 요구·정정·완료 기준을 원문 위치와 함께 now.md에 남겨 주세요.`;
+  return `\n현재 기준 다음 창에서 원문이 일부 생략될 범위: item_id=${partial[0].item_id} ~ ${partial.at(-1).item_id} 중 ${partial.length}건. 이 구간에서 여전히 유효한 요구·정정·완료 기준을 원문 위치와 함께 ${CHECKPOINT_NOTE}에 남겨 주세요.`;
 }
 
 export function userHistoryNote(branch, at, receiver = {}, { budget } = {}) {
@@ -241,7 +241,8 @@ export function userHistoryNote(branch, at, receiver = {}, { budget } = {}) {
   const trigger = branch.slice(at + 1).find(e => e.type === "custom_message" ||
     (e.type === "message" && (e.message.role === "user" || e.message.role === "assistant")));
   const history = evidence(branch, at, receiver, trigger, { budget });
-  const saved = branch.slice(0, at).findLast(e => e.customType === NOTE_ENTRY && e.data?.path === CHECKPOINT_NOTE &&
+  const saved = branch.slice(0, at).findLast(e => e.customType === NOTE_ENTRY &&
+    (e.data?.path === CHECKPOINT_NOTE || e.data?.path === LEGACY_CHECKPOINT_NOTE) &&
     (!details.checkpointEntryId || details.checkpointEntryId === e.id));
   const missingCheckpoint = details.source === SOURCE &&
     (details.reason === "hard" || !saved || saved.id !== details.checkpointEntryId);

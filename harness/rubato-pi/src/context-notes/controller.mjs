@@ -2,9 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { statfsSync } from "node:fs";
 import { dirname } from "node:path";
 import { resolveRole } from "../role-contract.mjs";
-import { BYTE_NUDGE_TEXT, NUDGE_TEXT, findNudges, findReminder, reminderAnchor, reminderIndex, reminderMessage } from "./reminder.mjs";
+import { BYTE_NUDGE_TEXT, findNudges, findReminder, reminderAnchor, reminderIndex, reminderMessage } from "./reminder.mjs";
 import { assertCheckpointFresh, CheckpointRefreshRequired } from "./checkpoint.mjs";
 import { checkpointGap, originOf } from "./continuity.mjs";
+import { compileHandoff } from "./handoff.mjs";
 import { readAuthoritativeBranch } from "./history-source.mjs";
 import { flushSessionJournal } from "./journal.mjs";
 import { contextNotesConfig, contextStrategy, windowBudget } from "./config.mjs";
@@ -12,7 +13,7 @@ import { assertEngineParts, registerSessionGate } from "./engine-gate.mjs";
 import { ContextNotesStore, databasePath } from "./store.mjs";
 import { messageListBytes, requestByteSize, REQUEST_BYTE_WARNING, REQUEST_BYTE_CHECKPOINT, REQUEST_BYTE_LIMIT,
   REQUEST_BYTE_REFUSAL, usesAcpHistory } from "./request-budget.mjs";
-import { SOURCE, CHECKPOINT_NOTE, INIT_ENTRY, NOTE_ENTRY, NUDGE_ENTRY, PREPARE_ENTRY, REMINDER_ENTRY, initialWindow, nextWindow,
+import { SOURCE, CHECKPOINT_NOTE, INIT_ENTRY, LEGACY_CHECKPOINT_NOTE, NOTE_ENTRY, NUDGE_ENTRY, PREPARE_ENTRY, REMINDER_ENTRY, initialWindow, nextWindow,
   USER_HISTORY_NOTE, branchWindow, decodeBootstrap, encodeBootstrap, isWindowCompaction, lastUserId, messageText, notePath } from "./protocol.mjs";
 
 /**
@@ -27,25 +28,27 @@ export const IN_FLIGHT_CONTEXT_USAGE = Symbol.for("rubato.contextNotes.inFlightU
  */
 export const ON_WINDOW_ROLLOVER_SCHEDULED = Symbol.for("rubato.contextNotes.onRolloverScheduled");
 
-const NOTES_TOOLS_TEXT = `Start ${CHECKPOINT_NOTE} after the first unit of work. Keep it short and current in your own words:
-the overall goal, active corrections and what counts as done (mark achieved goals complete);
-progress, decisions, what was tried and failed and why, and how the current task serves that goal;
-the next action and when you last checked external state that needs rechecking.
-Include original item IDs. Only ${CHECKPOINT_NOTE} saved after the latest user message counts as a
-checkpoint; other notes are references.`;
+const NOTES_TOOLS_TEXT = `At every window rollover (automatic limit, /compact, /new-context, or new_context),
+Rubato compiles ${CHECKPOINT_NOTE} from the prior handoff and closing window using a compact Dream model pass.
+Do not spend mid-window turns maintaining ${LEGACY_CHECKPOINT_NOTE}. Write other virtual note paths only
+when you want durable reference material. If the Dream compiler fails, the harness falls back to asking
+you to save ${CHECKPOINT_NOTE} directly before switching windows.`;
 
 const NEW_WINDOW_TEXT = `A new window continues the same session, files, jobs and pending inputs.
-After a window change, read "${CHECKPOINT_NOTE}" (your saved working state) and "${USER_HISTORY_NOTE}" (auto-generated read-only prior user exchanges) with notes_read_file before answering.
-Compare the prior exchanges with the saved working state: distinguish current requirements
-and completion criteria from past goals, and the current subtask from the outcome.
-Neither file is the full record. Recover fuller earlier assistant replies, tool outputs,
-permissions, or images from this session with session_search and session_read (sessionId: "current").
-Read missing notes with notes_read_file. Recheck live state before relying on it to act or report.
-Surface a storage, checkpoint or transition failure and keep the old window.`;
+After a window change, read "${CHECKPOINT_NOTE}" (or legacy "${LEGACY_CHECKPOINT_NOTE}" if migrating)
+with notes_read_file before answering. Do not read "${USER_HISTORY_NOTE}" automatically.
+For exact earlier turns, tool outputs, permissions, or images, use session_search and session_read
+(sessionId: "current") with the item IDs cited in ${CHECKPOINT_NOTE}.
+After restoring: for interactive direction-shaping work (writing, strategy, open design) or when
+ambiguity remains, summarize your restored understanding in 3–4 lines and confirm before editing;
+for already-delegated autonomous execution (coding, tests, subagents, companions), leave a 2–3 line
+restoration note and continue without stalling.
+Recheck live state before relying on it to act or report.
+Surface a storage, handoff, or transition failure and keep the old window.`;
 
 const PROACTIVE_BOUNDARY_TEXT = `At a clean handoff point when substantial context has built up and large work remains,
 check get_context_remaining; if continuing risks hitting the limit mid-work or carrying
-heavy earlier context, save notes and call new_context. Keep the current window when
+heavy earlier context, call new_context. Keep the current window when
 room is ample or the next step is light to preserve prompt cache and live context.`;
 
 // Guidance text is part of every session's cached prefix: it must be stable between requests of
@@ -54,19 +57,18 @@ export const GUIDANCE = `# Working across context windows
 This session uses history and working notes instead of conversation summarization.
 ${NOTES_TOOLS_TEXT}
 ${PROACTIVE_BOUNDARY_TEXT}
-When the remaining budget warning appears, save a checkpoint with the notes tools,
-then call new_context. At the 90% line stop new work, save once, and call new_context.
-If the window still grows to 95%, the harness starts a new window without a summary.
+When the remaining budget warning appears, call new_context. At the 90% line stop new work
+and call new_context. If the window still grows to 95%, the harness starts a new window
+after compiling ${CHECKPOINT_NOTE}.
 ${NEW_WINDOW_TEXT}`;
 
 const SOFT_ZONE_GUIDANCE = `# Working across context windows
 This session uses history and working notes instead of conversation summarization.
 ${NOTES_TOOLS_TEXT}
 ${PROACTIVE_BOUNDARY_TEXT}
-Keep notes current while you work. Once the window is past its soft line, finish the
-current subtask or tool loop, save a checkpoint with the notes tools, then call
-new_context. When the remaining budget warning appears, stop new work, save once, and
-call new_context. At the hard line the harness starts a new window without a summary.
+Once the window is past its soft line, finish the current subtask or tool loop, then call
+new_context. When the remaining budget warning appears, stop new work and call new_context.
+At the hard line the harness starts a new window after compiling ${CHECKPOINT_NOTE}.
 ${NEW_WINDOW_TEXT}`;
 
 const SERVER_COMPACTION_GUIDANCE = `# Working notes and history
@@ -74,43 +76,35 @@ This session keeps working notes and the original history next to the provider's
 context compaction. Notes are your durable working memory: they survive compaction and
 window changes exactly as written, while a compaction summary does not.
 ${NOTES_TOOLS_TEXT}
-Keep notes current while you work; a periodic notice asks you to refresh them. Nothing
-in the token budget starts a new window automatically. Request byte limits are separate:
-on a byte warning, save notes and call new_context before another large read or image task.
+Nothing in the token budget starts a new window automatically. Request byte limits are separate:
+on a byte warning, call new_context before another large read or image task.
 If a request cannot safely be sent, the harness preserves it in history and starts an
-explicit fresh window. At a natural boundary you may also save a current note and call new_context.
+explicit fresh window. At a natural boundary you may also call new_context.
 ${NEW_WINDOW_TEXT}`;
 
 const HARD_SAFETY_GUIDANCE = `# Working across context windows
 This session uses history and working notes instead of conversation summarization.
 ${NOTES_TOOLS_TEXT}
-Keep notes current while you work; a periodic notice asks you to refresh them. When a
-unit of work is done and a fresh window would help, save a current note and call new_context.
-Close to the physical token or serialized request-byte limit the harness asks for a
-checkpoint-only turn, then starts a new window without a summary.
+When a unit of work is done and a fresh window would help, call new_context.
+Close to the physical token or serialized request-byte limit the harness compiles
+${CHECKPOINT_NOTE} and starts a new window without a summary.
 ${NEW_WINDOW_TEXT}`;
 
-const PERIODIC_NUDGE_CLAUSE = "; a periodic notice asks you to refresh them";
-
 /**
- * Whether this runtime gets the periodic "notes may be behind" nudge. The companion (role
- * `companion`, rubato-pi role-contract.mjs; the engine sets it in that runtime's env) runs for
- * days and rewrites its notes when it goes to sleep (harness/prompts/companion), so a nudge every
- * so many tokens is noise there. The reminder near the window's end and the byte warning stay.
+ * Periodic mid-window note-update nudges (<context_notes_nudge>) are retired: handoff.md is
+ * compiled cleanly at window rollover by the Dream model ladder so main work stays uninterrupted.
  */
-export function periodicNotesNudge(env = process.env) {
-  return env?.RUBATO_PI_ROLE !== "companion";
+export function periodicNotesNudge(_env = process.env) {
+  return false;
 }
 
 /**
  * System-prompt guidance for the model's context strategy. A pure function of the model:
  * a lowered window target (RUBATO_CONTEXT_WINDOW_TOKENS) moves the lines, not the model's
- * strategy, so the text is chosen from the model's own lines. Without the periodic nudge the
- * text does not promise one.
+ * strategy, so the text is chosen from the model's own lines.
  */
-export function guidanceFor(model, config = contextNotesConfig(), { periodicNudge = true } = {}) {
-  const text = strategyGuidance(model, config);
-  return periodicNudge ? text : text.replace(PERIODIC_NUDGE_CLAUSE, "");
+export function guidanceFor(model, config = contextNotesConfig()) {
+  return strategyGuidance(model, config);
 }
 
 function strategyGuidance(model, config) {
@@ -202,8 +196,11 @@ export function assertStorageAvailable(file, statfs = statfsSync) {
 export class ContextNotesController {
   constructor(pi, ctx, options = {}) {
     this.pi = pi;
+    this.env = options.env ?? process.env;
     this.config = options.config ?? contextNotesConfig();
-    this.periodicNudge = periodicNotesNudge(options.env ?? process.env);
+    this.periodicNudge = false;
+    this.handoffCompiler = options.compileHandoff ?? compileHandoff;
+    this.handoffOptions = options.handoffOptions ?? {};
     this.requireEngine = options.requireEngine !== false;
     this.flushJournal = options.flushJournal ?? flushSessionJournal;
     this.checkStorage = options.checkStorage ?? assertStorageAvailable;
@@ -518,20 +515,6 @@ export class ContextNotesController {
       if (!this.reminderEntry) throw new Error("문맥 안내를 저장하지 못했어요.");
       this.flush(ctx.sessionManager, this.reminderEntry.id);
       this.record("reminder_recorded", { window_id: this.window.windowId });
-    } else if (this.periodicNudge && !this.reminderEntry && !this.checkpointRequested && before.nudgeTokens && event.messages.length) {
-      const { growth, userTurns } = this.noteGrowth(before.tokens);
-      if (growth >= before.nudgeTokens ||
-          (userTurns >= before.nudgeUserTurns && growth >= before.nudgeUserTokens)) {
-        const count = this.anchoredEntries.length;
-        this.pi.appendEntry(NUDGE_ENTRY, { ...reminderAnchor(event.messages, this.window.windowId, NUDGE_TEXT),
-          atTokens: before.tokens, growth });
-        this.refresh(ctx, true);
-        const saved = this.anchoredEntries.at(-1);
-        if (this.anchoredEntries.length !== count + 1 || saved?.customType !== NUDGE_ENTRY) throw new Error("노트 갱신 안내를 저장하지 못했어요.");
-        this.flush(ctx.sessionManager, saved.id);
-        this.record("note_nudge_recorded", { window_id: this.window.windowId, tokens: before.tokens, growth,
-          user_turns: userTurns, interval: before.nudgeTokens });
-      }
     }
     const anchored = new Map();
     for (const entry of this.anchoredEntries) {
@@ -619,7 +602,7 @@ export class ContextNotesController {
     const previous = this.store.noteForOperation(operationId);
     const path = notePath(params.path);
     if (path === USER_HISTORY_NOTE) {
-      throw new Error(`${USER_HISTORY_NOTE}는 문맥 전환 시 Rubato가 자동으로 생성하는 읽기 전용 노트예요. 작업 상태와 메모는 ${CHECKPOINT_NOTE}나 다른 노트에 저장해 주세요.`);
+      throw new Error(`${USER_HISTORY_NOTE}는 읽기 전용 가상 노트예요. 작업 상태와 메모는 ${CHECKPOINT_NOTE}나 다른 노트에 저장해 주세요.`);
     }
     if (typeof params.text !== "string") throw new Error("노트 내용은 문자열이어야 해요.");
     const operationFingerprint = createHash("sha256").update(JSON.stringify([path, params.text, append])).digest("hex");
@@ -658,14 +641,17 @@ export class ContextNotesController {
     if (this.checkpointSaveOnly) return { scheduled: false, message: "지금은 노트만 저장하고 현재 문맥 창을 유지해요." };
     this.refresh(ctx);
     const note = this.store.checkpointNote(this.window.windowId, this.lastUser);
-    if (!note) throw new Error(`현재 요청을 반영한 ${CHECKPOINT_NOTE}를 먼저 저장해 주세요. 다른 노트 파일은 체크포인트로 치지 않아요. 이전 문맥은 그대로 유지했어요.`);
-    // A nested new_context call can run before its outer eval has returned.
-    // Only scheduling may defer that receipt; roll and the engine commit gate
-    // both require the completed, management-only tool round.
-    assertCheckpointFresh(this.store.branch, note, { allowPendingEval: true });
+    if (this.checkpointRequested) {
+      if (!note) throw new Error(`현재 요청을 반영한 ${CHECKPOINT_NOTE}를 먼저 저장해 주세요. 다른 노트 파일은 체크포인트로 치지 않아요. 이전 문맥은 그대로 유지했어요.`);
+      assertCheckpointFresh(this.store.branch, note, { allowPendingEval: true });
+    } else if (note) {
+      // If the model explicitly saved handoff.md in this round, keep freshness validation.
+      try { assertCheckpointFresh(this.store.branch, note, { allowPendingEval: true }); }
+      catch { /* rollover compiles a fresh handoff.md at the tool-round boundary */ }
+    }
     this.pending = { sessionId: this.sessionId, windowId: this.window.windowId, userId: this.lastUser };
     ctx.sessionManager?.[ON_WINDOW_ROLLOVER_SCHEDULED]?.();
-    return { scheduled: true, message: "현재 도구 묶음이 끝나면 요약 없이 새 문맥 창으로 넘어가요. 환경 상태는 유지돼요." };
+    return { scheduled: true, message: `현재 도구 묶음이 끝나면 ${CHECKPOINT_NOTE}를 정리한 뒤 새 문맥 창으로 넘어가요. 환경 상태는 유지돼요.` };
   }
 
   /**
@@ -674,8 +660,6 @@ export class ContextNotesController {
    */
   carryOverHint(old, requestBytes = 1500) {
     const entry = this.store.branch.findLast((e) => e.type === "message" && e.message?.role === "user");
-    // Verified inputs are already in user.md; preserve a legacy unclassified
-    // excerpt only when it would otherwise be absent.
     if (entry && originOf(entry, this.store.receiver) !== "unknown") {
       return this.store.hint({ previousWindowId: old.windowId, noCheckpoint: true });
     }
@@ -686,7 +670,7 @@ export class ContextNotesController {
       excerpt += char;
     }
     const carried = excerpt
-      ? `Unverified legacy input${excerpt.endsWith("…") ? " up to the cut" : ""}:\n${excerpt}\nFull text: session_read sessionId="current".`
+      ? `Latest input${excerpt.endsWith("…") ? " up to the cut" : ""}:\n${excerpt}\nFull text: session_read sessionId="current".`
       : "The window filled before a note covered the latest work.";
     const notes = this.store.hint({ previousWindowId: old.windowId, noCheckpoint: true, maxBytes: 4000 - Buffer.byteLength(carried) - 1 });
     return `${carried}\n${notes}`;
@@ -695,44 +679,117 @@ export class ContextNotesController {
   /** After a cut that ended the run, start the next turn on the person's latest request. */
   continueInNewWindow({ reason = "rescue" } = {}) {
     const content = reason === "tool"
-      ? `새 문맥 창으로 넘어왔어요. 창 첫머리의 안내대로 ${CHECKPOINT_NOTE}와 ${USER_HISTORY_NOTE}를 읽고, 이어서 진행할 작업이 있으면 바로 계속하고 이미 마무리된 요청이면 짧게 확인만 남겨 주세요.`
-      : "이전 창이 가득 차서 모델을 부르지 않고 새 창으로 넘어왔어요. 창 첫머리의 안내와 작업 노트, 직전 창의 마지막 요청 원문을 확인하고 이어서 진행해 주세요.";
+      ? `새 문맥 창으로 넘어왔어요. 창 첫머리의 안내대로 ${CHECKPOINT_NOTE}를 읽고, 이어서 진행할 작업이 있으면 바로 계속하고 이미 마무리된 요청이면 짧게 확인만 남겨 주세요.`
+      : `이전 창이 가득 차서 새 창으로 넘어왔어요. 창 첫머리의 안내와 ${CHECKPOINT_NOTE}(없으면 레거시 ${LEGACY_CHECKPOINT_NOTE} 또는 session_read)를 확인하고 이어서 진행해 주세요.`;
     this.pi.sendMessage({ customType: "rubato-context-continue", display: true,
       details: { windowId: this.window.windowId },
       content },
     { triggerTurn: true, deliverAs: "steer" });
   }
 
+  /**
+   * Compile and persist an updated `handoff.md` using the Dream model ladder (falling back
+   * to the session model inside `compileHandoff`). Returns `{ ok: true, note, ... }` or
+   * `{ ok: false, reason, attempts }`.
+   */
+  async compileHandoffForRoll(ctx, { reason = "rollover", old = this.window, throughUserId = this.lastUser } = {}) {
+    const priorNote = this.store.handoffSeedNote();
+    const compiled = await this.handoffCompiler({
+      branch: this.store.branch,
+      boundaryIndex: this.store.branch.length,
+      priorNote,
+      receiver: this.store.receiver,
+      ctx,
+      env: this.env,
+      signal: ctx.signal,
+      reason,
+      maxNoteBytes: this.config.maxNoteBytes,
+      ...this.handoffOptions,
+    });
+    if (!compiled?.ok || typeof compiled.text !== "string" || !compiled.text.trim()) {
+      this.record("handoff_compile_failed", {
+        window_id: old.windowId,
+        reason: compiled?.reason ?? "empty-output",
+        attempts: compiled?.attempts?.length ?? 0,
+      });
+      return { ok: false, reason: compiled?.reason ?? "empty-output", attempts: compiled?.attempts ?? [] };
+    }
+    ctx.signal?.throwIfAborted();
+    this.refresh(ctx, true);
+    if (this.lastUser !== throughUserId || this.window.windowId !== old.windowId) {
+      throw new Error("전환을 준비하는 동안 사용자 요청이나 대화 가지가 바뀌었어요.");
+    }
+    const data = {
+      path: CHECKPOINT_NOTE,
+      text: compiled.text,
+      windowId: old.windowId,
+      throughUserId,
+      operationId: null,
+      operationFingerprint: createHash("sha256").update(JSON.stringify([CHECKPOINT_NOTE, compiled.text, false])).digest("hex"),
+      append: false,
+      throughEntryId: this.store.branch.at(-1)?.id ?? null,
+      savedAtTokens: this.usage().tokens,
+      compiledBy: compiled.model ?? null,
+      compiledSource: compiled.source ?? "dream",
+      migratedFrom: compiled.migratedFromLegacy ? LEGACY_CHECKPOINT_NOTE : null,
+    };
+    this.pi.appendEntry(NOTE_ENTRY, data);
+    this.refresh(ctx, true);
+    const saved = this.store.noteVersions.get(CHECKPOINT_NOTE);
+    if (!saved || saved.text !== compiled.text) throw new Error(`${CHECKPOINT_NOTE}를 세션에 저장하지 못했어요.`);
+    this.flush(ctx.sessionManager, saved.id);
+    this.record("handoff_compiled", {
+      revision_id: saved.id,
+      window_id: old.windowId,
+      bytes: Buffer.byteLength(compiled.text),
+      compiled_by: compiled.model ?? null,
+      compiled_source: compiled.source ?? "dream",
+      migrated_from: data.migratedFrom,
+      duration_ms: compiled.durationMs ?? 0,
+      input_chars: compiled.inputChars ?? 0,
+    });
+    return { ok: true, note: saved, ...compiled };
+  }
+
   /** Last resort when no checkpoint turn can run: open the next window without one. */
-  async rescue(ctx, usage, reason) {
+  async rescue(ctx, usage, reason, { skipCompile = false } = {}) {
     this.checkpointRequested = false;
     this.checkpointSaveOnly = false;
     this.record("hard_rollover_stale_note", { window_id: this.window.windowId, tokens: usage.tokens, reason });
-    return this.roll(ctx, "hard");
+    return this.roll(ctx, "hard", { skipCompile });
   }
 
-  async roll(ctx, reason = "tool") {
+  async roll(ctx, reason = "tool", { skipCompile = false } = {}) {
     if (this.transitioning) return { applied: false, reason: "busy" };
     ctx.signal?.throwIfAborted();
     this.refresh(ctx, true);
     if (this.fatal) throw new Error(this.fatal);
     const old = this.window;
     const throughUserId = this.lastUser;
-    const note = this.store.checkpointNote(old.windowId, this.lastUser);
-    // A hard cut is the last resort and needs no note: the person's latest request rides in
-    // the new window's opening (carryOverHint), and everything before it stays in history.
-    if (!note && reason !== "hard") throw new Error("새 사용자 요청을 반영한 노트가 없어서 문맥 전환을 중단했어요. 노트를 갱신해 주세요.");
-    // A fresh note has nothing after it but management calls, however early it was saved.
-    if (reason !== "hard") assertCheckpointFresh(this.store.branch, note);
-    let freshCheckpoint = Boolean(note);
-    if (note && reason === "hard") {
-      try { assertCheckpointFresh(this.store.branch, note); } catch { freshCheckpoint = false; }
+    let note = this.store.checkpointNote(old.windowId, this.lastUser);
+    let freshCheckpoint = false;
+    if (note) {
+      try { assertCheckpointFresh(this.store.branch, note); freshCheckpoint = true; }
+      catch { freshCheckpoint = false; }
     }
     if (typeof ctx.applyCompaction !== "function" || typeof ctx.getMessageRevision !== "function") {
       throw new Error("설치된 엔진에 문맥 교체 인터페이스가 없어요.");
     }
     this.transitioning = true;
     try {
+      const shouldCompile = !skipCompile && !(this.checkpointRequested && freshCheckpoint);
+      if (shouldCompile) {
+        const compiled = await this.compileHandoffForRoll(ctx, { reason, old, throughUserId });
+        if (compiled.ok) {
+          note = compiled.note;
+          freshCheckpoint = true;
+        }
+      }
+      if (!freshCheckpoint && reason !== "hard") {
+        if (note) assertCheckpointFresh(this.store.branch, note);
+        throw new CheckpointRefreshRequired(`새 사용자 요청을 반영한 ${CHECKPOINT_NOTE}가 없어서 문맥 전환을 중단했어요. 노트를 갱신해 주세요.`);
+      }
+      if (reason !== "hard") assertCheckpointFresh(this.store.branch, note);
       const window = nextWindow(old);
       const summary = encodeBootstrap(window, freshCheckpoint ? this.store.hint({ previousWindowId: old.windowId }) : this.carryOverHint(old));
       this.pi.appendEntry(PREPARE_ENTRY, { window, source: SOURCE });
@@ -883,13 +940,21 @@ export class ContextNotesController {
         } else if (usage.requestBytes >= REQUEST_BYTE_CHECKPOINT ||
             (ctx.model?.contextWindow && (past(usage.hard) || past(usage.target)))) {
           // Rollover-only buffer: from the target line the window only serves a note
-          // update and new_context. A fresh note rolls now; a stale one gets a
-          // checkpoint-only turn first, also at the hard line (the stale cut below is
-          // the last resort after that turn failed twice).
+          // update and new_context. Compile handoff.md via Dream first; fall back to
+          // a checkpoint-only turn on failure (and rescue if full or repair fails twice).
           if (fresh) await this.roll(ctx, "budget");
-          // No checkpoint turn fits past the physical window: cut without one.
-          else if (usage.tokens >= usage.full) await this.rescue(ctx, usage, "full");
-          else this.requestCheckpoint();
+          else {
+            try {
+              await this.roll(ctx, "budget");
+            } catch (rollError) {
+              if (rollError instanceof CheckpointRefreshRequired) {
+                if (usage.tokens >= usage.full) await this.rescue(ctx, usage, "full", { skipCompile: true });
+                else this.requestCheckpoint();
+              } else {
+                throw rollError;
+              }
+            }
+          }
         } else if (ctx.model?.contextWindow && past(usage.soft) && fresh) {
           // Soft zone: roll at a natural boundary, a turn that ended on a fresh note.
           await this.roll(ctx, "budget");
@@ -955,19 +1020,19 @@ export class ContextNotesController {
         : "";
     const saveOnlyClosingGuidance = this.store.receiver.companion
       ? " 저장이 끝나면 사용자에게 reply로 보내지 말고, 저장 완료 사실만 짧게 남기세요."
-      : " 저장이 끝나면 사용자에게는 파일명이나 내부 용어(now.md, revision_id, 체크포인트, 문맥 창 등)를 꺼내지 말고, 잠시 쉬는 동안 지금까지 진행한 내용을 미리 정리해 뒀으니 편하게 이어서 말해도 된다고 평소 말투로 한 줄만 자연스럽게 남겨 주세요.";
+      : ` 저장이 끝나면 사용자에게는 파일명이나 내부 용어(${CHECKPOINT_NOTE}, revision_id, 체크포인트, 문맥 창 등)를 꺼내지 말고, 잠시 쉬는 동안 지금까지 진행한 내용을 미리 정리해 뒀으니 편하게 이어서 말해도 된다고 평소 말투로 한 줄만 자연스럽게 남겨 주세요.`;
     const body = this.checkpointSaveOnly
       ? `다른 작업은 진행하지 말고 지금까지의 흐름을 ${CHECKPOINT_NOTE}에 원문 항목 위치와 함께 정리해 주세요.\n` +
         "전체 목표와 아직 유효한 사용자 정정·완료 기준(이미 이룬 목표는 완료로 구분), " +
-        "현재 진행과 결정·실패 이유 및 지금 하는 일이 전체 목표에 어떻게 이어지는지, " +
-        "다음 행동과 실행·보고 전에 다시 확인할 외부 상태 및 마지막 확인 시각을 적어 주세요." +
+        "버린 방향·실패한 시도와 이유(바뀐 결정 포함), 검증된 사실과 맥락, " +
+        "남은 열린 스레드·외부 상태(마지막 확인 시각 포함)와 다음 행동을 적어 주세요." +
         checkpointGap(this.store.branch, this.store.receiver) +
         "\n지금은 문맥 창을 유지하므로 new_context는 호출하지 마세요. 다른 모델로 요약하지 마세요." +
         saveOnlyClosingGuidance
       : `지금은 체크포인트 전용 턴이에요. 다른 작업을 진행하지 말고 ${CHECKPOINT_NOTE}에 원문 항목 위치와 함께 자유롭게 남겨 주세요.\n` +
         "전체 목표와 아직 유효한 사용자 정정·완료 기준(이미 이룬 목표는 완료로 구분), " +
-        "현재 진행과 결정·실패 이유 및 지금 하는 일이 전체 목표에 어떻게 이어지는지, " +
-        "다음 행동과 실행·보고 전에 다시 확인할 외부 상태 및 마지막 확인 시각이에요." +
+        "버린 방향·실패한 시도와 이유(바뀐 결정 포함), 검증된 사실과 맥락, " +
+        "남은 열린 스레드·외부 상태(마지막 확인 시각 포함)와 다음 행동이에요." +
         checkpointGap(this.store.branch, this.store.receiver) +
         "\n저장한 뒤 new_context를 호출해 주세요. 다른 모델로 요약하지 마세요.";
     this.pi.sendMessage({ customType: "rubato-context-checkpoint-request", display: true,
@@ -991,25 +1056,24 @@ export class ContextNotesController {
       return { requested: true, repeated: true };
     }
     const note = this.store.checkpointNote(this.window.windowId, this.lastUser);
-    if (ctx.isIdle() && note) {
-      let fresh = true;
-      try { assertCheckpointFresh(this.store.branch, note); } catch { fresh = false; }
-      if (fresh) return this.roll(ctx, "manual");
+    if (ctx.isIdle() && typeof ctx.applyCompaction === "function" && typeof ctx.getMessageRevision === "function") {
+      const rollReason = reason === "threshold" ? "budget" : "manual";
+      try {
+        return await this.roll(ctx, rollReason);
+      } catch (error) {
+        if (!(error instanceof CheckpointRefreshRequired)) throw error;
+        const usage = this.usage();
+        const line = note ? usage.target ?? usage.hard ?? usage.full : usage.full;
+        if (usage.tokens >= line) return this.rescue(ctx, usage, note ? "manual" : "manual_no_note", { skipCompile: true });
+        return this.requestCheckpoint({ triggerReason: reason });
+      }
     }
-    // Past the target line the window only serves the hand-over, and a checkpoint turn there
-    // can fail the same way the last one did. The person asked for the next window: open it
-    // from the note for their request. With no such note a checkpoint turn still comes first,
-    // unless none fits; then the cut carries their latest request instead. Work after the
-    // note stays readable in history. The cut calls no model.
-    const usage = this.usage();
-    const line = note ? usage.target ?? usage.hard ?? usage.full : usage.full;
-    if (ctx.isIdle() && usage.tokens >= line) return this.rescue(ctx, usage, note ? "manual" : "manual_no_note");
     return this.requestCheckpoint({ triggerReason: reason });
   }
 
   /**
-   * Saves/refreshes now.md via a checkpoint-only turn without rolling the active window.
-   * Skips calling the model if now.md is already fresh.
+   * Saves/refreshes handoff.md via Dream compilation (falling back to a checkpoint-only turn)
+   * without rolling the active window. Skips if handoff.md is already fresh.
    */
   async saveCheckpoint(ctx, { reason = "pre-expiry-save" } = {}) {
     this.refresh(ctx, true);
@@ -1023,11 +1087,13 @@ export class ContextNotesController {
     }
     const usage = this.usage();
     if (usage.tokens >= usage.full) return { requested: false, reason: "window-full" };
+    const compiled = await this.compileHandoffForRoll(ctx, { reason, old: this.window, throughUserId: this.lastUser });
+    if (compiled.ok) return { requested: false, compiled: true, model: compiled.model, source: compiled.source };
     return this.requestCheckpoint({ triggerReason: reason, saveOnly: true });
   }
 
   /**
-   * Zero-cost rollover using an already-fresh now.md. Never triggers a model call.
+   * Zero-cost rollover using an already-fresh handoff.md. Never triggers a model call.
    */
   async rollOnReturn(ctx) {
     // Called during before_agent_start (user return or idle wake). isIdle() is already false here,
@@ -1040,7 +1106,7 @@ export class ContextNotesController {
     if (!note) return { applied: false, reason: "missing-note" };
     try { assertCheckpointFresh(this.store.branch, note); }
     catch { return { applied: false, reason: "stale-note" }; }
-    return this.roll(ctx, "cache-expired");
+    return this.roll(ctx, "cache-expired", { skipCompile: true });
   }
 
   /**
@@ -1079,7 +1145,7 @@ function checkpointTriggerNotice(reason, saveOnly = false) {
 
 function baseContext(ctx) {
   const view = {};
-  for (const key of ["sessionManager", "agentDir", "model", "ui", "signal", "mode", "cwd", "hasUI"]) {
+  for (const key of ["sessionManager", "agentDir", "model", "modelRegistry", "ui", "signal", "mode", "cwd", "hasUI"]) {
     view[key] = ctx[key];
   }
   for (const key of ["isIdle", "getContextUsage", "getSystemPrompt", "getMessageRevision", "applyCompaction", "abort"]) {

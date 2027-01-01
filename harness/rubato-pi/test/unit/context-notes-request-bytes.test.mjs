@@ -3,7 +3,7 @@ import test from "node:test";
 import { fakeSession } from "../helpers/context-notes-fake.mjs";
 import { ContextNotesController, IN_FLIGHT_CONTEXT_USAGE } from "../../src/context-notes/controller.mjs";
 import { contextNotesConfig } from "../../src/context-notes/config.mjs";
-import { messageText } from "../../src/context-notes/protocol.mjs";
+import { CHECKPOINT_NOTE, messageText } from "../../src/context-notes/protocol.mjs";
 import { BYTE_NUDGE_TEXT } from "../../src/context-notes/reminder.mjs";
 import { ANTHROPIC_SERVER_COMPACTION_MODEL_IDS } from "../../src/context-budget.mjs";
 import { requestByteSize, assertRequestWireBytes, REQUEST_BYTE_WARNING, REQUEST_BYTE_CHECKPOINT,
@@ -16,7 +16,8 @@ function setup(t) {
   f.ctx.model = { provider: "anthropic", api: "anthropic-messages", id: ANTHROPIC_SERVER_COMPACTION_MODEL_IDS[0], contextWindow: 1000000 };
   f.ctx.getContextUsage = () => ({ tokens: 100 });
   f.addMessage("user", "Inspect the screenshots, then continue.");
-  const c = new ContextNotesController(f.pi, f.ctx, { requireEngine: false, config: contextNotesConfig({}) });
+  const noCompiler = { loadModels: async () => [], runAgyTurn: async () => ({ code: 1, stdout: "" }) };
+  const c = new ContextNotesController(f.pi, f.ctx, { requireEngine: false, config: contextNotesConfig({}), handoffOptions: noCompiler });
   t.after(() => c.close());
   return { ...f, c };
 }
@@ -114,7 +115,7 @@ test("byte checkpoint line requests one checkpoint turn despite low Claude token
   await f.c.turnEnd({}, f.ctx);
   await f.c.turnEnd({}, f.ctx);
   assert.equal(f.sent.filter(([m]) => m.customType === "rubato-context-checkpoint-request").length, 1);
-  f.c.writeNote({ path: "now.md", text: "Goal: inspect screenshots. Next: continue. Original references in history." }, f.ctx);
+  f.c.writeNote({ path: CHECKPOINT_NOTE, text: "Goal: inspect screenshots. Next: continue. Original references in history." }, f.ctx);
   await f.c.turnEnd({}, f.ctx);
   assert.equal(f.c.window.number, 1);
 });

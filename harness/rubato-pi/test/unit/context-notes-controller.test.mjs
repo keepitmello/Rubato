@@ -15,7 +15,8 @@ import { fakeSession } from "../helpers/context-notes-fake.mjs";
 function setup(t, { env } = {}) {
   const f=fakeSession(t); f.addMessage("user", "Fix the cache. Preserve the public API.");
   const c=new ContextNotesController(f.pi,f.ctx,{ requireEngine:false, ...(env ? { env } : {}),
-    config:contextNotesConfig({ RUBATO_CONTEXT_WINDOW_TOKENS:"12000" }) });
+    config:contextNotesConfig({ RUBATO_CONTEXT_WINDOW_TOKENS:"12000" }),
+    handoffOptions: { loadModels: async () => [], runAgyTurn: async () => ({ code: 1, stdout: "" }) } });
   t.after(()=>c.close());
   return {...f,c};
 }
@@ -42,7 +43,8 @@ test("new_context schedules at tool boundary; new active input has only hints", 
 });
 test("window reset requires a checkpoint and cannot silently use a summary", async(t)=>{
   const f=setup(t); const old=f.c.window.windowId;
-  assert.throws(()=>f.c.requestWindow(f.ctx),/노트/);
+  f.c.requestCheckpoint();
+  assert.throws(()=>f.c.requestWindow(f.ctx),/handoff\.md/);
   await assert.rejects(f.c.roll(f.ctx),/노트/);
   assert.equal(f.c.window.windowId,old); assert.equal(f.entries.filter(e=>e.type==="compaction").length,0);
 });
@@ -549,7 +551,7 @@ test("incremental refresh matches a full rebuild as a branch grows", (t)=>{
   assert.equal(f.c.lastUser,incrementalLastUser);
 });
 
-test("new-window bootstrap hint directs reading previous-window original items and GUIDANCE avoids when-needed escape", async (t)=>{
+test("new-window bootstrap hint directs reading handoff.md without mandatory user.md and GUIDANCE keeps restoration rule", async (t)=>{
   const f=setup(t);
   const oldWindowId=f.c.window.windowId;
   save(f,"# State\n- Ref: window "+oldWindowId);
@@ -561,15 +563,17 @@ test("new-window bootstrap hint directs reading previous-window original items a
   const bootstrap=decodeBootstrap(compaction.summary);
   assert.equal(bootstrap.previousWindowId,oldWindowId);
   assert.match(bootstrap.hint,new RegExp(oldWindowId));
-  assert.match(bootstrap.hint,/"now\.md"/);
-  assert.match(bootstrap.hint,/"user\.md"/);
+  assert.match(bootstrap.hint,/"handoff\.md"/);
+  assert.doesNotMatch(bootstrap.hint,/"user\.md"/);
   assert.match(bootstrap.hint,/notes_read_file/);
   assert.match(bootstrap.hint,/session_search/);
   assert.match(bootstrap.hint,/session_read/);
   assert.doesNotMatch(bootstrap.hint,/history_/);
   assert.doesNotMatch(GUIDANCE,/history_/);
   assert.doesNotMatch(GUIDANCE,/when needed/i);
-  assert.match(GUIDANCE,/neither file is the full record/i);
+  assert.match(GUIDANCE,/Do not read "user\.md" automatically/);
+  assert.match(GUIDANCE,/3–4 lines and confirm before editing/);
+  assert.match(GUIDANCE,/2–3 line\nrestoration note and continue without stalling/);
 });
 
 test("transition_cancelled is recorded only when a pending transition was actually cancelled", async (t)=>{
@@ -634,8 +638,8 @@ test("ACP multi-round turn commits proactive new_context on first try and contin
   assert.equal(f.c.checkpointRequested, false);
   assert.equal(f.sent.length, 1, "ordinary ACP thread schedules continuation turn in the fresh window");
   assert.equal(f.sent[0][0].customType, "rubato-context-continue");
-  assert.match(f.sent[0][0].content, /now\.md/);
-  assert.match(f.sent[0][0].content, /user\.md/);
+  assert.match(f.sent[0][0].content, /handoff\.md/);
+  assert.doesNotMatch(f.sent[0][0].content, /user\.md/);
   assert.deepEqual(f.sent[0][1], { triggerTurn: true, deliverAs: "steer" });
 });
 
@@ -716,7 +720,7 @@ test("ACP companion and explicit checkpoint turns do not emit extra rubato-conte
   assert.equal(native.sent.length, 0, "native Pi relies on toolUse loop continuation");
 });
 
-test("new_context tool contract stays concise and states checkpoint precondition and continuation", () => {
+test("new_context tool contract stays concise and states handoff compilation and continuation", () => {
   const stubType = {
     Optional: (x) => x,
     String: () => ({}),
@@ -730,8 +734,8 @@ test("new_context tool contract stays concise and states checkpoint precondition
   const tool = tools.find((item) => item.name === "new_context");
   assert.ok(tool);
   assert.ok(tool.description.length <= 280, `tool description should stay concise (${tool.description.length} chars)`);
-  assert.match(tool.description, /now\.md/);
-  assert.match(tool.description, /running work tools afterward invalidates it/i);
+  assert.match(tool.description, /handoff\.md/);
+  assert.match(tool.description, /compiles/i);
   assert.doesNotMatch(tool.description, /non-management/i);
   assert.match(tool.description, /continues in the fresh window/i);
 });

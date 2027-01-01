@@ -538,7 +538,12 @@ export function attachAutoCompact(pi, {
         notesCheckpointPending = cut.mode;
         notesCheckpointUserIndex = userMessageCount(branch);
       }
-      Promise.resolve(cut.promise).finally(() => { compactInFlight = false; });
+      Promise.resolve(cut.promise).then(() => {
+        if (cut.checkpointTurnStarted && notesCheckpointPending === null) {
+          notesCheckpointPending = cut.mode;
+          notesCheckpointUserIndex = userMessageCount(branch);
+        }
+      }).finally(() => { compactInFlight = false; });
       return true;
     }
     // Without notes, only ordinary native threads can use the eager summary fallback.

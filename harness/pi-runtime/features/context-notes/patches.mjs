@@ -18,6 +18,7 @@ const contextNoteSources = Object.freeze([
   "continuity.mjs",
   "controller.mjs",
   "engine-gate.mjs",
+  "handoff.mjs",
   "history-source.mjs",
   "journal.mjs",
   "mode-policy.mjs",
@@ -52,6 +53,19 @@ export const files = Object.freeze([
   ownedFile(
     "dist/rubato-features/context-notes/src/context-notes/context-budget.mjs",
     source("../../../rubato-pi/src/context-budget.mjs"),
+  ),
+  // Model-core helpers used by the Dream handoff compiler when staged in the Pi package.
+  ownedFile(
+    "dist/rubato-features/context-notes/src/model-core/agy-accounts.mjs",
+    source("../../../../packages/model-core/src/agy-accounts.mjs"),
+  ),
+  ownedFile(
+    "dist/rubato-features/context-notes/src/model-core/agy-acp-run.mjs",
+    source("../../../../packages/model-core/src/agy-acp-run.mjs"),
+  ),
+  ownedFile(
+    "dist/rubato-features/context-notes/src/model-core/dream-defaults.mjs",
+    source("../../../../packages/model-core/src/dream-defaults.mjs"),
   ),
 ]);
 

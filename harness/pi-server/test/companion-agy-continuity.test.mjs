@@ -104,15 +104,25 @@ function fixture(t, options = {}) {
 }
 
 for (const ordinary of [true, false]) {
-  test(`ACP ordinary=${ordinary}: lean Turn-1 bootstrap names now.md and user.md without inline dump, never history or live input`, async t => {
+  test(`ACP ordinary=${ordinary}: lean Turn-1 bootstrap names handoff.md without mandatory user.md, never history or live input`, async t => {
     const f = fixture(t, { provider: { ordinary } });
     const pi = fakeSession(t);
+    const seenPrompts = [];
     const c = new ContextNotesController(pi.pi, pi.ctx, { requireEngine: false,
-      env: { RUBATO_PI_ROLE: ordinary ? 'lead' : 'companion' } });
+      env: { RUBATO_PI_ROLE: ordinary ? 'lead' : 'companion' },
+      handoffOptions: {
+        loadModels: async () => [{ model: 'agy/gemini-helium', reasoning: 'low' }],
+        runAgyTurn: async ({ message }) => {
+          seenPrompts.push(message);
+          return { code: 0, stdout: '## Confirmed direction & constraints\n- Keep rendering clean\n\n## Discarded paths & failed attempts\n- None\n\n## Verified facts & context\n- rendering checked\n\n## Open threads & next step\n- Continue' };
+        },
+      } });
     t.after(() => c.close());
     pi.addMessage('user', 'comprehension, not layout', { rubatoOrigin: 'person', rubatoAppText: null });
-    c.writeNote({ path: 'now.md', text: 'rendering checked' }, pi.ctx);
+    c.writeNote({ path: 'now.md', text: 'legacy rendering checked' }, pi.ctx);
     await c.manual(pi.ctx);
+    assert.equal(seenPrompts.length, 1);
+    assert.match(seenPrompts[0], /legacy rendering checked/);
     const trigger = ordinary ? 'Cold user return' : 'Companion wake';
     if (ordinary) pi.addMessage('user', trigger, { rubatoOrigin: 'person' });
     else pi.append({ type: 'custom_message', customType: 'rubato-session-message', details: { kind: 'wake' }, content: trigger });
@@ -120,8 +130,8 @@ for (const ordinary of [true, false]) {
     const [restored, continuation] = transcriptPrompt([carrier]);
     assert.match(restored.text, /^<rubato_context_window_v1>/);
     const hint = JSON.parse(restored.text.slice('<rubato_context_window_v1>\n'.length, -'\n</rubato_context_window_v1>'.length)).hint;
-    assert.match(hint, /"now\.md"/);
-    assert.match(hint, /"user\.md"/);
+    assert.match(hint, /"handoff\.md"/);
+    assert.doesNotMatch(hint, /"user\.md"/);
     assert.match(hint, /notes_read_file/);
     assert.match(hint, /session_search/);
     assert.match(hint, /session_read/);
@@ -130,9 +140,9 @@ for (const ordinary of [true, false]) {
     assert.doesNotMatch(restored.text, /Cold user return|Companion wake/);
     assert.match(continuation.text, /Continue/);
     assert.throws(() => transcriptPrompt([carrier], 1), /No new companion input/);
-    // Prior user exchanges live in read-only user.md and working state in now.md.
-    assert.match(c.store.noteRead({ path: 'user.md' }).text, /comprehension, not layout/);
-    assert.equal(c.store.noteRead({ path: 'now.md' }).text, 'rendering checked');
+    // Legacy now.md remains readable, compiled handoff.md is active, and user.md is still passive for old readers.
+    assert.match(c.store.noteRead({ path: 'handoff.md' }).text, /rendering checked/);
+    assert.equal(c.store.noteRead({ path: 'now.md' }).text, 'legacy rendering checked');
     if (ordinary) f.sessionManager.user(trigger); else f.sessionManager.wake(trigger);
     const messages = [carrier, { role: 'assistant', content: 'noise'.repeat(40_000) }, ...f.messages()];
     assert.equal((await f.stream(messages)).stopReason, 'stop');
