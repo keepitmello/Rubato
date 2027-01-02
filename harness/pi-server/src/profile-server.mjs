@@ -356,8 +356,17 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
         return residents.call(name, 'check');
       };
       const services = Array.isArray(resident) ? resident : residentServices();
+      const profile = perfProfile();
+      const effectiveTimings = Array.isArray(resident)
+        ? residentTimings
+        : {
+            heapMb: profile.residentHeapMb,
+            initialDelayMs: profile.residentInitialDelayMs,
+            staggerMs: profile.residentStaggerMs,
+            ...residentTimings,
+          };
       residents = startResidentServices({ services,
-        context: { agentDir, socketPath, serverId: service.serverId }, host, onError, log, timings: residentTimings });
+        context: { agentDir, socketPath, serverId: service.serverId }, host, onError, log, timings: effectiveTimings });
       // A companion made in the app while the engine runs: its services start here, no restart needed.
       // A companion removed from the registry stops its services here too, no restart needed.
       if (!Array.isArray(resident)) stopRegistry = watchResidentFiles(residents, onError);

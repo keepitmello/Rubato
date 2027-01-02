@@ -252,7 +252,7 @@ it("retries transient lstat and readdir failures on a retired tree", async () =>
   }
 });
 
-it("bounds the default cleanup slice by elapsed time or 128 entries, not both", async () => {
+it("bounds the default cleanup slice by elapsed time or batch entries, scaling down on low-spec hosts", async () => {
   const m = machine();
   for (const step of [0, 8]) {
     const old = m.runtime("dddddddddddd");
@@ -261,8 +261,17 @@ it("bounds the default cleanup slice by elapsed time or 128 entries, not both", 
     const pauses: number[] = [];
     let elapsed = 0;
     await treeRemover("win32", {
+      cores: 16, memory: 32 * 1024 ** 3,
       now: () => (elapsed += step), pause: async (ms) => { pauses.push(ms); },
     })(old);
-    expect(pauses).toEqual(Array(step === 0 ? 1 : 64).fill(8));
+    expect(pauses).toEqual(Array(step === 0 ? 1 : 64).fill(10));
   }
+  const lowDir = m.runtime("eeeeeeeeeeee");
+  for (let i = 0; i < 62; i++) put(NodePath.join(lowDir, `file-${i}`));
+  const lowPauses: number[] = [];
+  await treeRemover("win32", {
+    cores: 4, memory: 8 * 1024 ** 3,
+    now: () => 0, pause: async (ms) => { lowPauses.push(ms); },
+  })(lowDir);
+  expect(lowPauses).toEqual([25, 25]);
 });

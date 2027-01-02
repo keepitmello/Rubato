@@ -599,6 +599,10 @@ describe("Windows unpack budget and donor identity", () => {
     expect(unpackBudget("win32", {}, 16, 8 * 1024 ** 3)).toEqual(low);
     expect(unpackBudget("win32", { RUBATO_UNPACK_CONCURRENCY: "0", RUBATO_UNPACK_PACE_MS: "-1" }, 2)).toEqual(low);
     expect(unpackBudget("win32", { RUBATO_UNPACK_CONCURRENCY: "6", RUBATO_UNPACK_PACE_MS: "0" })).toMatchObject({ concurrency: 6, paceMs: 0 });
+    const ultraLow = unpackBudget("win32", {}, 2, 4 * 1024 ** 3);
+    expect(ultraLow.concurrency).toBe(1);
+    expect(ultraLow.paceMs).toBeGreaterThan(low.paceMs);
+    expect(ultraLow.burst).toBeLessThan(low.burst);
     const f = fixture([]);
     const pauses: number[] = [];
     const entries = Array.from({ length: low.burst + 1 }, (_, i) => ({ name: `file-${i}`, data: "ok" }));

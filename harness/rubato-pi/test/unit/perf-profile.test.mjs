@@ -13,4 +13,11 @@ test('performance profile: either bottleneck constrains; explicit choices take p
   assert.equal(profile(4, 2, 'invalid').mode, 'constrained');
   assert.ok(slow.ioConcurrency < normal.ioConcurrency && slow.workerLimit < normal.workerLimit);
   assert.ok(slow.gardenerDelayMs > normal.gardenerDelayMs && slow.pollMultiplier > normal.pollMultiplier);
+  assert.ok(slow.residentHeapMb < normal.residentHeapMb);
+  assert.ok(slow.residentStaggerMs > normal.residentStaggerMs);
+  const winSlow = perfProfile({ memoryBytes: 8 * 1024 ** 3, cores: 4, platform: 'win32', env: {} });
+  const winNormal = perfProfile({ memoryBytes: 16 * 1024 ** 3, cores: 8, platform: 'win32', env: {} });
+  assert.ok(winSlow.residentInitialDelayMs > 0);
+  assert.equal(winNormal.residentInitialDelayMs, 0);
+  assert.ok(winNormal.residentStaggerMs > 0 && winSlow.residentStaggerMs > winNormal.residentStaggerMs);
 });

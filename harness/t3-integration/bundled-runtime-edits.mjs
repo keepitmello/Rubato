@@ -35,6 +35,8 @@ export const bundledRuntimeOverlays = [
   'apps/desktop/src/rubato/RubatoUpdateCleanup.test.ts',
   'apps/desktop/src/rubato/RubatoWslArchive.ts',
   'apps/desktop/src/rubato/RubatoWslArchive.test.ts',
+  'apps/desktop/src/rubato/RubatoWindowsBootGuard.ts',
+  'apps/desktop/src/rubato/RubatoWindowsBootGuard.test.ts',
 ];
 
 const stopEngine = (indent) => [
@@ -50,7 +52,13 @@ export const bundledRuntimeEdits = {
       'import * as RubatoElectron from "electron";\n' +
       'import { migrateLegacyLaunchAgentsForApp } from "../rubato/RubatoLegacyMigration.ts";\n' +
       'import { scheduleRubatoUpdateCleanup } from "../rubato/RubatoUpdateCleanup.ts";\n' +
-      'import { prepareRubatoBundleForApp } from "../rubato/RubatoUpdateSplash.ts";\n'],
+      'import { prepareRubatoBundleForApp } from "../rubato/RubatoUpdateSplash.ts";\n' +
+      'import { applyRubatoWindowsBootGuard } from "../rubato/RubatoWindowsBootGuard.ts";\n'],
+    // Must run before electronApp.whenReady so disableHardwareAcceleration() takes effect on older Windows GPUs.
+    ['  yield* electronApp.setPath("userData", userDataPath);\n',
+      '  yield* electronApp.setPath("userData", userDataPath);\n' +
+      '  yield* Effect.sync(() => applyRubatoWindowsBootGuard(RubatoElectron.app, userDataPath));\n',
+      'replace'],
     // DesktopClerk already owns the instance lock. Pin the generation before backend settings or a window.
     ['  yield* logStartupInfo("app ready");',
       '  yield* Effect.promise(() => initializeRubatoPatch(RubatoElectron.app));\n'],

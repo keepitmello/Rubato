@@ -55,6 +55,8 @@ ${EndIf}
 ${If} ${Silent}
 ${AndIf} ${isUpdated}
   System::Call 'kernel32::SetPriorityClass(p -1, i 0x00004000)i'
+  ; Lower disk I/O and memory page priority to background too (PROCESS_MODE_BACKGROUND_BEGIN).
+  System::Call 'kernel32::SetPriorityClass(p -1, i 0x00100000)i'
 ${EndIf}
 ClearErrors
 SetOutPath "$INSTDIR"
@@ -175,6 +177,8 @@ ${OrIf} ${isForceRun}
   HideWindow
   ${If} ${Silent}
   ${AndIf} ${isUpdated}
+    ; Restore normal I/O and CPU priority before launching the updated app (PROCESS_MODE_BACKGROUND_END).
+    System::Call 'kernel32::SetPriorityClass(p -1, i 0x00200000)i'
     System::Call 'kernel32::SetPriorityClass(p -1, i 0x00000020)i'
   ${EndIf}
   !insertmacro StartApp

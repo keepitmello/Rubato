@@ -165,8 +165,9 @@ export function engineLaunch(deps: EngineLifecycleDeps, memoryBytes = NodeOS.tot
   // On Windows Node 24 uses total physical memory, not the free RAM at app launch.
   if (!/--max[-_](?:old[-_]space|heap)[-_]size(?:[-_]percentage)?\b/.test(env.NODE_OPTIONS ?? "")) {
     const profile = env.RUBATO_PERF_PROFILE;
+    const tiny = profile !== "normal" && memoryBytes <= 4 * 1024 ** 3;
     const small = profile === "constrained" || (profile !== "normal" && memoryBytes <= 8 * 1024 ** 3);
-    flags.push(`--max-old-space-size-percentage=${small ? 35 : 50}`);
+    flags.push(`--max-old-space-size-percentage=${tiny ? 25 : small ? 30 : 50}`);
   }
   return { command: node, flags, env };
 }
@@ -433,8 +434,18 @@ export interface PackagedBoot {
 
 function runNodeScript(script: string, env: NodeJS.ProcessEnv): Promise<number | null> {
   return new Promise((resolve) => {
-    const child = NodeChildProcess.spawn(process.execPath, [script], { env: { ...env, ELECTRON_RUN_AS_NODE: "1" },
-      stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+    const resourcesPath = (process as { resourcesPath?: string }).resourcesPath;
+    const bundledNode = process.platform === "win32" && resourcesPath
+      ? NodePath.join(resourcesPath, "engine", "node.exe")
+      : undefined;
+    const useBundledNode = Boolean(bundledNode && NodeFS.existsSync(bundledNode));
+    const childEnv: NodeJS.ProcessEnv = useBundledNode ? { ...env } : { ...env, ELECTRON_RUN_AS_NODE: "1" };
+    if (useBundledNode) delete childEnv.ELECTRON_RUN_AS_NODE;
+    const child = NodeChildProcess.spawn(useBundledNode ? bundledNode! : process.execPath, [script], {
+      env: childEnv,
+      stdio: ["ignore", "ignore", "pipe"],
+      windowsHide: true,
+    });
     let stderr = "";
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (chunk: string) => {

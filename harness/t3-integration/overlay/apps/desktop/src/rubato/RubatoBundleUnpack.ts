@@ -269,6 +269,13 @@ export interface RemovalBudget {
   readonly batchSize?: number;
   readonly paceMs?: number;
   readonly pause?: (ms: number) => Promise<void>;
+  readonly cores?: number;
+  readonly memory?: number;
+}
+
+export function removalBudget(cores = NodeOS.availableParallelism(), memory = NodeOS.totalmem()) {
+  const low = cores <= 4 || memory <= 8 * 1024 ** 3;
+  return { batchSize: low ? 32 : 128, paceMs: low ? 25 : 10, sliceLimitMs: low ? 10 : 16 };
 }
 
 /** Windows fs.rm recursively queues every sibling. Walk post-order with one
@@ -276,12 +283,19 @@ export interface RemovalBudget {
 export function treeRemover(platform = process.platform, budget: RemovalBudget = {}) {
   if (platform !== "win32") return (target: string) =>
     NodeFSP.rm(target, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
-  const { batchSize = 128, paceMs = 8, pause = delay, now = () => performance.now() } = budget;
+  const defaults = removalBudget(budget.cores, budget.memory);
+  const {
+    batchSize = defaults.batchSize,
+    paceMs = defaults.paceMs,
+    pause = delay,
+    now = () => performance.now(),
+  } = budget;
+  const sliceLimitMs = defaults.sliceLimitMs;
   let count = 0, sliceStart = now();
   async function visit(at: string, entry?: NodeFS.Dirent): Promise<void> {
     // Explicit batches are deterministic. Otherwise bound both the number
     // of operations on fast disks and elapsed work on slow disks.
-    if (paceMs && (count >= batchSize || (budget.batchSize === undefined && now() - sliceStart >= 16))) {
+    if (paceMs && (count >= batchSize || (budget.batchSize === undefined && now() - sliceStart >= sliceLimitMs))) {
       await pause(paceMs);
       count = 0;
       sliceStart = now();
@@ -434,16 +448,35 @@ const inside = (root: string, target: string): boolean => {
 
 export function unpackBudget(platform: NodeJS.Platform = process.platform, env = process.env,
   cores = NodeOS.availableParallelism(), memory = NodeOS.totalmem()) {
+  const ultraLow = memory <= 4 * 1024 ** 3 || (cores <= 2 && memory <= 8 * 1024 ** 3);
   const low = cores <= 4 || memory <= 8 * 1024 ** 3;
   const windows = platform === "win32";
   const setting = (value: string | undefined, min: number, max: number, fallback: number) =>
     value && /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max ? Number(value) : fallback;
   return {
-    concurrency: setting(env.RUBATO_UNPACK_CONCURRENCY, 1, 16, windows ? (low ? 2 : 4) : 16),
-    paceMs: setting(env.RUBATO_UNPACK_PACE_MS, 0, 1000, windows ? (low ? 8 : 2) : 0),
-    burst: windows && low ? 16 : 32,
-    sliceMs: windows ? (low ? 25 : 15) : 40,
+    concurrency: setting(env.RUBATO_UNPACK_CONCURRENCY, 1, 16, windows ? (ultraLow ? 1 : low ? 2 : 4) : 16),
+    paceMs: setting(env.RUBATO_UNPACK_PACE_MS, 0, 1000, windows ? (ultraLow ? 16 : low ? 12 : 2) : 0),
+    burst: windows ? (ultraLow ? 8 : low ? 16 : 32) : 32,
+    sliceMs: windows ? (ultraLow ? 15 : low ? 20 : 15) : 40,
   };
+}
+
+/** Temporarily lowers process priority during heavy Windows archive extraction so OS input stays responsive. */
+async function withWindowsBelowNormalPriority<T>(run: () => Promise<T>): Promise<T> {
+  if (process.platform !== "win32") return run();
+  let previous: number | null = null;
+  try {
+    previous = NodeOS.getPriority(0);
+    const target = NodeOS.constants.priority.PRIORITY_BELOW_NORMAL;
+    if (previous < target) NodeOS.setPriority(0, target);
+  } catch { previous = null; }
+  try {
+    return await run();
+  } finally {
+    if (previous !== null) {
+      try { NodeOS.setPriority(0, previous); } catch { /* best effort */ }
+    }
+  }
 }
 
 // Keep in step with validate-stage.mjs. Electron cannot load a validator from the
@@ -1035,7 +1068,9 @@ export async function prestageRubatoBundleV2(resourcesPath: string, options: Pac
     throw corrupt("Signed runtime manifest digest mismatch");
   }
   const manifest = checkedPacks(JSON.parse(text.toString("utf8")));
-  return preparePacks(resourcesPath, manifest, runtimeBaseDir(options.env ?? process.env, options.home), options, true);
+  return withWindowsBelowNormalPriority(() =>
+    preparePacks(resourcesPath, manifest, runtimeBaseDir(options.env ?? process.env, options.home), options, true),
+  );
 }
 
 async function preparePacks(resources: string, m: WindowsBundleV2, base: string,
@@ -1239,7 +1274,9 @@ export async function unpackArchivedBundle(
 ): Promise<string> {
   const deps: UnpackDeps = { ...defaultUnpackDeps(), ...options.deps };
   const { manifest, baseDir, bundleDir, archivePath } = plan;
-  if (manifest.schema === 2) return preparePacks(archivePath, checkedPacks(manifest), baseDir, options);
+  if (manifest.schema === 2) {
+    return withWindowsBelowNormalPriority(() => preparePacks(archivePath, checkedPacks(manifest), baseDir, options));
+  }
   const largeFiles = manifest.largeFiles;
   const hash = shortHash(manifest.sha256);
   const lock = lockPath(baseDir, hash);
@@ -1334,7 +1371,7 @@ export async function unpackArchivedBundle(
     // Leave the current runtime available until its verified replacement can be published.
     await removeOwnStaleStaging(baseDir, hash, "");
     const donor = options.skipDonor || options.forceFresh ? null : await findDonorRuntime(baseDir, bundleDir);
-    const { stats, fileDigests } = await extractAndVerify(donor);
+    const { stats, fileDigests } = await withWindowsBelowNormalPriority(() => extractAndVerify(donor));
     await NodeFSP.writeFile(NodePath.join(staging, FILE_INDEX), `${JSON.stringify({ schema: 1, files: fileDigests })}\n`);
     await NodeFSP.writeFile(NodePath.join(staging, READY_MARKER), `${JSON.stringify({
       schema: 1, sha256: manifest.sha256, version: manifest.version, commit: manifest.commit,

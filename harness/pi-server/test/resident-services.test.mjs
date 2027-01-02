@@ -324,3 +324,39 @@ test('no call worker for a disabled companion; missing LiveKit SDK stays idle in
   assert.equal(logs[0][0], 'call service idle');
   assert.match(logs[0][1], /livekit-server-sdk/);
 });
+
+test('staggered startup launches workers sequentially and close cancels pending launches', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-rs-stagger-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = path.join(root, 'first');
+  const second = path.join(root, 'second');
+  const residents = startResidentServices({
+    services: [
+      { name: 'first', module: faultModule, options: { marker: first } },
+      { name: 'second', module: faultModule, options: { marker: second } },
+    ],
+    context: { agentDir: root, socketPath: path.join(root, 's.sock'), serverId: 'x' },
+    timings: { ...FAST, initialDelayMs: 20, staggerMs: 120 },
+  });
+  t.after(() => residents.close());
+  await until(async () => (await lines(first)).length === 1, 'first worker started', 2000);
+  const firstStatus = residents.status().find((item) => item.name === 'first');
+  const secondStatus = residents.status().find((item) => item.name === 'second');
+  assert.equal(firstStatus.starts, 1);
+  assert.equal(secondStatus.starts, 0, 'second worker waits for stagger interval');
+  await residents.ready;
+  const after = residents.status();
+  assert.ok(after.find((item) => item.name === 'second').startedAt >= after.find((item) => item.name === 'first').startedAt + 80);
+  await residents.close();
+
+  // Cancelling before initialDelayMs prevents the worker from ever spawning.
+  const cancelled = path.join(root, 'cancelled');
+  const early = startResidentServices({
+    services: [{ name: 'cancelled', module: faultModule, options: { marker: cancelled } }],
+    context: { agentDir: root, socketPath: path.join(root, 's2.sock'), serverId: 'x' },
+    timings: { ...FAST, initialDelayMs: 500, staggerMs: 0 },
+  });
+  await early.close();
+  assert.equal(early.status()[0].starts, 0);
+  assert.deepEqual(await lines(cancelled), []);
+});

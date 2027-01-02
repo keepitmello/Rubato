@@ -133,6 +133,10 @@ export const TIMINGS = Object.freeze({
   heapMb: 512,
   /** How long an owned process has after SIGTERM before SIGKILL. */
   ownedKillMs: 3000,
+  /** Optional delay before starting the first resident service thread on constrained boots. */
+  initialDelayMs: 0,
+  /** Optional interval between resident service thread launches to prevent boot storms. */
+  staggerMs: 0,
 });
 
 const plainError = (error) => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
@@ -147,15 +151,19 @@ const plainError = (error) => ({ name: error?.name ?? 'Error', message: String(e
 export function startResidentServices({ services = residentServices(), context, host = {}, onError = () => {}, log = () => {}, timings = {} }) {
   const t = { ...TIMINGS, ...timings };
   const hostMethods = Object.keys(host).filter((key) => typeof host[key] === 'function');
-  const supervisors = new Map(services.map((spec) => [spec.name, supervise(spec)]));
+  const supervisors = new Map(services.map((spec, index) => [
+    spec.name,
+    supervise(spec, Math.max(0, t.initialDelayMs) + index * Math.max(0, t.staggerMs)),
+  ]));
 
-  function supervise(spec) {
+  function supervise(spec, startDelayMs = 0) {
     const report = (message, extra) => {
       try { onError(Object.assign(new Error(`resident service ${spec.name}: ${message}`), extra)); } catch { /* the log itself failed */ }
     };
     const state = { name: spec.name, status: 'starting', starts: 0, failures: 0, lastError: null, lastExit: null, startedAt: null, readyAt: null };
     let worker;
     let closing = false;
+    let startTimer;
     let restartTimer;
     let pingTimer;
     let lastPong = 0;
@@ -305,7 +313,12 @@ export function startResidentServices({ services = residentServices(), context, 
       }
     }
 
-    spawn();
+    if (startDelayMs > 0) {
+      startTimer = setTimeout(() => { startTimer = undefined; spawn(); }, startDelayMs);
+      startTimer.unref?.();
+    } else {
+      spawn();
+    }
     return {
       state,
       companionId: spec.options?.companionId ?? null,
@@ -320,6 +333,7 @@ export function startResidentServices({ services = residentServices(), context, 
       },
       async close() {
         closing = true;
+        clearTimeout(startTimer);
         clearTimeout(restartTimer);
         clearInterval(pingTimer);
         const current = worker;

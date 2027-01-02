@@ -482,32 +482,37 @@ export function attachRubatoPermissions(
   registered = true;
   // Agents reach the computer-use daemon only while it runs; bring it up with the app,
   // and update an existing Cua Driver once whenever Rubato launches on a new app version.
-  void syncCuaDriverWithAppUpdate({
-    appVersion: electron.app.getVersion(),
-    statePath: path.join(homedir(), ".rubato", "cua-driver-synced-version"),
-    lockPath: path.join(homedir(), ".rubato", "desktop.sqlite"),
-    installed: async () => (await cuaText(["--version"])).includes("cua-driver"),
-    checkUpdate: async () => {
-      const res = await cuaJson<{
-        update_available?: boolean;
-        current_version?: string;
-        latest_version?: string;
-      }>(["check-update", "--json", "--no-cache"], 15_000);
-      if (!res) return null;
-      const updateAvailable = res.update_available === true
-        || (typeof res.latest_version === "string"
-          && typeof res.current_version === "string"
-          && res.latest_version !== res.current_version);
-      return { updateAvailable };
-    },
-    applyUpdate: async () => {
-      await cuaAction("cua-update");
-      cuaLatestCache = undefined;
-    },
-    ensureRunning: async () => {
-      if (!/daemon is running/.test(await cuaText(["status"]))) await startCua();
-    },
-  }).catch((error) => console.warn("Cua Driver auto-update:", error));
+  // Defer past initial window/engine boot so older Windows machines do not spawn PowerShell/CLI checks mid-startup.
+  const cuaSyncDelayMs = process.platform === "win32" ? 90_000 : 15_000;
+  const cuaSyncTimer = setTimeout(() => {
+    void syncCuaDriverWithAppUpdate({
+      appVersion: electron.app.getVersion(),
+      statePath: path.join(homedir(), ".rubato", "cua-driver-synced-version"),
+      lockPath: path.join(homedir(), ".rubato", "desktop.sqlite"),
+      installed: async () => (await cuaText(["--version"])).includes("cua-driver"),
+      checkUpdate: async () => {
+        const res = await cuaJson<{
+          update_available?: boolean;
+          current_version?: string;
+          latest_version?: string;
+        }>(["check-update", "--json", "--no-cache"], 15_000);
+        if (!res) return null;
+        const updateAvailable = res.update_available === true
+          || (typeof res.latest_version === "string"
+            && typeof res.current_version === "string"
+            && res.latest_version !== res.current_version);
+        return { updateAvailable };
+      },
+      applyUpdate: async () => {
+        await cuaAction("cua-update");
+        cuaLatestCache = undefined;
+      },
+      ensureRunning: async () => {
+        if (!/daemon is running/.test(await cuaText(["status"]))) await startCua();
+      },
+    }).catch((error) => console.warn("Cua Driver auto-update:", error));
+  }, cuaSyncDelayMs);
+  cuaSyncTimer.unref?.();
   electron.ipcMain.handle(GET_CHANNEL, async (event) => {
     authorizedWindow(event);
     return readState(electron);
