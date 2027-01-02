@@ -143,4 +143,26 @@ test('isolated-HOME workspace allows writing apps/<slug>/ while protecting linke
   assert.equal(check('apps/spot-map/data/places.json'), undefined);
   assert.equal(check('memory/ref/secret.txt'), LINKED_WRITE_REFUSAL);
   assert.equal(check(path.join(outside, 'evil.html')), OUTSIDE_WRITE_REFUSAL);
+  assert.match(OUTSIDE_WRITE_REFUSAL, /Room apps.*apps\/<slug>\//);
+});
+
+test('companion prompts and companion-apps skill stay free of em-dashes and raw emojis', () => {
+  const delivery = read(path.join(defaultsDir, 'delivery.pi.md'));
+  const tools = read(path.join(defaultsDir, 'tools.pi.md'));
+  const companion = read(path.join(defaultsDir, 'companion.pi.md'));
+  const newSoul = read(path.join(defaultsDir, 'new', 'soul.pi.md'));
+  const skill = read(path.join(harnessDir, 'companion', 'skills', 'companion-apps', 'SKILL.md'));
+
+  // Zero em-dashes and zero raw emoji icons across companion prompts and skill.
+  const emojiRe = /\p{Extended_Pictographic}/u;
+  for (const [label, text] of [
+    ['delivery.pi.md', delivery],
+    ['tools.pi.md', tools],
+    ['companion.pi.md', companion],
+    ['new/soul.pi.md', newSoul],
+    ['companion-apps/SKILL.md', skill],
+  ]) {
+    assert.equal(text.includes('\u2014'), false, `${label} must not contain em-dashes`);
+    assert.equal(emojiRe.test(text), false, `${label} must not contain emojis`);
+  }
 });

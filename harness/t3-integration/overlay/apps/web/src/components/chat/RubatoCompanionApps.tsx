@@ -9,6 +9,7 @@ import {
   type CompanionAppTheme,
   type CompanionAppsListResult,
   type CompanionRoomState,
+  type CompanionRoomPatch,
 } from "@t3tools/shared/rubatoCompanionApps";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
 import { ChevronRightIcon, Loader2Icon } from "lucide-react";
@@ -50,6 +51,45 @@ export interface Tools {
 export const RoomApps = createContext<Tools | null>(null);
 
 const KO = {
+  clock: "시계",
+  calendar: "달력",
+  records: "기록",
+  noRecords: "아직 기록이 없습니다.",
+  recordsFailed: "기록을 불러올 수 없습니다.",
+  add: "추가하기",
+  gallery: "위젯과 앱",
+  icon: "아이콘",
+  live: "위젯",
+  hideIcon: "아이콘 빼기",
+  editDock: "독",
+  wallpaper: "배경화면",
+  editPortal: "포털",
+  portalTitle: "제목",
+  subtitle: "부제목",
+  showPreview: "앱 미리보기",
+  background: "배경",
+  imageHint: "이미지 경로, HTTPS 주소, 색상 또는 그라디언트",
+  invalidBackground: "이미지 경로, 주소 또는 색상을 확인하세요.",
+  original: "기본",
+  mist: "안개",
+  tide: "물결",
+  eclipse: "일식",
+  plain: "단색",
+  apply: "적용하기",
+  move: "이동하기",
+  clear: "기본값으로 되돌리기",
+  customCss: "사용자 지정 CSS",
+  roomFailed: "방을 변경할 수 없습니다. 다시 시도하세요.",
+  resetConfirm: "위젯과 앱 배치, 독, 배경화면, 포털을 기본값으로 되돌릴까요?",
+  openFirst: "대화 대신 방 먼저 열기",
+  iconHint: "이미지 경로 또는 주소",
+  home: "집",
+  book: "책",
+  music: "음악",
+  coffee: "커피",
+  map: "지도",
+  star: "별",
+  invalidIcon: "아이콘 이름이나 이미지 경로를 확인하세요.",
   title: "미니앱",
   split: "화면 나누기",
   place: "방에 놓기",
@@ -109,6 +149,45 @@ const KO = {
 } as const;
 
 const EN: Record<keyof typeof KO, string> = {
+  clock: "Clock",
+  calendar: "Calendar",
+  records: "Records",
+  noRecords: "No records yet.",
+  recordsFailed: "Could not load records.",
+  add: "Add",
+  gallery: "Widgets & apps",
+  icon: "Icon",
+  live: "Widget",
+  hideIcon: "Remove icon",
+  editDock: "Dock",
+  wallpaper: "Wallpaper",
+  editPortal: "Portal",
+  portalTitle: "Title",
+  subtitle: "Subtitle",
+  showPreview: "Preview apps",
+  background: "Background",
+  imageHint: "Image path, HTTPS URL, color, or gradient",
+  invalidBackground: "Check the image path, URL, or color.",
+  original: "Default",
+  mist: "Mist",
+  tide: "Tide",
+  eclipse: "Eclipse",
+  plain: "Solid",
+  apply: "Apply",
+  move: "Move",
+  clear: "Restore defaults",
+  customCss: "Custom CSS",
+  roomFailed: "Could not update the room. Try again.",
+  resetConfirm: "Restore the default layout, Dock, wallpaper and portal?",
+  openFirst: "Open Room before chat",
+  iconHint: "Image path or URL",
+  home: "Home",
+  book: "Book",
+  music: "Music",
+  coffee: "Coffee",
+  map: "Map",
+  star: "Star",
+  invalidIcon: "Check the icon name or image path.",
   title: "Mini apps",
   split: "Split screen",
   place: "Add to room",
@@ -236,7 +315,7 @@ export function AppTile({
   lit,
   environmentId,
 }: {
-  app: CompanionApp;
+  app: Pick<CompanionApp, "icon" | "iconUrl">;
   lit?: boolean;
   environmentId?: EnvironmentId;
 }) {
@@ -423,7 +502,7 @@ export function useCompanionAppsShell(room: Room | null, visible: boolean) {
     error,
     refresh,
     change,
-    save: (patch: Partial<CompanionRoomState>) => change("set_room", patch),
+    save: (patch: CompanionRoomPatch) => change("set_room", { ...patch }),
   };
 }
 

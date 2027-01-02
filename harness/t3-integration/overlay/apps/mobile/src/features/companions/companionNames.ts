@@ -1,4 +1,4 @@
-// What this phone calls each companion: the Mac's name, Segno's in Korean (세뇨), or the person's own name for
+// What this phone calls each companion: the Mac's name, a localized default, or the person's own name for
 // it from Settings › Companions (user 3efe742c). Only the phone changes; the Mac and the desktop
 // keep their names. The renames live in the native module's app-group store
 // (modules/rubato-call ios/CompanionIdentity.swift), where the system call screen and the
@@ -6,9 +6,10 @@
 import { useSyncExternalStore } from "react";
 
 import { RubatoCall } from "../../../modules/rubato-call";
+import { copy, copyFor } from "./copy";
 
-/** The built-in companion's Korean name until the person picks their own (CompanionIdentity.defaultNames). */
-export const DEFAULT_COMPANION_NAMES: Readonly<Record<string, string>> = { segno: "세뇨" };
+/** The phone default for callers outside the app's locale provider. */
+export const DEFAULT_COMPANION_NAMES: Readonly<Record<string, string>> = { segno: copy.segno };
 
 let renames: Readonly<Record<string, string>> = readRenames();
 const listeners = new Set<() => void>();
@@ -21,9 +22,16 @@ function readRenames(): Readonly<Record<string, string>> {
   }
 }
 
-/** The person's rename, else the Korean default, else the Mac's name. */
-export function companionDisplayName(companionId: string, macTitle?: string | null): string {
-  return renames[companionId] ?? DEFAULT_COMPANION_NAMES[companionId] ?? macTitle ?? companionId;
+/** Only localize the built-in name. A phone rename wins even if it spells the default. */
+export function companionDisplayName(companionId: string, macTitle?: string | null, locale?: string): string {
+  const renamed = renames[companionId];
+  if (renamed) return renamed;
+  const words = locale ? copyFor(locale) : copy;
+  const name = macTitle?.trim();
+  if (companionId === "segno" && (!name || name.toLowerCase() === "segno" || name === copyFor("ko").segno)) {
+    return words.segno;
+  }
+  return name || (macTitle === null ? words.newCompanion : companionId);
 }
 
 /** The name the person gave, or null while the default stands. */

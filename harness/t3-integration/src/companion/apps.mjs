@@ -3,11 +3,13 @@ import { createReadStream, existsSync, mkdirSync, realpathSync, renameSync, rmSy
 import { readdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import { landsInside, segnoPaths, writeFileAtomic } from '../../../companion/home.mjs';
 import { runtimeFor, staticFile } from '../../../companion/apps/runtime.mjs';
 import { createScheduleService } from '../schedule/service.mjs';
 
 const prefix = '/rubato/companion-apps/';
+const COMPANION_APPS_SKILL_PATH = fileURLToPath(new URL('../../../companion/skills/companion-apps/SKILL.md', import.meta.url));
 const sessions = new Map();
 const mediaTokens = new Map();
 const mediaTokenByScope = new Map();
@@ -94,10 +96,41 @@ function decorateApp(app, companionId, home) {
 
 function decorateRoom(room, companionId, home) {
   if (!room || typeof room !== 'object') return room;
-  const rel = assetWallpaperPath(room.wallpaper);
-  if (!rel) return room;
-  const base = `${prefix}${encodeURIComponent(companionId)}/_asset?path=${encodeURIComponent(rel)}`;
-  return { ...room, wallpaperUrl: appendMediaToken(base, getMediaToken(companionId, home)) };
+  let next = room;
+  const wallRel = assetWallpaperPath(room.wallpaper);
+  if (wallRel) {
+    const base = `${prefix}${encodeURIComponent(companionId)}/_asset?path=${encodeURIComponent(wallRel)}`;
+    next = { ...next, wallpaperUrl: appendMediaToken(base, getMediaToken(companionId, home)) };
+  }
+  if (room.portal && typeof room.portal === 'object') {
+    const portalBgRel = assetWallpaperPath(room.portal.background);
+    const portalIconRel = assetWallpaperPath(room.portal.icon);
+    if (portalBgRel || portalIconRel) {
+      const token = getMediaToken(companionId, home);
+      const decoratedPortal = { ...room.portal };
+      if (portalBgRel) {
+        const base = `${prefix}${encodeURIComponent(companionId)}/_asset?path=${encodeURIComponent(portalBgRel)}`;
+        decoratedPortal.backgroundUrl = appendMediaToken(base, token);
+      }
+      if (portalIconRel) {
+        const base = `${prefix}${encodeURIComponent(companionId)}/_asset?path=${encodeURIComponent(portalIconRel)}`;
+        decoratedPortal.iconUrl = appendMediaToken(base, token);
+      }
+      next = { ...next, portal: decoratedPortal };
+    }
+  }
+  const chatWallRel = assetWallpaperPath(room.chatTheme?.wallpaper);
+  if (chatWallRel) {
+    const base = `${prefix}${encodeURIComponent(companionId)}/_asset?path=${encodeURIComponent(chatWallRel)}`;
+    next = {
+      ...next,
+      chatTheme: {
+        ...room.chatTheme,
+        wallpaperUrl: appendMediaToken(base, getMediaToken(companionId, home)),
+      },
+    };
+  }
+  return next;
 }
 
 function decoratePayload(payload, companionId, home) {
@@ -195,6 +228,8 @@ async function host(env, app, { method, params = {} }, send, options = {}) {
       ...('defaultView' in input ? { defaultView: input.defaultView } : {}),
       ...('wallpaper' in input ? { wallpaper: input.wallpaper } : {}),
       ...('customCss' in input ? { customCss: input.customCss } : {}),
+      ...('portal' in input ? { portal: input.portal } : {}),
+      ...('chatTheme' in input ? { chatTheme: input.chatTheme } : {}),
     });
     return decorateRoom(room, id, home);
   }
@@ -308,6 +343,16 @@ async function host(env, app, { method, params = {} }, send, options = {}) {
   return true;
 }
 
+function localRoomContext(id, home) {
+  const appsRoot = path.join(home, 'apps');
+  return {
+    companionId: id,
+    companionHome: home,
+    appsRoot,
+    ...(existsSync(COMPANION_APPS_SKILL_PATH) ? { skillPath: COMPANION_APPS_SKILL_PATH } : {}),
+  };
+}
+
 export async function manageApps(env, input, send, options = {}) {
   const { home } = segnoPaths(env);
   const id = env.RUBATO_COMPANION_ID || 'segno';
@@ -330,6 +375,15 @@ export async function manageApps(env, input, send, options = {}) {
     return { app: decorateApp(app, id, home), ...delivery };
   }
   const result = decoratePayload(await runtime.run({ ...input, companionId: id }), id, home);
+  if (options.localBridge === true) {
+    if (action === 'list') {
+      return { ...localRoomContext(id, home), ...result };
+    }
+    if (action === 'get' || action === 'validate') {
+      const appsRoot = path.join(home, 'apps');
+      return { ...result, companionId: id, appsRoot, appDir: path.join(appsRoot, appId) };
+    }
+  }
   if (action === 'remove' || action === 'open') {
     const scope = `${prefix}${id}/${appId}/`;
     if (action === 'remove') {

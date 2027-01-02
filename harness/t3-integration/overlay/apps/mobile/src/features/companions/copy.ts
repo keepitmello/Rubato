@@ -4,6 +4,7 @@
 import { Platform, Settings } from "react-native";
 
 const KO = {
+  segno: "세뇨",
   noCompanions: "아직 컴패니언이 없습니다",
   noCompanionsDetail: "아래에서 새 컴패니언을 만들거나 Mac의 Rubato에서 켜면 여기에 표시됩니다.",
   notConnected: "Mac에 연결되어 있지 않습니다",
@@ -12,6 +13,7 @@ const KO = {
   roomMissing: "아직 대화가 없습니다",
   roomMissingDetail: "Mac에서 이 컴패니언의 대화가 시작되면 열 수 있습니다.",
   searchRoom: "대화 검색",
+  roomTitle: "{name}의 방",
   previousHit: "이전 결과",
   nextHit: "다음 결과",
   closeSearch: "검색 닫기",
@@ -55,6 +57,9 @@ const KO = {
   toLatest: "맨 아래로",
   edit: "수정하기",
   copyMessage: "복사하기",
+  copyBubble: "메시지 전체 복사하기",
+  copied: "복사했습니다",
+  copyFailed: "메시지를 복사할 수 없습니다",
   editing: "메시지 수정 중 · 보내면 여기서부터 다시 시작합니다",
   cancel: "취소하기",
   // Call cards.
@@ -193,6 +198,7 @@ const KO = {
 };
 
 const EN: typeof KO = {
+  segno: "Segno",
   noCompanions: "No companions yet",
   noCompanionsDetail: "Make a new companion below, or turn one on in Rubato on your Mac.",
   notConnected: "Not connected to your Mac",
@@ -201,6 +207,7 @@ const EN: typeof KO = {
   roomMissing: "No conversation yet",
   roomMissingDetail: "It opens once this companion's conversation starts on your Mac.",
   searchRoom: "Search conversation",
+  roomTitle: "{name}’s Room",
   previousHit: "Previous result",
   nextHit: "Next result",
   closeSearch: "Close search",
@@ -244,6 +251,9 @@ const EN: typeof KO = {
   toLatest: "Scroll to latest",
   edit: "Edit",
   copyMessage: "Copy",
+  copyBubble: "Copy entire message",
+  copied: "Copied",
+  copyFailed: "Could not copy the message",
   editing: "Editing — sending goes back to this message",
   cancel: "Cancel",
   missedCall: "Missed call",

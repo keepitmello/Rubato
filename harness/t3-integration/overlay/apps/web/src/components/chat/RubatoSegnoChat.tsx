@@ -14,7 +14,7 @@ import { roomFormat } from "../../state/rubatoRoomCache";
 // tools, what woke it — and opens in place (RubatoSegnoInner.tsx, user f8828a9f). The person's own
 // bubble shows a pencil on hover, as an ordinary thread does (RubatoMessageEdit.tsx, user 97580a28):
 // the bubble becomes an editor, and sending rewinds to just before that message and sends the edit.
-// Its menu (right click, or a long press) offers the same edit, and "Rewind from here": the
+// Its menu (right click, or a long press on the rim) offers the same edit, and "Rewind from here": the
 // conversation goes back to just before that message and the message returns to the composer.
 // Files stay either way: the companion's home is its own record (diary, notes), committed as it goes.
 //
@@ -62,6 +62,7 @@ import { selectMessageImageResources, type TimelineEntry } from "../../session-l
 import type { ChatImageAttachment, ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
+import { MessageCopyButton } from "./MessageCopyButton";
 import { useRubatoCompanion } from "../../state/rubatoCompanion";
 import {
   editRubatoMessage,
@@ -284,7 +285,7 @@ function BubbleMenu({
   );
 }
 
-/** The hover time beside a bubble: the clock, with the full date on a longer hover. */
+/** The hover time below a bubble: the clock, with the full date on a longer hover. */
 function BubbleTime({ at, locale }: { at: number; locale: string | undefined }) {
   const date = new Date(at);
   return (
@@ -300,8 +301,8 @@ function BubbleTime({ at, locale }: { at: number; locale: string | undefined }) 
 
 /** Text selected inside this element: the browser's own menu copies it, so ours stays away. */
 function selectsWithin(element: Element): boolean {
-  const selection = window.getSelection();
-  return selection !== null && !selection.isCollapsed && selection.toString().trim() !== "" && element.contains(selection.anchorNode);
+  const selection = element.ownerDocument.getSelection();
+  return !!selection && !selection.isCollapsed && selection.containsNode(element, true);
 }
 
 /** What editing the person's bubble needs: ChatView's edit host is keyed by the thread. */
@@ -380,6 +381,7 @@ function Bubble({
   return (
     <div
       data-rubato-segno-row=""
+      className="flex-wrap"
       ref={observeRow}
       data-timeline-row-id={item.id}
       data-side={item.side}
@@ -390,17 +392,25 @@ function Bubble({
     >
       <div
         data-rubato-segno-bubble=""
+        className="select-text"
         data-has-html={htmlFiles.length > 0 ? "" : undefined}
         data-thread-find-text=""
         onContextMenu={(event: ReactMouseEvent) => {
-          if (selectsWithin(event.currentTarget)) return;
+          if (event.defaultPrevented || selectsWithin(event.currentTarget)) return;
+          // Touch can request the native menu before the browser has selected the word.
+          if (event.target !== event.currentTarget &&
+              "pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch") return;
           event.preventDefault();
           setMenu(true);
         }}
         onPointerDown={(event: ReactPointerEvent) => {
-          if (event.pointerType !== "touch") return;
+          // A long press on the words belongs to native text selection, not the bubble menu.
+          if (event.pointerType !== "touch" || event.target !== event.currentTarget) return;
           endPress();
-          press.current = window.setTimeout(() => setMenu(true), LONG_PRESS_MS);
+          const bubble = event.currentTarget;
+          press.current = window.setTimeout(() => {
+            if (!selectsWithin(bubble)) setMenu(true);
+          }, LONG_PRESS_MS);
         }}
         onPointerUp={endPress}
         onPointerMove={endPress}
@@ -439,13 +449,16 @@ function Bubble({
         ) : null}
         {item.groupEnd ? <Tail /> : null}
       </div>
-      <BubbleTime at={item.at} locale={locale} />
-      {edit ? (
-        <span data-rubato-segno-edit="">
-          {/* Opens while the companion works too: the editor keeps the draft and waits to send. */}
-          <RubatoEditMessageButton threadKey={edit.threadKey} messageId={edit.message.id} busy={false} />
-        </span>
-      ) : null}
+      <div data-rubato-segno-actions="">
+        {item.text ? <MessageCopyButton text={item.text} variant="ghost" size="icon-xs" /> : null}
+        {edit ? (
+          <span data-rubato-segno-edit="">
+            {/* Opens while the companion works too: the editor keeps the draft and waits to send. */}
+            <RubatoEditMessageButton threadKey={edit.threadKey} messageId={edit.message.id} busy={false} />
+          </span>
+        ) : null}
+        <BubbleTime at={item.at} locale={locale} />
+      </div>
       {menu ? (
         <BubbleMenu
           text={item.text}

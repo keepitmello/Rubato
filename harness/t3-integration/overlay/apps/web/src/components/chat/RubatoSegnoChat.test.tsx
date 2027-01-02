@@ -47,11 +47,6 @@ vi.mock("./RubatoWorkCard", () => ({
   ),
 }));
 vi.mock("../ChatMarkdown", () => ({ default: ({ text }: { text: string }) => <p>{text}</p> }));
-vi.mock("../ui/tooltip", () => ({
-  Tooltip: ({ children }: { children: React.ReactNode }) => children,
-  TooltipTrigger: ({ render }: { render: React.ReactNode }) => render,
-  TooltipPopup: () => null,
-}));
 
 const { RoomApps } = await import("./RubatoCompanionApps");
 const { RubatoSegnoChat } = await import("./RubatoSegnoChat");
@@ -174,6 +169,43 @@ it("moves the room with page keys when no field has them, and leaves the compose
   });
   expect(scroller.scrollBy).toHaveBeenCalledTimes(1);
   field.remove();
+});
+
+it("copies each side's complete bubble and briefly confirms the copy on that button", async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  try {
+    render(entries);
+    const buttons = host.querySelectorAll<HTMLButtonElement>("[data-rubato-segno-actions] > button");
+    expect(buttons).toHaveLength(entries.length);
+    for (const [index, text] of ["폴라리스 빼고", "고쳤어"].entries()) {
+      const button = buttons[index]!;
+      await act(async () => button.click());
+      expect(writeText).toHaveBeenLastCalledWith(text);
+      expect(button.getAttribute("aria-label")).toBe("Copied");
+      act(() => vi.runOnlyPendingTimers());
+      expect(button.getAttribute("aria-label")).toBe("Copy message");
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("leaves a long press on the text to native selection and keeps the bubble menu on the rim", () => {
+  render(entries);
+  const bubble = host.querySelector("[data-rubato-segno-bubble]")!;
+  const press = (target: Element) => act(() => {
+    target.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
+    vi.advanceTimersByTime(700);
+  });
+  const words = bubble.querySelector("p")!;
+  press(words);
+  expect(words.dispatchEvent(new PointerEvent("contextmenu", {
+    pointerType: "touch", bubbles: true, cancelable: true,
+  }))).toBe(true);
+  expect(host.querySelector("[data-rubato-segno-menu]")).toBeNull();
+  press(bubble);
+  expect(host.querySelector("[data-rubato-segno-menu]")).not.toBeNull();
 });
 
 it("gives both sides' bubbles a menu with Copy, and rewind only to the person's; every bubble carries its time", () => {

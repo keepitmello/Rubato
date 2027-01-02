@@ -220,3 +220,26 @@ test("browser control only configures backend", async t => {
   await assert.rejects(change("browser", "update", { host: "https://host" }), /Expected backend/);
   assert.deepEqual(JSON.parse(readFileSync(join(ctx.home, "browser-agent.json"))), { backend: "aside" });
 });
+
+test("theme domain shows live Rubato theme choices and dispatches set/undo/reset", async t => {
+  const { ctx, change, show } = fixture(t);
+  const calls = [];
+  ctx.request = async (path, init) => {
+    calls.push({ path, body: init?.body });
+    if (init?.body?.action === "get") {
+      return {
+        theme: { themeId: "nocturne", appearance: "dark", updatedAt: null, canUndo: false },
+        choices: { themeIds: ["ocean", "nocturne"], appearances: ["light", "dark", "system"], overrideTokens: ["accent"] },
+      };
+    }
+    return { theme: { themeId: init?.body?.themeId ?? null, appearance: init?.body?.appearance ?? null, updatedAt: "2027-01-02T00:00:00Z", canUndo: true } };
+  };
+  const shown = await show("theme");
+  assert.equal(shown.values.themeId, "nocturne");
+  assert.deepEqual(shown.choices.appearances, ["light", "dark", "system"]);
+  await change("theme", "set", { themeId: "dusk", appearance: "dark", overrides: { accent: "#f59e0b" } });
+  await change("theme", "undo", {});
+  await change("theme", "reset", {});
+  assert.deepEqual(calls.map((c) => c.path), Array(4).fill("/rubato/companion/theme"));
+  assert.deepEqual(calls.map((c) => c.body.action), ["get", "set", "undo", "reset"]);
+});

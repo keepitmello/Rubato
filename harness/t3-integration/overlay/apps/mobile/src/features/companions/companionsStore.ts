@@ -7,6 +7,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { companionCreateBody, type CompanionModelSelection } from "@t3tools/shared/rubatoCompanionModelChoice";
 import { useIsFocused } from "@react-navigation/native";
+import { useLocale } from "gt-react-native";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
@@ -249,8 +250,8 @@ export async function saveAutoProposePromptUpdates(companion: CompanionEntry, en
 }
 
 /** The name a companion shows: the person's rename or default, or "새 컴패니언" while it has none. */
-export function entryTitle(companionId: string, macTitle: string | null): string {
-  return macTitle === null ? companionDisplayName(companionId, copy.newCompanion) : companionDisplayName(companionId, macTitle);
+export function entryTitle(companionId: string, macTitle: string | null, locale?: string): string {
+  return companionDisplayName(companionId, macTitle, locale);
 }
 
 const sameEntry = (a: Pick<CompanionEntry, "environmentId" | "id">) => (b: CompanionEntry) =>
@@ -437,6 +438,7 @@ function syncSharedPoller(triggerImmediate = false) {
 const noWatch = () => () => {};
 
 export function useCompanions(visible = true, companionId?: string, environmentId?: string | null) {
+  const locale = useLocale();
   const { environments } = useEnvironments();
   const environmentIds = useMemo(() => environments.map((item) => item.environmentId), [environments]);
   const stored = useSyncExternalStore(visible ? subscribe : noWatch, () => view);
@@ -446,7 +448,7 @@ export function useCompanions(visible = true, companionId?: string, environmentI
       const companions = stored.companions
         .filter((item) => environmentIds.includes(item.environmentId))
         .map((item) => {
-          const title = entryTitle(item.id, item.macTitle);
+          const title = entryTitle(item.id, item.macTitle, locale);
           return title === item.title ? item : { ...item, title };
         });
       // Only a kept companion or an answer from a currently paired Mac is evidence of a loaded roster.
@@ -455,7 +457,7 @@ export function useCompanions(visible = true, companionId?: string, environmentI
     },
     // `names` changes when a rename does; the display name reads it.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
-    [stored, names, environmentIds],
+    [stored, names, environmentIds, locale],
   );
   // Keep looking for a new room until it is available to open. Once it exists,
   // only its own visible companion view needs to follow the first-meeting chips.

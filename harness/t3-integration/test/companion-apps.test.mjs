@@ -555,3 +555,201 @@ test('optional SDK delivers theme changes and RPC results on desktop and React N
     ]);
   }
 });
+
+test('local-bridge list/get/validate return canonical Room paths while UI and Host SDK omit filesystem paths', async t => {
+  const { post, home, dir } = await setup(t);
+  const gardenHome = path.join(dir, 'garden');
+  await mkdir(path.join(dir, '.rubato'), { recursive: true });
+  await writeFile(path.join(dir, '.rubato/companions.json'), JSON.stringify({ companions: [
+    { id: 'garden', title: 'Garden', memoryAgent: 'garden', home: gardenHome },
+  ] }));
+  t.after(() => runtimeFor(gardenHome).dispose());
+
+  const localHeaders = { 'x-rubato-local-bridge': '1' };
+  const localList = await post('list', { appId: undefined, headers: localHeaders });
+  assert.equal(localList.companionId, 'segno');
+  assert.equal(localList.companionHome, home);
+  assert.equal(localList.appsRoot, path.join(home, 'apps'));
+  assert.match(localList.skillPath, /companion[\\/]skills[\\/]companion-apps[\\/]SKILL\.md$/);
+  assert.match(await readFile(localList.skillPath, 'utf8'), /^# Room and Room apps$/m);
+
+  const localGet = await post('get', { headers: localHeaders });
+  assert.equal(localGet.companionId, 'segno');
+  assert.equal(localGet.appsRoot, path.join(home, 'apps'));
+  assert.equal(localGet.appDir, path.join(home, 'apps', 'places'));
+
+  const localValidate = await post('validate', { headers: localHeaders });
+  assert.equal(localValidate.appDir, path.join(home, 'apps', 'places'));
+
+  // Non-default companion resolves its own canonical home and appsRoot.
+  const gardenList = await post('list', { companionId: 'garden', appId: undefined, headers: localHeaders });
+  assert.equal(gardenList.companionId, 'garden');
+  assert.equal(gardenList.companionHome, gardenHome);
+  assert.equal(gardenList.appsRoot, path.join(gardenHome, 'apps'));
+  assert.equal(gardenList.skillPath, localList.skillPath);
+
+  // Web/mobile UI calls (no local bridge header) and browser Host SDK never expose local filesystem paths.
+  const uiList = await post('list', { appId: undefined });
+  for (const key of ['companionHome', 'appsRoot', 'skillPath', 'appDir']) {
+    assert.equal(key in uiList, false, `UI list must omit ${key}`);
+  }
+  const uiGet = await post('get');
+  assert.equal('appDir' in uiGet, false);
+  const hostList = (await post('host', { method: 'apps.list', params: {} })).result;
+  for (const key of ['companionHome', 'appsRoot', 'skillPath', 'appDir']) {
+    assert.equal(key in hostList, false, `Host SDK apps.list must omit ${key}`);
+  }
+});
+
+test('room.portal backgroundUrl gets scoped media token and works via Host SDK room.set alongside built-in widgets', async t => {
+  const { post, home } = await setup(t);
+  await mkdir(path.join(home, 'assets'), { recursive: true });
+  await writeFile(path.join(home, 'assets', 'portal.webp'), Buffer.from('RIFF....WEBP'));
+  await writeFile(path.join(home, 'assets', 'home.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 10l9-7 9 7"/></svg>');
+
+  const updated = await post('set_room', {
+    appId: undefined,
+    items: [
+      { id: 'builtin-clock', kind: 'builtin', builtin: 'clock', x: 0, y: 0, w: 3, h: 2 },
+      { id: 'app-places', kind: 'app', appId: 'places', x: 3, y: 0, w: 2, h: 2 },
+    ],
+    portal: {
+      title: 'Workspace',
+      subtitle: 'Pinned tools',
+      icon: 'assets/home.svg',
+      background: 'assets/portal.webp',
+      showPreview: true,
+      customCss: '.room-portal { border-radius: 24px; }',
+    },
+  });
+  assert.equal(updated.room.itemsCustomized, true);
+  assert.equal(updated.room.items[0].builtin, 'clock');
+  assert.equal(updated.room.items[0].appId, 'clock');
+  assert.match(
+    updated.room.portal.backgroundUrl,
+    /^\/rubato\/companion-apps\/segno\/_asset\?path=assets%2Fportal\.webp&__rubato_media=[\w-]+$/,
+  );
+  assert.match(
+    updated.room.portal.iconUrl,
+    /^\/rubato\/companion-apps\/segno\/_asset\?path=assets%2Fhome\.svg&__rubato_media=[\w-]+$/,
+  );
+  const assetRes = await get(updated.room.portal.backgroundUrl);
+  assert.equal(assetRes.status, 200);
+  assert.equal(assetRes.headers.get('content-type'), 'image/webp');
+  const iconRes = await get(updated.room.portal.iconUrl);
+  assert.equal(iconRes.status, 200);
+  assert.equal(iconRes.headers.get('content-type'), 'image/svg+xml');
+  assert.equal(iconRes.headers.get('content-security-policy'), 'sandbox');
+
+  // Host SDK room.set forwards portal and receives decorated backgroundUrl.
+  const viaHost = (await post('host', {
+    method: 'room.set',
+    params: { portal: { title: 'Studio', icon: 'assets/home.svg', background: 'assets/portal.webp', showPreview: false } },
+  })).result;
+  assert.equal(viaHost.portal.title, 'Studio');
+  assert.equal(viaHost.portal.showPreview, false);
+  assert.match(viaHost.portal.backgroundUrl, /__rubato_media=[\w-]+/);
+  assert.match(viaHost.portal.iconUrl, /__rubato_media=[\w-]+/);
+
+  // CSS gradient portal background does not emit backgroundUrl.
+  const gradient = await post('set_room', {
+    appId: undefined,
+    portal: { icon: 'home', background: 'linear-gradient(135deg, #112233, #445566)' },
+  });
+  assert.equal('backgroundUrl' in gradient.room.portal, false);
+  assert.equal('iconUrl' in gradient.room.portal, false);
+  assert.equal(gradient.room.portal.icon, 'home');
+});
+
+test('room.chatTheme decorates scoped wallpaperUrl and global /rubato/companion/theme switches themes and overrides', async t => {
+  const { post, home, dir } = await setup(t);
+  await mkdir(path.join(home, 'assets'), { recursive: true });
+  await writeFile(path.join(home, 'assets', 'chat-bg.webp'), Buffer.from('RIFF....WEBP'));
+
+  const updated = await post('set_room', {
+    appId: undefined,
+    chatTheme: {
+      wallpaper: 'assets/chat-bg.webp',
+      sentBubble: '#2563eb',
+      sentBubbleText: '#ffffff',
+      receivedBubble: '#f4f4f5',
+      receivedBubbleText: '#18181b',
+      accent: '#0ea5e9',
+    },
+  });
+  assert.match(
+    updated.room.chatTheme.wallpaperUrl,
+    /^\/rubato\/companion-apps\/segno\/_asset\?path=assets%2Fchat-bg\.webp&__rubato_media=[\w-]+$/,
+  );
+  assert.equal((await get(updated.room.chatTheme.wallpaperUrl)).status, 200);
+
+  // Host SDK room.set forwards chatTheme and decorates wallpaperUrl.
+  const viaHost = (await post('host', {
+    method: 'room.set',
+    params: { chatTheme: { wallpaper: 'assets/chat-bg.webp', sentBubble: '#111827' } },
+  })).result;
+  assert.equal(viaHost.chatTheme.sentBubble, '#111827');
+  assert.match(viaHost.chatTheme.wallpaperUrl, /__rubato_media=[\w-]+/);
+
+  // CSS gradient chat wallpaper does not emit wallpaperUrl.
+  const gradChat = await post('set_room', {
+    appId: undefined,
+    chatTheme: { wallpaper: 'linear-gradient(180deg, #0f172a, #1e293b)' },
+  });
+  assert.equal('wallpaperUrl' in gradChat.room.chatTheme, false);
+
+  // Global /rubato/companion/theme route persists in ~/.rubato/theme.json and supports set/undo/reset.
+  const env = { HOME: dir, RUBATO_HOME: path.join(dir, '.rubato'), RUBATO_COMPANION_HOME: home };
+  const svc = createCompanionService({ env });
+  const themePost = async (body) => {
+    const res = await handleCompanionRequest(svc, new Request('http://127.0.0.1:4321/rubato/companion/theme', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error.message);
+    return data;
+  };
+  const initial = await themePost({ action: 'get' });
+  assert.equal(initial.theme.themeId, null);
+  assert.equal(initial.theme.appearance, null);
+  assert.equal(initial.theme.canUndo, false);
+  assert.equal(initial.choices.themeIds.length, 9);
+  assert.deepEqual(initial.choices.appearances, ['light', 'dark', 'system']);
+
+  await assert.rejects(() => themePost({ action: 'set', themeId: 'nonexistent' }), /themeId/);
+  await assert.rejects(() => themePost({ action: 'set', appearance: 'neon' }), /appearance/);
+  await assert.rejects(() => themePost({ action: 'set', overrides: { bogusToken: '#fff' } }), /Unknown theme override token/);
+  await assert.rejects(() => themePost({ action: 'set', customCss: 'x'.repeat(32 * 1024 + 1) }), /byte limit/);
+  await assert.rejects(() => themePost({ action: 'set', customCss: '.x {} </style><script>1</script>' }), /forbidden/);
+
+  const set1 = await themePost({
+    action: 'set',
+    themeId: 'dusk',
+    appearance: 'dark',
+    overrides: { accent: '#f59e0b', sidebar: 'oklch(0.22 0.02 260)' },
+    customCss: ':root { --radius: 12px; }',
+  });
+  assert.equal(set1.theme.themeId, 'dusk');
+  assert.equal(set1.theme.appearance, 'dark');
+  assert.deepEqual(set1.theme.overrides, { accent: '#f59e0b', sidebar: 'oklch(0.22 0.02 260)' });
+  assert.equal(set1.theme.customCss, ':root { --radius: 12px; }');
+  assert.equal(set1.theme.canUndo, true);
+  assert.ok(typeof set1.theme.updatedAt === 'string');
+
+  // Partial override merge and per-token clear with null.
+  const set2 = await themePost({ action: 'set', themeId: 'moss', overrides: { sidebar: null, canvas: '#111827' } });
+  assert.equal(set2.theme.themeId, 'moss');
+  assert.deepEqual(set2.theme.overrides, { accent: '#f59e0b', canvas: '#111827' });
+
+  // Undo restores set1; reset clears everything.
+  const undone = await themePost({ action: 'undo' });
+  assert.equal(undone.theme.themeId, 'dusk');
+  assert.deepEqual(undone.theme.overrides, { accent: '#f59e0b', sidebar: 'oklch(0.22 0.02 260)' });
+  const reset = await themePost({ action: 'reset' });
+  assert.equal(reset.theme.themeId, null);
+  assert.equal(reset.theme.appearance, null);
+  assert.equal('overrides' in reset.theme, false);
+  assert.equal('customCss' in reset.theme, false);
+  assert.equal(reset.theme.canUndo, false);
+});

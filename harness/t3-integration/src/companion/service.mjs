@@ -324,6 +324,14 @@ export function createCompanionService(options = {}) {
       const placements = invalid(() => companion.moveThreadToCompanion(input?.sessionId, targetId, {}, env));
       return { placements };
     }
+    if (action === 'theme') {
+      const { manageAppTheme } = await import('./theme.mjs');
+      try {
+        return manageAppTheme(env, input);
+      } catch (error) {
+        throw new CompanionRequestError(400, 'invalid-theme', error instanceof Error ? error.message : String(error));
+      }
+    }
     if (action === 'companions' || input?.companionId !== undefined) {
       const { companionEnv, listCompanions } = await import(pathToFileURL(registryFile).href);
       const registrations = listCompanions(env);
@@ -419,7 +427,7 @@ export function createCompanionService(options = {}) {
               await client.attach(sessionId);
               await client.command({ type: 'prompt', message, streamingBehavior: 'followUp' });
             });
-          }, { origin: meta?.origin });
+          }, { origin: meta?.origin, localBridge: meta?.localBridge === true });
         } catch (error) {
           throw new CompanionRequestError(400, 'app-error', error.message);
         }
@@ -695,7 +703,7 @@ export async function handleCompanionRequest(service, request) {
   }
   try {
     const meta = request.headers.get('x-rubato-local-bridge') === '1'
-      ? { origin: new URL(request.url).origin }
+      ? { origin: new URL(request.url).origin, localBridge: true }
       : undefined;
     return Response.json(await service.handle(action, input ?? {}, meta));
   } catch (error) {

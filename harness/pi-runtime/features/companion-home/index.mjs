@@ -126,8 +126,8 @@ const WRITING_TOOLS = Object.freeze({ write: "path", edit: "path" });
 export const LINKED_WRITE_REFUSAL = "That path reaches outside my home through a link (a repository document under memory/ref, " +
   "linked there for me to read). It is read-only for me: if it is wrong, I tell that repository's lead.";
 /** What Segno reads when a write is aimed outside its home. */
-export const OUTSIDE_WRITE_REFUSAL = "I write nothing outside my home. Work in a project or another folder goes to a lead " +
-  "(session_create or session_send); my own records stay in my home.";
+export const OUTSIDE_WRITE_REFUSAL = "I write nothing outside my home. Existing repository or external project work goes to a lead " +
+  "(session_create or session_send); my records and Room apps stay inside my home (memory/, notes/, prompt/, apps/<slug>/).";
 /** What Segno reads when a write targets a read-only entry in canon.jsonc. */
 export const CANON_WRITE_REFUSAL = "That path is a read-only canonical reference declared in canon.jsonc. " +
   "It is read-only for me: if it is wrong, I ask the owning lead or user to update it.";
@@ -403,8 +403,8 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
         label: "Present",
         exposure: "direct",
         description:
-          "Show a card in this chat alongside a short reply for work completion reports, multi-item summaries, tables, " +
-          "comparisons, decisions, or visuals. Pass either lightweight markdown (default for reports, summaries, and " +
+          "Show a one-off card in this chat alongside a short reply for work completion reports, multi-item summaries, tables, " +
+          "comparisons, decisions, or visuals (for persistent interactive apps, tools, dashboards, games, or widgets, build in Room via companion_apps instead). Pass either lightweight markdown (default for reports, summaries, and " +
           "tables; rendered safely with the app's live theme, including <details><summary> blocks) or self-contained " +
           "responsive html (for custom layouts, charts, or interactive visuals; see visual-delivery), not both. Write " +
           "card content in plain everyday language without raw internal IDs or untranslated jargon. Reusing a key " +

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
+import { appVector } from "@t3tools/shared/rubatoCompanionApps";
 import { mobileColumn, MOBILE_COLUMNS, PANE_BREAKPOINTS, type MobileColumnKind } from "../../lib/rubatoResponsive";
 import { cardFieldFitsHalf, computeMobileTableLayout, parseTableCell } from "../../lib/rubatoMarkdownSegments";
 import {
   BUBBLE_PADDING_X, HEADER_AVATAR, HEADER_BUTTON, HEADER_DEPTH, HEADER_NAME_HEIGHT,
-  ROOM_RIGHT, ROOM_SIDE, roomLayout, timeRevealOffset, timeRevealWidth,
+  ROOM_RIGHT, ROOM_SIDE, roomArtwork, roomLayout, roomPortalContent, timeRevealOffset, timeRevealWidth,
 } from "./roomLayout";
 
 describe("room geometry", () => {
@@ -13,7 +14,31 @@ describe("room geometry", () => {
     expect([HEADER_AVATAR, HEADER_NAME_HEIGHT, HEADER_DEPTH]).toEqual([59, 31, 86]);
     expect(layout.compactHeader).toBe(false);
     expect(layout.nameHeight).toBe(HEADER_NAME_HEIGHT);
-    expect(layout.headerBottom).toBe(47 + HEADER_DEPTH);
+    expect(layout.avatarTop).toBe(47);
+    expect(layout.headerBottom).toBe(layout.portalTop + HEADER_BUTTON);
+  });
+
+  it.each([false, true])("separates all three actions, face, name, portal and rail (Android: %s)", android => {
+    for (const width of [312, 320, 360, 366, 367, 375, 390, 402, 680]) {
+      for (const scale of [1, 1.2, 1.5, 2]) {
+        const layout = roomLayout(width, scale, 36, android);
+        const actionsBottom = layout.actionsTop + HEADER_BUTTON;
+        const portalLeft = width - ROOM_SIDE - layout.portalWidth;
+        const portalBottom = layout.portalTop + layout.portalHeight;
+        expect(layout.portalTop).toBeGreaterThan(actionsBottom);
+        expect(layout.portalHeight).toBeGreaterThanOrEqual(HEADER_BUTTON);
+        expect(layout.portalWidth).toBeGreaterThanOrEqual(HEADER_BUTTON);
+        expect(portalLeft).toBeGreaterThan((width + HEADER_AVATAR) / 2);
+        expect(layout.headerBottom).toBeGreaterThanOrEqual(portalBottom);
+        if (layout.compactHeader) {
+          expect(layout.avatarTop).toBeGreaterThan(actionsBottom);
+          expect(layout.avatarTop + HEADER_AVATAR - 11).toBeGreaterThanOrEqual(portalBottom);
+        } else {
+          expect(width - ROOM_SIDE - 3 * HEADER_BUTTON).toBeGreaterThan((width + HEADER_AVATAR) / 2);
+          expect(portalLeft).toBeGreaterThan((width + layout.nameWidth + 39) / 2);
+        }
+      }
+    }
   });
 
   it.each([
@@ -24,11 +49,6 @@ describe("room geometry", () => {
     expect(layout.headerBottom).toBeGreaterThanOrEqual(layout.headerTop + Math.max(HEADER_BUTTON,layout.nameHeight));
     expect(layout.nameHeight).toBeGreaterThanOrEqual(21 * scale + 10);
     expect(layout.nameWidth + 39).toBeLessThanOrEqual(width - 2 * ROOM_SIDE);
-    const buttonsPerSide = layout.compactHeader ? 2 : 3;
-    expect(2 * (buttonsPerSide * HEADER_BUTTON + ROOM_SIDE) + HEADER_AVATAR).toBeLessThanOrEqual(width);
-    if (layout.compactHeader) {
-      expect(layout.nameWidth + 39 + 2 * (ROOM_SIDE + HEADER_BUTTON + 8)).toBeLessThanOrEqual(width);
-    }
     expect(layout.blockWidth).toBeGreaterThanOrEqual(layout.bubbleWidth);
     expect(layout.blockWidth).toBeLessThan(width - 2 * ROOM_SIDE);
     const measured = 61.3 * scale;
@@ -58,6 +78,35 @@ describe("room geometry", () => {
     expect(cardFieldFitsHalf("상태", "완료", 250, 13)).toBe(true);
     expect(cardFieldFitsHalf("상태", "완료", 250, 17)).toBe(false);
     expect(cardFieldFitsHalf("상태", "결제 일정 확인 중입니다", 250, 13)).toBe(false);
+  });
+});
+
+describe("chat room portal", () => {
+  it("renders chat wallpapers only from native colors, gradients, or usable image URLs", () => {
+    expect(roomArtwork("sky.png")).toEqual(roomArtwork());
+    expect(roomArtwork("sky.png", "/signed/sky").backgroundUrl).toBe("/signed/sky");
+    expect(roomArtwork("https://example.com/clouds.jpg").backgroundUrl).toBe("https://example.com/clouds.jpg");
+    expect(roomArtwork("navy").backgroundColor).toBe("navy");
+    const gradient = "linear-gradient(125deg, navy, teal)";
+    expect(roomArtwork(gradient).backgroundImage).toBe(gradient);
+  });
+  it("uses the house and localized title unless a companion provides its own", () => {
+    expect(roomPortalContent(undefined, "세뇨의 방")).toMatchObject({ title: "세뇨의 방", iconPath: null });
+    expect(roomPortalContent({ title: "  ", icon: "not-a-vector" }, "Segno’s Room"))
+      .toMatchObject({ title: "Segno’s Room", iconPath: null, iconUrl: undefined });
+    expect(roomPortalContent({ title: " 작업실 ", icon: "star", background: "teal" }, "세뇨의 방"))
+      .toMatchObject({ title: "작업실", iconPath: appVector("star").path, backgroundColor: "teal" });
+  });
+
+  it("uses signed image paths, web images and native gradients without exposing local file paths", () => {
+    const assets = { icon: "icons/door.png", background: "paper.jpg" };
+    const signed = { iconUrl: "/_asset?icon", backgroundUrl: "/_asset?paper" };
+    expect(roomPortalContent(assets, "Room")).toMatchObject({ iconUrl: undefined, backgroundUrl: undefined });
+    expect(roomPortalContent({ ...assets, ...signed }, "Room")).toMatchObject(signed);
+    const icon = "https://example.com/door.png";
+    const background = "linear-gradient(120deg, teal, purple)";
+    expect(roomPortalContent({ icon, background }, "Room")).toMatchObject({ iconUrl: icon, backgroundImage: background });
+    expect(roomPortalContent({ background: icon }, "Room").backgroundUrl).toBe(icon);
   });
 });
 

@@ -207,4 +207,20 @@ const context = {
   },
 };
 
-export const domains = { onboarding, auth, browser, memory, schedules, app, context };
+const theme = {
+  description: "Global Rubato app theme (9 built-in themes x light/dark/system) and custom semantic color token overrides.",
+  operations: {
+    set: "Set {themeId?, appearance?, overrides?, customCss?}. Pass null for a field (or a token in overrides) to clear it.",
+    undo: "Restore the previous theme snapshot, or pass {reset:true} to clear all theme overrides.",
+    reset: "Clear themeId, appearance, overrides, customCss, and undo history back to defaults.",
+  },
+  async show(ctx) {
+    const res = await ctx.request("/rubato/companion/theme", { method: "POST", body: { action: "get" } });
+    return { values: res.theme, choices: res.choices };
+  },
+  change(ctx, operation, input) {
+    return ctx.request("/rubato/companion/theme", { method: "POST", body: { action: operation, ...input } });
+  },
+};
+
+export const domains = { onboarding, auth, browser, memory, schedules, app, context, theme };

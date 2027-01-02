@@ -83,6 +83,33 @@
   inset-inline-start: var(--rubato-room-chat-left, 64px);
   width: var(--rubato-room-chat-width, min(var(--chat-content-max-width), calc(100% - 80px)));
 }
+/* Keep the actions below the text, out of the drag path. Reserve the line so hovering
+   or tabbing through a conversation never moves the next message. */
+[data-rubato-segno-actions] {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+[data-side="me"] > [data-rubato-segno-actions] {
+  flex-direction: row-reverse;
+}
+[data-rubato-segno-actions] > :is([data-rubato-segno-edit], [data-rubato-segno-at]) {
+  align-self: center;
+  order: 0;
+  margin-bottom: 0;
+  opacity: 1;
+}
+[data-rubato-segno-row]:is(:hover, :focus-within) > [data-rubato-segno-actions] {
+  opacity: 1;
+}
+@media (hover: none) {
+  [data-rubato-segno-actions] {
+    opacity: 1;
+  }
+}
 [data-rubato-segno-chat] [data-rubato-companion-onboarding] {
   padding-inline: 0;
   justify-content: flex-start;
@@ -105,6 +132,22 @@
 [data-rubato-segno-space-host] header[data-chat-header] {
   background-color: transparent;
   background-image: none;
+}
+
+/* Stay inside this chat, below its opaque bubbles and the floating composer.
+   A palette wash keeps timestamps legible even over a high-contrast photograph. */
+[data-rubato-chat-wallpaper] {
+  position: absolute;
+  inset: var(--workspace-topbar-height, 3.25rem) 0 0;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.55;
+  overflow: hidden;
+}
+[data-rubato-chat-wallpaper] img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 /* ---- Window material: the space shows it ---- */
@@ -329,7 +372,7 @@
     0 0 0 0.5px var(--rb-hairline),
     var(--rb-shadow-float);
 }
-.room-portal > span:last-child svg {
+.room-portal > span:last-child > svg {
   color: var(--primary);
   flex: none;
 }
@@ -373,28 +416,107 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
+  padding: 70px 24px 110px;
+  scroll-padding-block: 70px 115px;
+  scrollbar-width: thin;
+  user-select: none;
+  overflow-anchor: none;
 }
 .room-grid {
+  flex: none;
   display: grid;
-  gap: 20px;
-  grid-auto-rows: 104px;
-  width: min(100%, 1040px);
-  margin: auto;
-  user-select: none;
+  max-width: 100%;
+  margin-inline-end: auto;
+  font-variant-numeric: tabular-nums;
 }
-.room-widget,
-.room-window {
+.room-grid > div {
   position: relative;
-  border-radius: 22px;
+  min-width: 0;
+  min-height: 0;
+}
+.room-item-face,
+.room-sample {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  container: face / size;
+}
+.room-widget .room-item-face,
+.room-sample,
+.room-window {
+  border-radius: 24px;
   box-shadow:
     0 0 0 0.5px var(--rb-hairline),
     var(--rb-shadow-float);
 }
-.room-widget {
-  display: flex;
-  flex-direction: column;
+.room-widget .room-item-face,
+.room-sample {
   overflow: hidden;
   background: var(--card);
+}
+.room-shortcut .room-item-face {
+  justify-content: center;
+}
+.room-shortcut .room-tile {
+  width: min(64px, 96cqw, 72cqh);
+}
+.room-shortcut .room-launch {
+  gap: clamp(3px, 6cqh, 10px);
+}
+.room-arrange {
+  position: absolute;
+  inset: 12px 18px auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+.room-arrange > * {
+  pointer-events: auto;
+}
+.room-arrange [data-room-edit] {
+  margin-left: auto;
+  box-shadow: var(--rb-shadow-card);
+  height: 34px;
+}
+.room-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 14px;
+  box-shadow: var(--rb-shadow-float);
+}
+.room-tools button {
+  height: 30px;
+}
+.room-tools button:hover {
+  background: var(--card);
+}
+@container room (max-width:590px) {
+  .room-tools button span {
+    display: none;
+  }
+  .room-tools button {
+    width: 32px;
+    padding: 0;
+  }
+  .room-arrange {
+    inset-inline: 10px;
+  }
+}
+@container room (max-width:360px) {
+  .room-tools {
+    gap: 0;
+  }
+  .room-tools button {
+    width: 27px;
+  }
+  .room-arrange [data-room-edit] svg {
+    display: none;
+  }
 }
 .room-launch,
 .room-shortcut {
@@ -499,16 +621,127 @@
   border-radius: 50%;
   background: var(--primary);
 }
-.room-grid[data-edit] > div {
-  cursor: grab;
+.room-grid[data-edit] > div,
+.room-dock[data-edit] [data-pin] {
   touch-action: none;
-  outline: 1px dashed var(--muted-foreground);
-  outline-offset: 3px;
-  border-radius: 20px;
+  cursor: grab;
 }
-.room-grid[data-edit] :is(.room-launch, iframe),
+.room-grid[data-edit] .room-item-face,
+.room-dock[data-edit] .room-launch,
 .room-canvas[data-dragging] iframe {
   pointer-events: none;
+}
+.room-grid .room-move {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  border-radius: 24px;
+}
+.room-grid .room-move:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.room-canvas [data-remove] {
+  position: absolute;
+  left: -9px;
+  top: -9px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  cursor: pointer;
+  color: var(--foreground);
+  background: var(--card);
+  box-shadow:
+    0 0 0 0.5px var(--rb-hairline),
+    var(--rb-shadow-card);
+}
+.room-canvas [data-remove]:hover {
+  background: var(--foreground);
+  color: var(--background);
+}
+.room-grid .room-resize {
+  position: absolute;
+  bottom: -4px;
+  right: -4px;
+  width: 40px;
+  height: 40px;
+  cursor: nwse-resize;
+  touch-action: none;
+  border-radius: 14px;
+}
+.room-resize span {
+  position: absolute;
+  inset: auto 9px 9px auto;
+  width: 21px;
+  height: 21px;
+  border: 3.5px solid var(--foreground);
+  border-top: 0;
+  border-left: 0;
+  border-bottom-right-radius: 19px;
+  filter: drop-shadow(0 0 1.5px var(--card)) drop-shadow(0 0 1px var(--card));
+}
+.room-resize:hover span {
+  border-color: var(--primary);
+}
+.room-grid [data-lift] {
+  z-index: 1;
+}
+.room-grid [data-lift] .room-item-face {
+  scale: 1.035;
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+  border-radius: 24px;
+  box-shadow: var(--rb-shadow-pop);
+}
+.room-grid [data-lift] :is(.room-resize, [data-remove]) {
+  opacity: 0;
+}
+@keyframes room-edit-sway {
+  from {
+    rotate: -0.5deg;
+  }
+  to {
+    rotate: 0.5deg;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .room-grid[data-edit] > div:not([data-lift]) .room-item-face,
+  .room-dock[data-edit] [data-pin] .room-tile {
+    animation: room-edit-sway 0.19s ease-in-out infinite alternate;
+  }
+  .room-grid[data-edit] > div:nth-child(even) .room-item-face,
+  .room-dock[data-edit] [data-pin]:nth-child(even) .room-tile {
+    animation-delay: -0.18s;
+    animation-duration: 0.21s;
+  }
+  .room-grid[data-edit] .room-item-face {
+    transition: scale 0.16s ease;
+  }
+}
+.room-dock [data-pin] {
+  position: relative;
+}
+.room-dock [data-remove] {
+  width: 21px;
+  height: 21px;
+  top: -7px;
+  left: -7px;
+}
+.room-dock[data-drop] {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.room-dock [data-insert]::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 3px;
+  width: 3px;
+  background: var(--primary);
 }
 .room-canvas[data-dragging]::after {
   content: "";
@@ -676,13 +909,6 @@
   height: 17px;
 }
 
-/* System widgets belong to the desktop, not to the user's persisted grid. */
-.room-grid:empty {
-  display: none;
-}
-.room-home ~ .room-grid {
-  margin-top: 0;
-}
 .room-dock > * {
   flex: none;
 }
@@ -700,51 +926,31 @@
   padding: 1px 6px;
   border-radius: var(--rb-radius-tag);
 }
-.room-scroll[data-home] {
-  padding-top: clamp(24px, 6.2cqh, 92px);
-}
-.room-home {
-  --side: clamp(148px, min(12.5cqw, 21cqh), 184px);
-  --space: clamp(20px, 2.4cqw, 36px);
-  flex: none;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, var(--side)));
-  width: min(100%, calc(2 * var(--side) + var(--space)));
-  margin-inline-start: clamp(0px, 10cqw - 20px, (100% - var(--side) * 2 - var(--space)) / 2);
-  gap: var(--space);
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Inter Variable", "Helvetica Neue", Arial,
-    "Apple SD Gothic Neo", "Noto Sans CJK KR", sans-serif;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.12;
-  user-select: none;
-}
 .room-paper {
   position: relative;
+  width: 100%;
+  height: 100%;
   min-width: 0;
   min-height: 0;
-  border-radius: calc(var(--side) * 0.17);
   overflow: hidden;
   background: var(--card);
-  box-shadow:
-    inset 0 1px 1px var(--rb-rim),
-    inset 0 0 0 0.5px var(--rb-hairline),
-    var(--rb-shadow-float);
-}
-@supports (corner-shape: squircle) {
-  .room-paper {
-    corner-shape: squircle;
-    border-radius: calc(var(--side) * 0.27);
-  }
+  font-variant-numeric: tabular-nums;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
 }
 .room-today {
-  aspect-ratio: 1;
-  padding: 5%;
+  display: grid;
+  place-items: center;
   background: linear-gradient(
     140deg,
     color-mix(in oklch, var(--card) 86%, var(--info)),
     color-mix(in oklch, var(--info) 42%, var(--card))
   );
+}
+.room-today time {
+  display: block;
+  width: min(90cqh, 90cqw);
+  height: min(90cqh, 90cqw);
 }
 .room-today svg {
   display: block;
@@ -779,12 +985,12 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 6.8% 6.2%;
+  padding: 6.8cqh 6.2cqw;
 }
 .room-calendar strong {
   color: var(--primary);
   font-weight: 700;
-  font-size: clamp(13px, 1.2cqw, 16px);
+  font-size: clamp(13px, 8cqh, 16px);
   padding-left: 0.32em;
 }
 .room-calendar div {
@@ -794,7 +1000,7 @@
   grid-auto-rows: minmax(0, 1fr);
   align-items: center;
   justify-items: center;
-  font-size: clamp(11px, 0.94cqw, 13px);
+  font-size: clamp(11px, 6.9cqh, 14px);
   font-weight: 500;
   letter-spacing: -0.04em;
   line-height: 1;
@@ -812,12 +1018,10 @@
   text-align: center;
 }
 .room-work {
-  grid-column: span 2;
   display: flex;
   flex-direction: column;
-  height: var(--side);
-  padding: calc(var(--side) * 0.11) calc(var(--side) * 0.125);
-  font-size: clamp(15px, 1.4cqw, 18px);
+  padding: clamp(10px, 10cqh, 25px);
+  font-size: clamp(15px, 5.5cqw, 18px);
   line-height: 1.36;
   letter-spacing: -0.035em;
   font-weight: 500;
@@ -863,39 +1067,374 @@
   margin-top: 5px;
   font-weight: 500;
 }
-@container room (max-height:530px) {
-  .room-scroll[data-home] {
-    padding-top: 18px;
-    padding-bottom: 98px;
-  }
-  .room-home {
-    --space: 20px;
-  }
-}
 .room-canvas .room-launch:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 4px;
 }
-@container room (max-width:440px) {
-  .room-scroll[data-home] {
-    padding-inline: 12px;
-  }
-  .room-home {
-    --space: 14px;
-    margin-inline: auto;
-  }
-  .room-calendar {
-    padding: 6%;
-    gap: 4px;
-  }
-  .room-calendar div {
-    font-size: 10px;
+.room-portal {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.room-portal-image {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.room-portal-label {
+  min-width: 0;
+}
+.room-portal-subtitle {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--muted-foreground);
+  letter-spacing: -0.01em;
+}
+.room-portal[data-backdrop] {
+  padding: 12px;
+  min-height: 136px;
+  align-content: space-between;
+  gap: 14px;
+}
+.room-portal[data-backdrop] .room-preview {
+  padding: 5px 7px 0;
+}
+.room-portal[data-backdrop] .room-portal-label {
+  margin-top: auto;
+  background: var(--card);
+  padding: 11px 13px;
+  border-radius: 15px;
+  align-self: end;
+}
+.room-portal[data-backdrop]:not(:has(.room-preview)) {
+  align-content: end;
+}
+.room-portal[data-compact] {
+  padding: 8px;
+  min-height: 88px;
+}
+.room-portal[data-compact] .room-portal-label {
+  padding: 7px 9px;
+}
+.room-portal:disabled {
+  pointer-events: none;
+}
+.room-sheet {
+  overflow: hidden;
+}
+.room-sheet-title {
+  padding: 18px 52px 15px 20px;
+  font-size: 17px;
+  font-weight: 600;
+}
+.room-sheet-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  padding: 18px 20px 22px;
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 14px;
+  scrollbar-width: thin;
+}
+.room-sheet-content > * {
+  flex: none;
+  min-width: 0;
+}
+.room-sheet-content label:not(.flex) {
+  display: grid;
+  gap: 5px;
+  font-weight: 500;
+}
+.room-sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+}
+.room-sheet[data-room-sheet="gallery"] {
+  max-width: 570px;
+}
+.room-sheet[data-room-sheet="gallery"] .room-sheet-content {
+  background: var(--background);
+}
+.room-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.room-gallery button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+}
+.room-sample {
+  height: 148px;
+  box-shadow:
+    0 0 0 0.5px var(--rb-hairline),
+    var(--rb-shadow-card);
+}
+.room-gallery button:nth-child(-n + 2) .room-sample {
+  width: min(100%, 148px);
+}
+.room-gallery button > span {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 550;
+}
+.room-gallery button > span svg {
+  color: var(--primary);
+}
+.room-gallery button:hover .room-sample {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.room-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+.room-choice .room-tile {
+  width: 35px;
+}
+.room-wall-demo,
+.room-portal-demo {
+  position: relative;
+  isolation: isolate;
+  border-radius: 16px;
+  overflow: hidden;
+}
+.room-portal-demo {
+  display: grid;
+  place-items: center;
+  background: var(--background);
+  padding: 18px 12px;
+}
+.room-wall-demo {
+  height: clamp(90px, 22vh, 188px);
+  box-shadow: 0 0 0 0.5px var(--rb-hairline);
+}
+.room-wall-demo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.room-swatches {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.room-swatches button {
+  display: grid;
+  place-items: center;
+  position: relative;
+  height: 50px;
+  cursor: pointer;
+  isolation: isolate;
+  border-radius: 11px;
+  overflow: hidden;
+  box-shadow: 0 0 0 0.5px var(--rb-hairline);
+}
+.room-swatches button[aria-pressed="true"] {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.room-swatches svg {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  color: var(--foreground);
+  background: var(--card);
+  border-radius: 50%;
+  padding: 2px;
+}
+.room-records {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: clamp(12px, 10cqh, 25px);
+  background: linear-gradient(
+    175deg,
+    color-mix(in oklab, var(--app-theme-accent) 9%, var(--card)),
+    var(--card) 55%
+  );
+}
+.room-records > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  color: var(--primary);
+  font-size: clamp(14px, 7cqw, 18px);
+  margin-bottom: auto;
+}
+.room-records > span {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  min-width: 0;
+  border-bottom: 0.5px solid var(--rb-hairline);
+  padding-bottom: 6px;
+  font-size: clamp(13px, 5cqw, 16px);
+  font-weight: 500;
+}
+.room-records time,
+.room-records small {
+  flex: none;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+@container face (max-height:157px) {
+  .room-records > span:nth-child(n + 4) {
+    display: none;
   }
 }
-@container room (max-height: 430px) and (min-width: 705px) {
-  .room-home {
-    grid-template-columns: repeat(4, minmax(0, var(--side)));
-    width: min(100%, calc(4 * var(--side) + 3 * var(--space)));
-    margin-inline: auto;
+@container face (max-height:115px) {
+  .room-records > span:nth-child(n + 3),
+  .room-work small {
+    display: none;
   }
+  .room-work strong {
+    font-size: 1.25em;
+  }
+  .room-work {
+    font-size: 13px;
+  }
+  .room-work > span {
+    -webkit-line-clamp: 1;
+  }
+}
+@container face (max-width:205px) {
+  .room-records time {
+    display: none;
+  }
+}
+@container face (max-width:135px) or (max-height:133px) {
+  .room-calendar {
+    align-items: center;
+    justify-content: center;
+  }
+  .room-calendar strong {
+    padding: 0;
+  }
+  .room-calendar div {
+    display: contents;
+  }
+  .room-calendar div > :not([aria-current]) {
+    display: none;
+  }
+  .room-calendar span[aria-current] {
+    font-size: clamp(13px, min(33cqw, 43cqh), 38px);
+    background: transparent;
+    color: var(--foreground);
+    font-weight: 600;
+    line-height: 1;
+  }
+}
+@container face (max-width:115px) {
+  .room-work,
+  .room-records {
+    padding: 8px;
+    align-items: center;
+    justify-content: center;
+  }
+  .room-work > div,
+  .room-records > div {
+    flex-direction: column;
+    margin: 0;
+    font-size: 13px;
+  }
+  .room-work > span,
+  .room-records > span,
+  .room-records small,
+  .room-work small,
+  .room-work svg {
+    display: none;
+  }
+}
+.room-gallery button {
+  text-align: left;
+}
+.room-records > span:only-of-type {
+  flex-direction: column;
+  gap: 7px;
+  border: none;
+  padding: 0;
+}
+.room-records > span:only-of-type time {
+  order: 2;
+}
+.room-records > span:only-of-type .truncate {
+  max-width: 100%;
+  font-size: clamp(14px, 5.5cqw, 18px);
+  font-weight: 550;
+  letter-spacing: -0.035em;
+}
+.room-records > span:only-of-type time {
+  display: block;
+}
+@container face (max-width:115px) or (max-height:100px) {
+  .room-records > span:only-of-type time {
+    display: none;
+  }
+}
+.room-widget-open {
+  display: none;
+}
+iframe[data-external] + .room-widget-open {
+  display: block;
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+}
+.room-portal-label .room-tile {
+  width: 36px;
+}
+.room-portal-label .room-tile svg {
+  color: inherit;
+}
+.room-sheet[data-room-sheet="editPortal"] .room-sheet-content {
+  gap: 12px;
+}
+.room-icon-choices {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.room-icon-choices .room-tile {
+  width: 32px;
+}
+.room-icon-choices button {
+  cursor: pointer;
+  border-radius: 9px;
+}
+.room-icon-choices button[aria-pressed="true"] {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.room-icon-choices > :last-child {
+  flex: 1;
+  min-width: 138px;
+}
+.room-grid [data-lift]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 23px;
+  background: color-mix(in oklab, var(--card) 30%, transparent);
+  outline: 1.5px solid var(--primary);
+}
+.room-grid [data-lift] .room-item-face {
+  position: relative;
 }

@@ -1,6 +1,8 @@
 // The room's measures, taken from Messages on the user's iPhone at the same scale (user 76b939e4
 // and b2a00025 sent the screenshots; 402 pt wide). One place, so the bubble, its markdown and its
 // files agree.
+import { appVector, parsePortalIcon, parseRoomWallpaper, type CompanionRoomPortal } from "@t3tools/shared/rubatoCompanionApps";
+import { themeColorToNativeColor } from "@t3tools/shared/mobileTheme";
 import { MOBILE_COLUMNS } from "../../lib/rubatoResponsive";
 
 /** Default prose width (279 of 402 pt); larger text may take more of the column. */
@@ -29,26 +31,56 @@ export const COMPOSER_SIDE_TYPING = 16;
 export const HEADER_BUTTON = 44;
 export const HEADER_AVATAR = 59;
 export const HEADER_NAME_HEIGHT = 31;
-/** From the top safe edge to the bottom of the name's pill. */
+/** From the face's top to the bottom of the name's pill at standard text size. */
 export const HEADER_DEPTH = 86;
+export const PORTAL_LINE_HEIGHT = 19;
+const NAME_CHROME = 39;
+
+/** Portal and chat artwork share the native formats and use signed URLs for local files. */
+export function roomArtwork(value?: string, signedUrl?: string) {
+  const background = parseRoomWallpaper(value && themeColorToNativeColor(value));
+  return {
+    backgroundUrl: signedUrl || (background?.kind === "url" ? background.url : undefined),
+    backgroundColor: background?.kind === "css" ? background.nativeColor : undefined,
+    backgroundImage: background?.kind === "css" && background.nativeGradient ? background.value : undefined,
+  };
+}
+
+export function roomPortalContent(portal: CompanionRoomPortal | null | undefined, fallback: string) {
+  const icon = parsePortalIcon(portal?.icon);
+  const vector = icon?.kind === "key" ? appVector(icon.key).path : null;
+  return {
+    title: portal?.title?.trim() || fallback,
+    iconUrl: portal?.iconUrl || (icon?.kind === "url" ? icon.url : undefined),
+    // Unknown keys normally yield the app launcher's add glyph. Here the fallback is a house.
+    iconPath: vector === appVector().path ? null : vector,
+    ...roomArtwork(portal?.background, portal?.backgroundUrl),
+  };
+}
 
 /** Width is the room's own safe frame, not necessarily the whole window. */
 export function roomLayout(width: number, fontScale: number, top: number, android: boolean) {
   const nameHeight = Math.max(HEADER_NAME_HEIGHT, Math.ceil(21 * fontScale) + 10);
   const headerTop = android ? top + 6 : top;
-  // Three native bar buttons need a clear lane beside the face. Below that width,
-  // keep two per side and move Room to the leading edge of the name row.
-  const compactHeader = width < HEADER_AVATAR + 2 * (ROOM_SIDE + 3 * HEADER_BUTTON + 12);
-  const nameInset = ROOM_SIDE + (compactHeader ? HEADER_BUTTON + 12 : 0);
+  const actionsTop = headerTop + (android ? 6 : 0);
+  const portalTop = actionsTop + HEADER_BUTTON + 8;
+  const portalHeight = Math.max(HEADER_BUTTON, Math.ceil(2 * PORTAL_LINE_HEIGHT * fontScale) + 6);
+  // Preserve the full trailing trio. If the face can't fit between the controls, put it
+  // alongside the portal instead, with the name below both, still on the screen's centre line.
+  const compactHeader = width < HEADER_AVATAR + 2 * (ROOM_SIDE + 3 * HEADER_BUTTON + 6) || fontScale > 1.2;
+  const avatarTop = compactHeader ? portalTop + portalHeight - HEADER_BUTTON : headerTop;
+  const centerWidth = compactHeader ? HEADER_AVATAR : NAME_CHROME + Math.ceil(56 * fontScale);
+  const portalWidth = Math.min(144, Math.floor((width - centerWidth) / 2) - ROOM_SIDE - 8);
+  const nameInset = ROOM_SIDE + (compactHeader ? 0 : portalWidth + 8);
   const maxBubble = Math.max(2 * BUBBLE_PADDING_X, Math.floor(width - ROOM_SIDE - ROOM_RIGHT));
   const bubbleWidth = Math.min(maxBubble, 520, Math.floor(width * BUBBLE_MAX_WIDTH * Math.max(1, fontScale)));
   return {
-    headerTop,
+    headerTop, actionsTop, avatarTop, portalTop, portalHeight, portalWidth,
     nameHeight,
-    headerBottom: headerTop + HEADER_DEPTH + nameHeight - HEADER_NAME_HEIGHT + (android ? 1 : 0),
+    headerBottom: Math.max(avatarTop + HEADER_DEPTH + nameHeight - HEADER_NAME_HEIGHT + (android ? 1 : 0), portalTop + portalHeight),
     compactHeader,
     roomTop: headerTop + Math.max(HEADER_BUTTON, nameHeight) + 12,
-    nameWidth: Math.max(0, Math.min(220, width - 2 * nameInset - 39)),
+    nameWidth: Math.max(0, Math.min(220, width - 2 * nameInset - NAME_CHROME)),
     bubbleWidth,
     // A table needs stable constraints even when its contents switch to cards.
     blockWidth: Math.min(maxBubble, 600),

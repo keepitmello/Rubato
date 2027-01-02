@@ -1,9 +1,32 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseColor, rubatoFaintInk, SENT_CONTRAST, sentBubbleColor, toOklch, whiteContrast } from "./roomColors";
+import { themeColorContrastRatio } from "@t3tools/shared/mobileTheme";
+import { parseColor, roomBubbleColors, rubatoFaintInk, SENT_CONTRAST, SENT_FOREGROUND, sentBubbleColor, toOklch, whiteContrast } from "./roomColors";
 
 const linear = (hex: string) =>
   parseColor(hex)!.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+
+describe("companion chat colors", () => {
+  const defaults = { sent: sentBubbleColor("#6dc9d3"), sentText: SENT_FOREGROUND, received: "#eeeeee", receivedText: "#222222" };
+
+  it("preserves every default for unset, reset and wallpaper-only themes", () => {
+    expect(roomBubbleColors(defaults)).toBe(defaults);
+    expect(roomBubbleColors(defaults, null)).toBe(defaults);
+    expect(roomBubbleColors(defaults, { wallpaper: "wall.jpg" })).toEqual(defaults);
+    expect(roomBubbleColors(defaults, { sentBubble: "var(--desktop-only)" })).toEqual(defaults);
+  });
+
+  it("uses the exact paired colors for each side and adjusts only unspecified ink", () => {
+    const custom = { sentBubble: "#eadbff", sentBubbleText: "#271144", receivedBubble: "#112244", receivedBubbleText: "#e3f0ff" };
+    expect(roomBubbleColors(defaults, custom)).toEqual({
+      sent: custom.sentBubble, sentText: custom.sentBubbleText,
+      received: custom.receivedBubble, receivedText: custom.receivedBubbleText,
+    });
+    const partial = roomBubbleColors(defaults, { sentBubble: custom.sentBubble, receivedBubble: custom.receivedBubble });
+    expect(themeColorContrastRatio(partial.sent, partial.sentText)).toBeGreaterThanOrEqual(SENT_CONTRAST);
+    expect(themeColorContrastRatio(partial.received, partial.receivedText)).toBeGreaterThanOrEqual(SENT_CONTRAST);
+  });
+});
 
 describe("the person's bubble color", () => {
   it("deepens a light accent until white words read, keeping its hue", () => {

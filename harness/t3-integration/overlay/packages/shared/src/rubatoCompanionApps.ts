@@ -25,13 +25,18 @@ export interface CompanionTab {
   readonly icon?: string;
 }
 
-export type CompanionRoomItemKind = "app" | "widget";
+export const COMPANION_ROOM_BUILTIN_WIDGETS = ["clock", "calendar", "tasks", "records"] as const;
+export type CompanionRoomBuiltinWidget = (typeof COMPANION_ROOM_BUILTIN_WIDGETS)[number];
+export type CompanionRoomItemKind = "app" | "widget" | "builtin";
 export type CompanionRoomView = "chat" | "room";
 
 export interface CompanionRoomItem {
   readonly id: string;
-  readonly kind: "app" | "widget";
+  readonly kind: CompanionRoomItemKind;
+  /** App slug for kind "app" | "widget", or built-in widget id for kind "builtin". */
   readonly appId: string;
+  /** Present when kind === "builtin". */
+  readonly builtin?: CompanionRoomBuiltinWidget;
   readonly x: number;
   readonly y: number;
   readonly w: number;
@@ -39,14 +44,104 @@ export interface CompanionRoomItem {
   readonly title?: string;
 }
 
+export interface CompanionRoomPortal {
+  readonly title?: string;
+  readonly subtitle?: string;
+  readonly icon?: string;
+  readonly iconUrl?: string;
+  readonly background?: string;
+  readonly backgroundUrl?: string;
+  readonly showPreview?: boolean;
+  readonly customCss?: string;
+}
+
+export interface CompanionRoomPortalPatch {
+  readonly title?: string | null;
+  readonly subtitle?: string | null;
+  readonly icon?: string | null;
+  readonly background?: string | null;
+  readonly showPreview?: boolean | null;
+  readonly customCss?: string | null;
+}
+
+export interface CompanionChatTheme {
+  readonly wallpaper?: string;
+  readonly wallpaperUrl?: string;
+  readonly sentBubble?: string;
+  readonly sentBubbleText?: string;
+  readonly receivedBubble?: string;
+  readonly receivedBubbleText?: string;
+  readonly accent?: string;
+}
+
+export interface CompanionChatThemePatch {
+  readonly wallpaper?: string | null;
+  readonly sentBubble?: string | null;
+  readonly sentBubbleText?: string | null;
+  readonly receivedBubble?: string | null;
+  readonly receivedBubbleText?: string | null;
+  readonly accent?: string | null;
+}
+
+export const RUBATO_THEME_IDS = [
+  "ocean", "ink", "ocean-reverse", "nocturne", "manuscript", "studio", "dusk", "moss", "garnet",
+] as const;
+export type RubatoThemeId = (typeof RUBATO_THEME_IDS)[number];
+export const RUBATO_THEME_APPEARANCES = ["light", "dark", "system"] as const;
+export type RubatoThemeAppearance = (typeof RUBATO_THEME_APPEARANCES)[number];
+export const RUBATO_THEME_OVERRIDE_TOKENS = [
+  "canvas", "chrome", "surface", "surfaceRaised", "surfaceOverlay",
+  "text", "textMuted", "border", "input", "focus",
+  "accent", "accentForeground", "accentSurface", "accentSurfaceForeground",
+  "secondary", "secondaryForeground", "muted", "mutedForeground",
+  "sidebar", "sidebarForeground", "sidebarMutedForeground", "sidebarBorder",
+  "messageSurface", "messageForeground",
+  "codeBackground", "codeForeground",
+] as const;
+export type RubatoThemeOverrideToken = (typeof RUBATO_THEME_OVERRIDE_TOKENS)[number];
+
+export interface RubatoAppThemeState {
+  readonly themeId: RubatoThemeId | null;
+  readonly appearance: RubatoThemeAppearance | null;
+  readonly overrides?: Partial<Record<RubatoThemeOverrideToken, string>>;
+  readonly customCss?: string | null;
+  readonly updatedAt: string | null;
+  readonly canUndo: boolean;
+}
+
+export interface RubatoAppThemePatch {
+  readonly themeId?: RubatoThemeId | null;
+  readonly appearance?: RubatoThemeAppearance | null;
+  readonly overrides?: Partial<Record<RubatoThemeOverrideToken, string | null>> | null;
+  readonly customCss?: string | null;
+}
+
+export function isBuiltinRoomWidget(value: unknown): value is CompanionRoomBuiltinWidget {
+  return (
+    typeof value === "string" &&
+    (COMPANION_ROOM_BUILTIN_WIDGETS as readonly string[]).includes(value)
+  );
+}
+
+export const DEFAULT_ROOM_BUILTIN_ITEMS: readonly CompanionRoomItem[] = Object.freeze([
+  Object.freeze({ id: "builtin-clock", kind: "builtin", appId: "clock", builtin: "clock", x: 0, y: 0, w: 3, h: 2 }),
+  Object.freeze({ id: "builtin-calendar", kind: "builtin", appId: "calendar", builtin: "calendar", x: 3, y: 0, w: 3, h: 2 }),
+  Object.freeze({ id: "builtin-tasks", kind: "builtin", appId: "tasks", builtin: "tasks", x: 6, y: 0, w: 6, h: 2 }),
+  Object.freeze({ id: "builtin-records", kind: "builtin", appId: "records", builtin: "records", x: 0, y: 2, w: 6, h: 2 }),
+]);
+
 export interface CompanionRoomState {
   readonly dock: readonly string[];
   readonly items: readonly CompanionRoomItem[];
+  /** True once room.items has been explicitly saved (distinguishes intentional items: [] from uncustomized defaults). */
+  readonly itemsCustomized?: boolean;
   readonly shellAppId: string | null;
   readonly defaultView: "chat" | "room";
   readonly wallpaper?: string | null;
   readonly wallpaperUrl?: string | null;
   readonly customCss?: string | null;
+  readonly portal?: CompanionRoomPortal | null;
+  readonly chatTheme?: CompanionChatTheme | null;
   readonly canUndo: boolean;
 }
 
@@ -57,6 +152,8 @@ export interface CompanionRoomPatch {
   readonly defaultView?: "chat" | "room" | null;
   readonly wallpaper?: string | null;
   readonly customCss?: string | null;
+  readonly portal?: CompanionRoomPortalPatch | null;
+  readonly chatTheme?: CompanionChatThemePatch | null;
 }
 
 export interface CompanionRoomResult {
@@ -253,6 +350,12 @@ export type ParsedRoomWallpaper =
       readonly nativeGradient?: NativeWallpaperGradient;
     };
 
+export type ParsedPortalIcon =
+  | { readonly kind: "asset"; readonly path: string }
+  | { readonly kind: "url"; readonly url: string }
+  | { readonly kind: "key"; readonly key: string };
+
+const PORTAL_ICON_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const WALLPAPER_GRADIENT_RE = /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
 const WALLPAPER_COLOR_RE =
   /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color|color-mix)\([^;{}]+\)|var\(--[\w-]+(?:\s*,[^;{}]+)?\)|transparent|currentcolor|[a-z]{3,24})$/i;
@@ -356,6 +459,35 @@ export function parseRoomWallpaper(raw: string | null | undefined): ParsedRoomWa
       value,
       ...(NATIVE_COLOR_RE.test(value) ? { nativeColor: value } : {}),
     };
+  }
+  if (value.startsWith("/") || value.startsWith("\\") || /(^|[\\/])\.\.([\\/]|$)/.test(value)) {
+    return null;
+  }
+  const normalized = value.replace(/^(?:\.\/)+/, "").replace(/\\/g, "/");
+  if (!normalized || !WALLPAPER_IMAGE_EXT_RE.test(normalized)) return null;
+  return { kind: "asset", path: normalized };
+}
+
+export function parsePortalIcon(raw: string | null | undefined): ParsedPortalIcon | null {
+  if (typeof raw !== "string") return null;
+  const value = raw.trim();
+  if (!value || value.length > 2048 || /[\u0000-\u001f\u007f]/.test(value) || /\p{Extended_Pictographic}/u.test(value)) {
+    return null;
+  }
+  if (/^https:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol === "https:" && parsed.hostname) {
+        return { kind: "url", url: parsed.toString() };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return null;
+  if (PORTAL_ICON_KEY_RE.test(value) && !WALLPAPER_IMAGE_EXT_RE.test(value)) {
+    return { kind: "key", key: value.toLowerCase() };
   }
   if (value.startsWith("/") || value.startsWith("\\") || /(^|[\\/])\.\.([\\/]|$)/.test(value)) {
     return null;
@@ -470,11 +602,25 @@ function sanitizeScopedCssBody(input: string): string {
     .trim();
 }
 
-export function scopeRoomCss(css: string | null | undefined): string {
+export function scopeRoomCss(
+  css: string | null | undefined,
+  selector = "[data-rubato-apps-canvas]",
+): string {
   if (typeof css !== "string") return "";
   const trimmed = css.trim();
   if (!trimmed) return "";
   const body = sanitizeScopedCssBody(trimmed);
   if (!body) return "";
-  return `@scope ([data-rubato-apps-canvas]) {\n${body}\n}`;
+  return `@scope (${selector}) {\n${body}\n}`;
+}
+
+export function scopePortalCss(css: string | null | undefined): string {
+  return scopeRoomCss(css, "[data-rubato-room-portal]");
+}
+
+export function sanitizeAppThemeCss(css: string | null | undefined): string {
+  if (typeof css !== "string") return "";
+  const trimmed = css.trim();
+  if (!trimmed) return "";
+  return sanitizeScopedCssBody(trimmed);
 }

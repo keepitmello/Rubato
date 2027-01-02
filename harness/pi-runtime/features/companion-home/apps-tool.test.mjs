@@ -98,11 +98,30 @@ test("the staged tool sends authenticated app actions in all four session paths"
           ...(action === "logs" ? { tail: 25 } : {}),
           ...(action === "set_room" ? {
             dock: ["map"],
-            items: [{ id: "w-map", kind: "widget", appId: "map", x: 0, y: 0, w: 6, h: 4, title: "Map" }],
+            items: [
+              { id: "b-clock", kind: "builtin", builtin: "clock", x: 0, y: 0, w: 3, h: 2 },
+              { id: "w-map", kind: "widget", appId: "map", x: 3, y: 0, w: 6, h: 4, title: "Map" },
+            ],
             shellAppId: "map",
             defaultView: "room",
             wallpaper: "assets/bg.webp",
             customCss: ".room-dock { bottom: 24px; }",
+            portal: {
+              title: "My Room",
+              subtitle: "Apps & widgets",
+              icon: "assets/home.svg",
+              background: "assets/portal.webp",
+              showPreview: false,
+              customCss: ".room-portal { border-radius: 20px; }",
+            },
+            chatTheme: {
+              wallpaper: "assets/chat.webp",
+              sentBubble: "#2563eb",
+              sentBubbleText: "#ffffff",
+              receivedBubble: "#f4f4f5",
+              receivedBubbleText: "#18181b",
+              accent: "#0ea5e9",
+            },
           } : {}),
           ...(action === "undo_shell" ? { reset: true } : {}),
           ...(action === "set_tabs" ? {
@@ -142,6 +161,10 @@ test("the staged tool sends authenticated app actions in all four session paths"
         await assert.rejects(call({ action: "set_room" }), /set_room requires/);
         await assert.rejects(call({ action: "set_room", shellAppId: "../bad" }), /shellAppId/);
         await assert.rejects(call({ action: "set_room", customCss: "x".repeat(64 * 1024 + 1) }), /64 KB/);
+        await assert.rejects(call({ action: "set_room", items: [{ id: "b1", kind: "builtin", builtin: "bad", x: 0, y: 0, w: 2, h: 2 }] }), /builtin/);
+        await assert.rejects(call({ action: "set_room", portal: { customCss: "x".repeat(16 * 1024 + 1) } }), /16 KB/);
+        await assert.rejects(call({ action: "set_room", portal: { icon: "🏠" } }), /emoji/i);
+        await assert.rejects(call({ action: "set_room", chatTheme: { sentBubble: 123 } }), /chatTheme\.sentBubble/);
         if (role === "companion") await assert.rejects(call({ action: "list", companionId: "another" }), /only its own/);
       } else {
         const result = await call({ action: "get", appId: "missing" });
@@ -175,4 +198,30 @@ test("the bridge never follows a redirect with a local capability or accepts an 
   await assert.rejects(execute("test", { action: "list" }), /Invalid Rubato local bridge/);
   await writeFile(bridgePath, JSON.stringify({ url: sink, token: "fixture" }));
   await assert.rejects(execute("test", { action: "list" }), /no app receipt/);
+});
+
+test("companion_apps tool description frames Room first and forwards canonical local-bridge Room paths", async t => {
+  const root = await mkdtemp(join(tmpdir(), "rubato-apps-meta-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const canonical = {
+    companionId: "segno",
+    companionHome: join(root, "home"),
+    appsRoot: join(root, "home", "apps"),
+    skillPath: join(root, "skills", "companion-apps", "SKILL.md"),
+    apps: [],
+    room: { dock: [], items: [], shellAppId: null, defaultView: "chat", canUndo: false },
+  };
+  const url = await listen(t, (_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify(canonical));
+  });
+  const bridgePath = join(root, "bridge.json");
+  await writeFile(bridgePath, JSON.stringify({ url, token: "fixture" }));
+  const tool = createCompanionAppsTool({ env: { HOME: root, RUBATO_T3_BRIDGE_PATH: bridgePath } });
+  assert.match(tool.description, /^Inspect and manage a companion's Room OS space and the Room apps/);
+  assert.match(tool.description, /companionHome, appsRoot, and skillPath/);
+  assert.match(tool.description, /appDir/);
+  const res = await tool.execute("meta", { action: "list" });
+  const parsed = JSON.parse(res.content[0].text);
+  assert.deepEqual(parsed, canonical);
 });

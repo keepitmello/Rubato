@@ -2,6 +2,8 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  DEFAULT_ROOM_BUILTIN_ITEMS,
+  scopePortalCss,
   parseRoomWallpaper,
   scopeRoomCss,
   type CompanionApp,
@@ -19,6 +21,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../state/rubatoHttp", () => ({
   postRubato: mocks.postRubato,
 }));
+vi.mock("../../state/rubatoSegnoMemory", () => ({
+  rubatoSegnoMemory: { memory: async () => ({ records: [] }) },
+}));
 vi.mock("../../state/session", () => ({
   readPreparedConnection: () => ({ httpBaseUrl: "http://127.0.0.1:3773" }),
 }));
@@ -26,7 +31,15 @@ vi.mock("./RubatoCompanionFace", () => ({
   focusRoomComposer: mocks.focusRoomComposer,
 }));
 
-import { arrange, focusApp, RoomDesktop, widgetFootprint } from "./RoomDesktop";
+import {
+  arrange,
+  focusApp,
+  moveRoomItem,
+  roomItems,
+  RoomDesktop,
+  RoomPortal,
+  widgetFootprint,
+} from "./RoomDesktop";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { setUiLanguage } from "../../rubatoI18n";
 import { AppLaunchCard, AppRunner, AppTile, RoomApps, starterRoom } from "./RubatoCompanionApps";
@@ -538,11 +551,11 @@ it("guarantees @scope ([data-rubato-apps-canvas]) isolation against @scope bypas
   expect(scopeRoomCss(valid)).toBe(`${outerPrefix}${valid}\n}`);
 });
 
-it("keeps read-only widgets independent of the mini-app service and rolls the calendar over with the clock", () => {
+it("keeps read-only widgets independent of the mini-app service and rolls the calendar over with the clock", async () => {
   const chat = vi.fn();
   const refresh = vi.fn();
   const render = (now: number, failed: boolean) =>
-    act(() =>
+    act(async () =>
       root.render(
         <RoomDesktop
           room={{ environmentId: env, companionId: "segno" }}
@@ -565,7 +578,7 @@ it("keeps read-only widgets independent of the mini-app service and rolls the ca
         />,
       ),
     );
-  render(home.now, true);
+  await render(home.now, true);
   const current = () => host.querySelector('.room-calendar [aria-current="date"]')?.textContent;
   expect(current()).toBe("29");
   expect(host.querySelector(".room-day")?.textContent).toContain("29");
@@ -577,15 +590,73 @@ it("keeps read-only widgets independent of the mini-app service and rolls the ca
     act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
   click(".room-scroll > button");
   expect(refresh).toHaveBeenCalledOnce();
-  render(home.now + 60_000, false);
+  await render(home.now + 60_000, false);
   expect(current()).toBe("1");
   expect(host.querySelector(".room-day")?.textContent).toContain("1");
   expect(host.querySelector(".room-today time")?.textContent).toContain("00:00");
   expect(host.querySelector(".room-scroll > button")).toBeNull();
-  expect(host.querySelector(".room-home button, .room-home a, .room-divider")).toBeNull();
+  expect(host.querySelector(".room-grid button, .room-grid a, .room-divider")).toBeNull();
   click(".room-today");
   click(".room-work");
   expect(chat).not.toHaveBeenCalled();
   click("[data-room-chat]");
   expect(chat).toHaveBeenCalledOnce();
+});
+
+it("distinguishes empty boards from defaults, and swaps without reordering live frames", () => {
+  const starter = starterRoom([]);
+  expect(roomItems(starter)).toEqual(DEFAULT_ROOM_BUILTIN_ITEMS);
+  expect(roomItems({ ...starter, itemsCustomized: true })).toEqual([]);
+  const [clock, month] = DEFAULT_ROOM_BUILTIN_ITEMS;
+  const swap = moveRoomItem(DEFAULT_ROOM_BUILTIN_ITEMS, { ...clock!, x: month!.x }, 12);
+  expect(swap.map((i) => i.id)).toEqual(DEFAULT_ROOM_BUILTIN_ITEMS.map((i) => i.id));
+  expect(swap[1]?.x).toBe(clock!.x);
+  expect(arrange(swap, 12)).toEqual(swap);
+  expect(roomItems({ ...starter, items: swap, itemsCustomized: true })).toEqual(swap);
+});
+
+it("renders portal art and scoped CSS, hiding previews independently from the custom icon", () => {
+  const room = { environmentId: env, companionId: "segno" };
+  const app = { id: "book", icon: "book" } as CompanionApp;
+  const customCss = ".room-portal-title { font-weight: 700; }";
+  const portal = {
+    title: "서재",
+    subtitle: "오늘의 기록",
+    icon: "book",
+    iconUrl: "/book.svg",
+    background: "assets/bg.webp",
+    backgroundUrl: "/room.webp",
+    showPreview: false,
+    customCss,
+  };
+  const renderPortal = (value: CompanionRoomState["portal"]) =>
+    act(() =>
+      root.render(
+        <RoomPortal
+          room={room}
+          apps={[app]}
+          portal={value}
+          defaultTitle="세뇨의 방 열기"
+          open={vi.fn()}
+        />,
+      ),
+    );
+  renderPortal(portal);
+  const image = host.querySelector<HTMLImageElement>(".room-portal-image")!;
+  expect(image.src).toBe("http://127.0.0.1:3773/room.webp");
+  expect(host.querySelector<HTMLImageElement>(".room-tile-img")?.src).toBe(
+    "http://127.0.0.1:3773/book.svg",
+  );
+  expect(host.querySelector("[data-room-portal-css]")?.textContent).toBe(scopePortalCss(customCss));
+  expect(host.querySelector(".room-portal-title")?.textContent).toBe(portal.title);
+  expect(host.querySelector(".room-portal-subtitle")?.textContent).toBe(portal.subtitle);
+  expect(host.querySelector(".room-preview")).toBeNull();
+  act(() => {
+    image.dispatchEvent(new Event("error"));
+  });
+  expect(host.querySelector(".room-portal-image")).toBeNull();
+  renderPortal(null);
+  expect(host.querySelector(".room-portal-title")?.textContent).toBe("세뇨의 방 열기");
+  expect(host.querySelector(".room-preview .room-tile")).toBeTruthy();
+  expect(host.querySelector("[data-room-portal-css]")).toBeNull();
 });

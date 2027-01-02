@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { CompanionApp } from "@t3tools/shared/rubatoCompanionApps";
+import {
+  DEFAULT_ROOM_BUILTIN_ITEMS,
+  type CompanionApp,
+  type CompanionRoomPatch,
+  type CompanionRoomState,
+} from "@t3tools/shared/rubatoCompanionApps";
+import { getMobileThemeVariables, themeColorContrastRatio } from "@t3tools/shared/mobileTheme";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -23,6 +29,7 @@ const s = vi.hoisted(() => ({
   os: "ios" as "ios" | "android",
   mode: "dark" as "light" | "dark",
   palette: "default",
+  window: { width: 320, height: 568, fontScale: 1.5 },
 }));
 vi.mock("./rubatoHttp", () => ({
   postRubato: s.post,
@@ -30,6 +37,66 @@ vi.mock("./rubatoHttp", () => ({
 }));
 vi.mock("gt-react-native", () => ({ useLocale: () => s.locale }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: s.clip }));
+vi.mock("expo-haptics", () => ({ selectionAsync: async () => {} }));
+vi.mock("react-native-worklets", () => ({
+  scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args),
+}));
+vi.mock("react-native-gesture-handler", () => {
+  function gesture() {
+    return {
+      start: () => {},
+      finish: (_: unknown, _success: boolean) => {},
+      enabled() {
+        return this;
+      },
+      minDuration() {
+        return this;
+      },
+      runOnJS() {
+        return this;
+      },
+      activateAfterLongPress() {
+        return this;
+      },
+      activeOffsetY() {
+        return this;
+      },
+      onStart(fn: () => void) {
+        this.start = fn;
+        return this;
+      },
+      onUpdate() {
+        return this;
+      },
+      onEnd(fn: (event: unknown, success: boolean) => void) {
+        this.finish = fn;
+        return this;
+      },
+      onFinalize() {
+        return this;
+      },
+    };
+  }
+  return {
+    Gesture: { LongPress: gesture, Pan: gesture },
+    GestureHandlerRootView: ({ children }: { children: ReactNode }) => <>{children}</>,
+    GestureDetector: ({
+      children,
+      gesture: g,
+    }: {
+      children: ReactNode;
+      gesture: ReturnType<typeof gesture>;
+    }) => (
+      <div
+        data-gesture=""
+        onContextMenu={g.start}
+        onDoubleClick={(e) => g.finish({ translationX: e.clientX, translationY: e.clientY }, true)}
+      >
+        {children}
+      </div>
+    ),
+  };
+});
 vi.mock("@react-native-menu/menu", () => ({
   MenuView: (p: {
     children: ReactNode;
@@ -56,16 +123,27 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   }),
 }));
 vi.mock("../../lib/useUniwindTheme", () => ({
-  useUniwindTheme: () => ({
-    "--color-primary": "accent-fill",
-    "--color-primary-foreground": "contrast-ink",
-    "--color-foreground": "foreground-fill",
-    "--color-screen": "screen-ink",
-    "--color-border-subtle": "#222",
-    "--color-primary-text": "#49f",
-    "--color-danger-foreground": "#f55",
-    "--color-foreground-muted": "#999",
-  }),
+  useUniwindTheme: () => getMobileThemeVariables(s.mode === "dark" ? "nocturne" : "ocean", s.mode),
+}));
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    View: ({ children, onLayout }: { children: ReactNode; onLayout?: (e: unknown) => void }) => (
+      <div
+        ref={(node) => {
+          if (!node || !onLayout) return;
+          const wrapper = node.parentElement!;
+          const n = [...wrapper.parentElement!.children].indexOf(wrapper);
+          onLayout({ nativeEvent: { layout: { x: n * 120, y: 0, width: 100, height: 100 } } });
+        }}
+      >
+        {children}
+      </div>
+    ),
+  },
+  FadeInDown: { duration: () => undefined },
+  useReducedMotion: () => true,
+  useSharedValue: () => ({}),
+  useAnimatedStyle: () => ({}),
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({
   SymbolView: ({
@@ -100,6 +178,8 @@ vi.mock("expo-image", () => ({
 vi.mock("react-native-svg", () => ({
   default: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
   Path: "path",
+  Circle: "circle",
+  Text: "text",
   Defs: "defs",
   LinearGradient: "lineargradient",
   RadialGradient: "radialgradient",
@@ -123,9 +203,21 @@ vi.mock("react-native-webview", async () => {
   };
 });
 vi.mock("react-native", () => {
-  const box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  const box = ({
+    children,
+    accessibilityLabel,
+    style,
+  }: {
+    children?: ReactNode;
+    accessibilityLabel?: string;
+    style?: { width?: number; marginRight?: number };
+  }) => (
+    <div aria-label={accessibilityLabel} data-width={style?.width} data-inset={style?.marginRight}>
+      {children}
+    </div>
+  );
   return {
-    useWindowDimensions: () => ({ fontScale: 1 }),
+    useWindowDimensions: () => s.window,
     Platform: {
       get OS() {
         return s.os;
@@ -145,16 +237,26 @@ vi.mock("react-native", () => {
     TextInput: ({
       value,
       onChangeText,
+      accessibilityLabel,
     }: {
       value?: string;
       onChangeText?: (v: string) => void;
-    }) => <input value={value ?? ""} onChange={(e) => onChangeText?.(e.target.value)} />,
+      accessibilityLabel?: string;
+    }) => (
+      <input
+        aria-label={accessibilityLabel}
+        value={value ?? ""}
+        onChange={(e) => onChangeText?.(e.target.value)}
+      />
+    ),
     Pressable: ({
       children,
       onPress,
       accessibilityLabel,
+      disabled,
       style,
     }: {
+      disabled?: boolean;
       style?: Record<string, unknown>;
       children?: ReactNode;
       onPress?: () => void;
@@ -163,6 +265,7 @@ vi.mock("react-native", () => {
       <button
         type="button"
         aria-label={accessibilityLabel}
+        disabled={disabled}
         onClick={onPress}
         data-tile={JSON.stringify(style)}
       >
@@ -229,6 +332,7 @@ beforeEach(() => {
   s.webs.length = 0;
 
   s.os = "ios";
+  s.window = { width: 320, height: 568, fontScale: 1.5 };
   s.mode = "dark";
   s.palette = "default";
   s.share.mockResolvedValue({ action: "sharedAction" });
@@ -683,6 +787,7 @@ it("renders custom app icons and Room wallpapers (companion asset, gradient, and
   expect(imgs).toContain(
     "http://127.0.0.1:3773/rubato/companion-apps/segno/_asset?path=assets%2Fbg.webp&__rubato_media=tok1",
   );
+  expect(host.querySelector('[id="room-upper"]')).toBeNull();
   expect(
     imgs.filter((u) => u === "http://127.0.0.1:3773/rubato/companion-apps/segno/_icon/notes?v=7")
       .length,
@@ -836,6 +941,7 @@ it.each(["ios", "android"] as const)(
   "keeps %s widgets read-only and the empty drawer inside Room with zero installed apps",
   async (os) => {
     s.os = os;
+    s.mode = os === "ios" ? "light" : "dark";
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2027, 0, 2, 9, 43, 59));
     const chat = vi.fn(),
@@ -866,7 +972,7 @@ it.each(["ios", "android"] as const)(
     const tap = async (label: string) => act(async () => button(label)!.click());
     try {
       await act(async () => root.render(<Home working={false} />));
-      expect(host.textContent).toContain("09:43");
+      expect(host.querySelector('[aria-label="09:43"]')).toBeTruthy();
       expect(host.textContent).toContain("Segno");
       expect(host.textContent).toContain("대기 중");
       expect(host.querySelector("lineargradient")).not.toBeNull();
@@ -874,10 +980,11 @@ it.each(["ios", "android"] as const)(
         await vi.advanceTimersByTimeAsync(1_000);
       });
       await act(async () => root.render(<Home working />));
-      expect(host.textContent).toContain("09:44");
+      expect(host.querySelector('[aria-label="09:44"]')).toBeTruthy();
       expect(host.textContent).toContain("작업 중");
       expect(host.textContent).toContain(row.headline);
       expect(host.textContent).toContain(row.date);
+      expect(host.querySelector("[data-inset]")?.getAttribute("data-inset")).toBe("0");
       expect(host.querySelectorAll("button")).toHaveLength(3);
       expect(
         [...host.querySelectorAll("[data-dock] button")].map((b) => b.getAttribute("aria-label")),
@@ -893,22 +1000,28 @@ it.each(["ios", "android"] as const)(
           expect(style.borderRadius).toBeGreaterThan(style.width / 4);
           expect(style.borderRadius).toBeLessThan(style.width / 3);
           expect(Number(glyph.size)).toBeGreaterThanOrEqual(style.width / 2);
-          return [glyph.icon, style.backgroundColor, glyph.tint];
+          expect(
+            themeColorContrastRatio(style.backgroundColor, glyph.tint!),
+          ).toBeGreaterThanOrEqual(3);
+          return glyph.icon;
         },
       );
-      expect(tiles).toEqual([
-        [os === "ios" ? "message.fill" : "chat_bubble", "accent-fill", "contrast-ink"],
-        ["plus", "#999", "screen-ink"],
-        ["grid", "foreground-fill", "screen-ink"],
-      ]);
+      expect(tiles).toEqual([os === "ios" ? "message.fill" : "chat_bubble", "plus", "grid"]);
+      // A short viewport reserves the full Dock width outside the widget scroll area.
+      s.window = { width: 568, height: 320, fontScale: 1.5 };
+      await act(async () => root.render(<Home key="wide" working />));
+      const inset = Number(host.querySelector("[data-inset]")?.getAttribute("data-inset"));
+      expect(inset).toBeGreaterThan(0);
+      expect(host.querySelector("[data-dock]")?.parentElement?.dataset.width).toBe(String(inset));
       await tap("미니앱");
       expect(host.textContent).toContain("아직 미니앱이 없어요.");
-      expect(host.querySelectorAll("button")).toHaveLength(3);
+      expect(host.querySelectorAll("[data-dock] button")).toHaveLength(3);
+      expect(button("방 편집하기")).toBeTruthy();
       expect(chat).not.toHaveBeenCalled();
       expect(draft).not.toHaveBeenCalled();
       await tap("닫기");
       expect(host.textContent).not.toContain("아직 미니앱이 없어요.");
-      expect(host.textContent).toContain("09:44");
+      expect(host.querySelector('[aria-label="09:44"]')).toBeTruthy();
       await tap("새 미니앱 요청하기");
       expect(draft).toHaveBeenCalledWith(expect.stringContaining("미니앱"));
       await tap("대화");
@@ -920,6 +1033,43 @@ it.each(["ios", "android"] as const)(
     }
   },
 );
+
+it("turns the calendar and the clock together at local midnight, even without records", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2028, 1, 29, 23, 59, 59));
+  function Home() {
+    const shell = useRoomApps(null, "segno", true);
+    return (
+      <RoomAppsGrid
+        shell={shell}
+        top={56}
+        Dock={({ children }) => <div>{children}</div>}
+        system={system}
+        onTweak={vi.fn()}
+        onChat={vi.fn()}
+        onOpen={vi.fn()}
+      />
+    );
+  }
+  try {
+    await act(async () => root.render(<Home />));
+    expect(host.querySelector('[aria-label="23:59"]')).toBeTruthy();
+    const month = () => host.querySelector('[aria-label*="2028"]')!;
+    expect(month().getAttribute("aria-label")).toContain("2월 29일");
+    expect(month().textContent).toMatch(/272829$/);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(host.querySelector('[aria-label="00:00"]')).toBeTruthy();
+    expect(month().getAttribute("aria-label")).toContain("3월 1일");
+    expect(month().textContent).toMatch(/293031$/);
+    expect(host.textContent).not.toContain("최근 기록");
+    expect(host.textContent).toContain("Segno");
+  } finally {
+    await act(async () => root.render(null));
+    vi.useRealTimers();
+  }
+});
 
 it("keeps the clock, status and Dock when neither the app list nor records are available", async () => {
   s.post.mockRejectedValue(new Error("offline"));
@@ -940,11 +1090,235 @@ it("keeps the clock, status and Dock when neither the app list nor records are a
   await act(async () => root.render(<Home />));
   expect(host.textContent).toContain("오프라인");
   expect(host.textContent).not.toContain("최근 기록");
-  expect(host.textContent).toMatch(/\d{2}:\d{2}/);
+  expect(host.querySelector('[aria-label*=":"]')).toBeTruthy();
   s.post.mockResolvedValue({ apps: [], records: [] });
   await act(async () =>
     host.querySelector<HTMLButtonElement>('button[aria-label="다시 시도"]')!.click(),
   );
   expect(host.textContent).not.toContain("미니앱 목록을 불러올 수 없어요.");
   expect(host.querySelectorAll("button")).toHaveLength(3);
+});
+
+async function editable(initial: Partial<CompanionRoomState> = {}, apps: CompanionApp[] = []) {
+  let room: CompanionRoomState = {
+    items: [],
+    dock: [],
+    defaultView: "room",
+    canUndo: false,
+    shellAppId: null,
+    ...initial,
+  };
+  const save = vi.fn(async (patch: CompanionRoomPatch) => {
+    room = {
+      ...room,
+      ...(patch.items !== undefined && {
+        items: patch.items ?? [],
+        itemsCustomized: patch.items !== null,
+      }),
+      ...(patch.dock !== undefined && { dock: patch.dock ?? [] }),
+      ...(patch.wallpaper !== undefined && { wallpaper: patch.wallpaper }),
+      canUndo: true,
+    };
+    return { room };
+  });
+  s.post.mockImplementation(async (_env, _route, method, { action, companionId, ...patch }) => {
+    if (method === "panel")
+      return { leads: [{ sessionId: "1", state: "asked", title: "검토 요청", since: 1 }] };
+    if (method === "companion-memory")
+      return { records: [{ date: "2027-01-03", headline: "오늘의 기록" }] };
+    if (action === "list") return { room, apps };
+    if (action === "set_room") return save(patch);
+    if (action === "host") return { result: { url: "/notes", app: pinned } };
+    throw new Error(action);
+  });
+  const launch = vi.fn();
+  function Home() {
+    const shell = useRoomApps(env, "segno", true);
+    return (
+      <RoomAppsGrid
+        shell={shell}
+        system={system}
+        top={56}
+        onOpen={launch}
+        onChat={vi.fn()}
+        onTweak={vi.fn()}
+        Dock={({ children }) => <div data-dock="">{children}</div>}
+      />
+    );
+  }
+  await act(async () => root.render(<Home />));
+  const button = (label: string) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  const tap = async (...labels: string[]) => {
+    for (const label of labels) {
+      expect(button(label), label).toBeTruthy();
+      await act(async () => button(label).click());
+    }
+  };
+  const hold = () =>
+    act(async () => {
+      host
+        .querySelector("[data-gesture]")!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    });
+  const drag = (label: string, dx: number) =>
+    act(async () => {
+      button(label)
+        .closest("[data-gesture]")!
+        .dispatchEvent(new MouseEvent("dblclick", { clientX: dx, bubbles: true }));
+    });
+  const type = (label: string, value: string) =>
+    act(async () => {
+      const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  return { tap, hold, drag, type, button, save, launch };
+}
+
+it("keeps a long-press edit local until Done, saves a dragged, resized grid and honors an intentionally empty layout", async () => {
+  const { hold, tap, drag, save, launch } = await editable();
+  expect(host.textContent).toContain("검토 요청");
+  expect(host.textContent).toContain("답변 필요");
+  expect(host.textContent).toContain("오늘의 기록");
+  await hold();
+  await drag("시계, 방 편집하기", 120);
+  await tap("달력, 방 편집하기", "크게", "닫기", "작업, 방에서 빼기");
+  expect(save).not.toHaveBeenCalled();
+  await tap("완료");
+  const items = save.mock.calls[0]![0].items!;
+  expect(items.map((i) => i.appId)).toEqual(["calendar", "clock", "records"]);
+  expect(items[0]).toMatchObject({ x: 0, y: 0, w: 6, h: 4, builtin: "calendar" });
+  expect(items[1]).toMatchObject({ x: 0, y: 4 });
+  await hold();
+  await tap("달력, 방에서 빼기", "시계, 방에서 빼기", "최근 기록, 방에서 빼기", "완료");
+  expect(save).toHaveBeenLastCalledWith({ items: [] });
+  expect(host.textContent).not.toContain("오늘의 기록");
+  expect(host.querySelector("[id='room-dial']")).toBeNull();
+  await tap("미니앱", "방 편집하기", "꾸미기", "기본 배치로 되돌리기", "완료");
+  expect(save).toHaveBeenLastCalledWith({ items: null, dock: null });
+  expect(host.querySelector("[id='room-dial']")).toBeTruthy();
+  expect(launch).not.toHaveBeenCalled();
+});
+
+it("adds built-ins, live widgets and icons and reorders the pinned Dock without launching an app", async () => {
+  const { tap, hold, save, launch } = await editable({ itemsCustomized: true }, [pinned, recent]);
+  await hold();
+  await tap(
+    "위젯 및 앱 추가",
+    "시계, 추가하기",
+    "위젯 및 앱 추가",
+    "Notes, 위젯 추가하기",
+    "위젯 및 앱 추가",
+    "Map, 앱 아이콘 추가하기",
+  );
+  await tap("Map, 방 편집하기", "Map, 뒤로 이동하기", "독에 고정", "닫기");
+  await tap("독 편집하기", "Notes, 독에 고정", "Notes, 앞으로 이동하기", "닫기", "완료");
+  expect(save).toHaveBeenCalledOnce();
+  expect(save.mock.calls[0]![0].dock).toEqual(["notes", "map"]);
+  expect(save.mock.calls[0]![0].items?.map((i) => [i.kind, i.appId])).toEqual([
+    ["widget", "notes"],
+    ["app", "map"],
+    ["builtin", "clock"],
+  ]);
+  expect(host.querySelector("[data-mobile-webview]")).toBeTruthy();
+  await hold();
+  await tap("Notes, 독에서 빼기", "완료");
+  expect(save).toHaveBeenLastCalledWith({ dock: ["map"] });
+  expect(launch).not.toHaveBeenCalled();
+});
+
+it("saves portal text and artwork without rotating asset URLs or overwriting an untouched room layout; retries after failure", async () => {
+  const { tap, type, hold, save, button } = await editable({
+    portal: {
+      customCss: "p { display:block }",
+      icon: "icons/star.svg",
+      iconUrl: "/signed-icon",
+      background: "art.jpg",
+      backgroundUrl: "/signed-preview",
+    },
+  });
+  await hold();
+  await tap("꾸미기", "배경화면, 하늘", "포털 배경화면, 물결", "미니앱 미리보기", "먼저 방 열기");
+  await type("포털 제목", "나만의 방");
+  await type("부제목", "저녁");
+  expect(host.querySelector('img[src$="/signed-icon"]')).toBeTruthy();
+  await tap("닫기");
+  save.mockRejectedValueOnce(new Error("offline"));
+  await tap("완료");
+  expect(s.alert).toHaveBeenCalled();
+  expect(button("완료")).toBeTruthy();
+  await tap("완료");
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save.mock.calls[1]![0]).toEqual({
+    defaultView: "chat",
+    wallpaper: expect.stringContaining("radial-gradient"),
+    portal: {
+      title: "나만의 방",
+      subtitle: "저녁",
+      icon: "icons/star.svg",
+      showPreview: false,
+      customCss: "p { display:block }",
+      background: expect.stringContaining("linear-gradient"),
+    },
+  });
+  await hold();
+  await tap("꾸미기", "기본 방으로 되돌리기", "취소");
+  expect(save).toHaveBeenCalledTimes(2);
+});
+
+it("previews portal images, validates paths and writes only the chosen icon key", async () => {
+  const { hold, tap, type, button, save } = await editable();
+  await hold();
+  await tap("꾸미기");
+  await type("포털 아이콘", "../icon.svg");
+  expect(button("완료").disabled).toBe(true);
+  await type("포털 아이콘", "https://images.example/door.png");
+  expect(host.querySelector('img[src="https://images.example/door.png"]')).toBeTruthy();
+  await tap("포털 아이콘, 새싹");
+  expect(host.querySelector('img[src="https://images.example/door.png"]')).toBeNull();
+  await tap("닫기", "완료");
+  expect(save).toHaveBeenCalledExactlyOnceWith({
+    portal: expect.objectContaining({ icon: "plant" }),
+  });
+});
+
+it("does not replace a saved matching built-in or write unused draft fields when setting just the wallpaper", async () => {
+  const { hold, tap, type, button, save } = await editable({
+    itemsCustomized: true,
+    items: [DEFAULT_ROOM_BUILTIN_ITEMS[0]!],
+  });
+  await hold();
+  expect(button("시계, 방에서 빼기")).toBeTruthy();
+  expect(button("달력, 방에서 빼기")).toBeNull();
+  await tap("꾸미기");
+  await type("배경화면", "../invalid.jpg");
+  expect(button("완료").disabled).toBe(true);
+  await type("배경화면", "https://images.example/room.jpg");
+  await tap("닫기", "완료");
+  expect(save).toHaveBeenLastCalledWith({ wallpaper: "https://images.example/room.jpg" });
+});
+
+it("renders theme-based desktop wallpaper on the phone and resets the whole draft in a single undoable write", async () => {
+  const { tap, hold, save } = await editable({
+    itemsCustomized: true,
+    items: [],
+    portal: { title: "밤" },
+    wallpaper:
+      "linear-gradient(145deg, var(--card), color-mix(in oklch, var(--info) 44%, var(--card)), var(--card))",
+  });
+  const stops = host.querySelectorAll("lineargradient[id^='room-wall-'] stop");
+  expect(stops).toHaveLength(3);
+  expect(stops[0]!.getAttribute("stop-color")).not.toBe(stops[1]!.getAttribute("stop-color"));
+  await hold();
+  await tap("꾸미기", "기본 방으로 되돌리기", "완료");
+  expect(save).toHaveBeenCalledExactlyOnceWith({
+    items: null,
+    dock: null,
+    wallpaper: null,
+    portal: null,
+    defaultView: "chat",
+    shellAppId: null,
+    customCss: null,
+  });
 });

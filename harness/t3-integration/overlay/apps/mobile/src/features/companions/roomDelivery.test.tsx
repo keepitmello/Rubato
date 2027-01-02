@@ -9,14 +9,25 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { RoomReadReceipt, unreadRow, useDeliveryCopy, useRoomDelivery, useRoomSources } from "./roomDelivery";
 import { roomItems } from "./roomModel";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
+import { BubbleCopy, BubbleMarkdown, BubblePlainText, BubbleTap } from "./BubbleMarkdown";
+import { copyFor } from "./copy";
 
+const clipboard = vi.hoisted(() => vi.fn());
+vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: clipboard }));
+vi.mock("../../native/SelectableMarkdownText", () => ({ SelectableMarkdownText: ({ markdown, textStyle }: {
+  markdown: string; textStyle: { color: string; strongColor: string; linkColor: string };
+}) => <span data-markdown="" data-ink={textStyle.color} data-bold={textStyle.strongColor} data-link={textStyle.linkColor}>{markdown}</span> }));
+vi.mock("../threads/ThreadMarkdownImage", async () => ({ MarkdownImageAvailableWidthContext: (await import("react")).createContext(0) }));
+vi.mock("@tabler/icons-react-native/IconCopy", () => ({ default: () => null }));
+vi.mock("@tabler/icons-react-native/IconCheck", () => ({ default: () => null }));
 const state = vi.hoisted(() => ({ post: vi.fn(), web: vi.fn(), alert: vi.fn(), link: vi.fn(), locale: "en", os: "ios" as "ios" | "android" }));
 vi.mock("./rubatoHttp", () => ({ postRubato: state.post }));
 vi.mock("gt-react-native", () => ({ useLocale: () => state.locale }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({}) }));
-vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({ useAppearancePreferences: () => ({ themeAppearance: "dark", themeVariables: {} }) }));
+vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({ useAppearancePreferences: () => ({ themeAppearance: "dark", themeVariables: {}, fontFamilies: {} }) }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: ({ children }: { children: ReactNode }) => <span>{children}</span> }));
+vi.mock("../../components/ui/AppText", () => ({ AppText: ({ children, selectable }: { children: ReactNode; selectable?: boolean }) =>
+  <span data-selectable={selectable}>{children}</span> }));
 vi.mock("react-native-webview", () => ({ WebView: (props: unknown) => { state.web(props); return <div />; } }));
 vi.mock("react-native", () => {
   const container = ({ children }: { children: ReactNode }) => <div>{children}</div>;
@@ -24,7 +35,10 @@ vi.mock("react-native", () => {
     Platform: { get OS() { return state.os; } },
     StyleSheet: { hairlineWidth: 0.5 }, Alert: { alert: state.alert }, Linking: { openURL: state.link },
     Modal: container, View: container, ScrollView: container, ActivityIndicator: () => null,
-    Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => <button type="button" onClick={onPress}>{children}</button>,
+    TextInput: ({ editable, multiline, value }: { editable: boolean; multiline: boolean; value: string }) =>
+      multiline ? <textarea readOnly={!editable} value={value} /> : null,
+    Pressable: ({ children, onPress, accessibilityLabel }: { children: ReactNode; onPress: () => void; accessibilityLabel?: string }) =>
+      <button type="button" aria-label={accessibilityLabel} onClick={onPress}>{children}</button>,
   };
 });
 
@@ -44,6 +58,73 @@ afterEach(async () => {
   state.locale = "en";
   state.os = "ios";
   vi.resetAllMocks();
+});
+
+it.each([true, false])("updates selectable markdown and link ink with the chat theme (sent: %s)", async mine => {
+  for (const ink of ["#70393b", "#f1dcfc"]) {
+    await act(async () => root.render(<BubbleMarkdown markdown="**Hello** [link](https://example.com)"
+      mine={mine} ink={ink} body={{ fontSize: 16, lineHeight: 19 }} contentWidth={240} />));
+    const text = host.querySelector<HTMLElement>("[data-markdown]")!;
+    expect([text.dataset.ink, text.dataset.bold, text.dataset.link]).toEqual([ink, ink, ink]);
+  }
+});
+
+it.each(["ios", "android"] as const)("keeps native selection inline and reveals only the tapped bubble's copy action (%s)", async os => {
+  state.os = os;
+  state.locale = "ko-KR";
+  const copy = copyFor(state.locale);
+  vi.useFakeTimers();
+  clipboard.mockResolvedValue(true);
+  const messages = roomItems([
+    { id: "me", role: "user", text: "앞쪽 중간 뒤쪽\n![image](t3-context://image)", createdAt: new Date(1).toISOString(), streaming: false },
+    { id: "reply", role: "assistant", text: "first\nmiddle\nlast\n\n[report](</private/report.pdf>)", createdAt: new Date(2).toISOString(), streaming: false },
+  ], []);
+  function Room() {
+    const [selected, select] = useState<string | null>(null);
+    return messages.map(item => {
+      if (item.kind !== "bubble") return null;
+      const active = item.id === selected;
+      const mine = item.side === "me";
+      return <section key={item.id}>
+        <BubbleTap id={item.id} active={active} select={select}>
+          {mine ? <BubblePlainText text={item.text} active={active} style={{}}>{item.text}</BubblePlainText> :
+            <BubbleMarkdown markdown={item.text} body={{ fontSize: 16, lineHeight: 19 }} contentWidth={240} />}
+        </BubbleTap>
+        {active && <BubbleCopy mine={mine} text={item.text} />}
+      </section>;
+    });
+  }
+  await act(async () => root.render(<Room />));
+  const buttons = (label: string) => host.querySelectorAll<HTMLButtonElement>(`[aria-label="${label}"]`);
+  const tap = (index: number) => act(async () => host.querySelectorAll<HTMLButtonElement>("section > button:first-child")[index]!.click());
+  const clickCopy = () => act(async () => buttons(copy.copyBubble)[0]!.click());
+  expect(host.querySelectorAll("button")).toHaveLength(2);
+  expect(buttons(copy.copyBubble)).toHaveLength(0);
+  for (const [index, text] of ["앞쪽 중간 뒤쪽", "first\nmiddle\nlast"].entries()) {
+    await tap(index);
+    expect(clipboard).toHaveBeenCalledTimes(index);
+    expect(host.querySelectorAll("button")).toHaveLength(3);
+    expect(buttons(copy.copyBubble)).toHaveLength(1);
+    if (index === 1) {
+      expect(host.querySelector("[data-markdown]")?.textContent).toBe(text);
+      expect(host.querySelector("textarea,[data-selectable=true]")).toBeNull();
+    } else if (os === "ios") {
+      const field = host.querySelector("textarea")!;
+      expect(field.readOnly).toBe(true);
+      expect(field.value).toBe(text);
+    } else expect(host.querySelector("[data-selectable=true]")?.textContent).toBe(text);
+    await clickCopy();
+    expect(clipboard).toHaveBeenLastCalledWith(text);
+    expect(buttons(copy.copied)).toHaveLength(1);
+    await act(async () => vi.runAllTimersAsync());
+  }
+  await tap(1);
+  expect(buttons(copy.copyBubble)).toHaveLength(0);
+  await tap(0);
+  clipboard.mockResolvedValue(false);
+  await clickCopy();
+  expect(state.alert).toHaveBeenCalledWith(copy.copyFailed);
+  expect(buttons(copy.copied)).toHaveLength(0);
 });
 
 it("updates a single card in chronological position and marks it by delivery time, not creation", () => {

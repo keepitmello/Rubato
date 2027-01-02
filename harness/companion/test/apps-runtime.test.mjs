@@ -761,6 +761,7 @@ test('room OS state: auto-seed dock & grid, set_room validation/persistence, bou
       { id: 'w-alpha', kind: 'widget', appId: 'alpha', x: 0, y: 0, w: 6, h: 4, title: 'Alpha Live' },
       { id: 'a-gamma', kind: 'app', appId: 'gamma', x: 6, y: 0, w: 2, h: 2 },
     ],
+    itemsCustomized: true,
     shellAppId: null,
     defaultView: 'room',
     canUndo: true,
@@ -921,4 +922,153 @@ test('room wallpaper, customCss (64 KB bound, undo/reset), and custom app icon d
   const cleared = await rt2.run({ action: 'set_room', wallpaper: null, customCss: null });
   assert.equal('wallpaper' in cleared.room, false);
   assert.equal('customCss' in cleared.room, false);
+});
+
+test('room portal customization and built-in OS widgets (itemsCustomized, empty items, persistence, undo/reset, remove safety)', async (t) => {
+  const { home, appsDir } = makeHome(t);
+  // Intentionally install a user app named "clock" to prove removing it does not prune the built-in clock widget.
+  writeApp(appsDir, 'clock', { id: 'clock', name: 'My Clock App', mode: 'static' }, { 'index.html': '<h1>Clock</h1>' });
+  writeApp(appsDir, 'places', { id: 'places', name: 'Places', mode: 'static' }, { 'index.html': '<h1>Places</h1>' });
+
+  const rt1 = runtimeFor(home);
+  const initial = await rt1.run({ action: 'list' });
+  assert.equal('itemsCustomized' in initial.room, false);
+  assert.equal('portal' in initial.room, false);
+
+  // Validation rejects bad built-in widgets and bad portal payloads.
+  await assert.rejects(() => rt1.run({ action: 'set_room', items: [{ id: 'b1', kind: 'builtin', builtin: 'weather', x: 0, y: 0, w: 2, h: 2 }] }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', items: [{ id: 'b1', kind: 'builtin', builtin: 'clock', appId: 'tasks', x: 0, y: 0, w: 2, h: 2 }] }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', items: [{ id: 'a1', kind: 'app', appId: 'places', builtin: 'clock', x: 0, y: 0, w: 2, h: 2 }] }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', portal: 'bad' }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', portal: { background: '../escape.png' } }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', portal: { icon: '../escape.svg' } }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', portal: { icon: '🏠' } }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', portal: { icon: 'javascript:alert(1)' } }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', portal: { icon: 'not a valid icon!' } }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', portal: { showPreview: 'no' } }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', portal: { customCss: 'x'.repeat(16 * 1024 + 1) } }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', portal: { customCss: '.p {} </style><script>1</script>' } }), (e) => e.status === 400);
+
+  // Mix built-in widgets (by builtin or appId) with user apps/widgets plus custom portal.
+  const custom = await rt1.run({
+    action: 'set_room',
+    items: [
+      { id: 'builtin-clock', kind: 'builtin', builtin: 'clock', x: 0, y: 0, w: 3, h: 2 },
+      { id: 'builtin-calendar', kind: 'builtin', appId: 'calendar', x: 3, y: 0, w: 3, h: 2 },
+      { id: 'builtin-tasks', kind: 'builtin', builtin: 'tasks', x: 6, y: 0, w: 6, h: 2, title: 'My Tasks' },
+      { id: 'builtin-records', kind: 'builtin', builtin: 'records', x: 0, y: 2, w: 6, h: 2 },
+      { id: 'app-clock', kind: 'app', appId: 'clock', x: 6, y: 2, w: 2, h: 2 },
+      { id: 'w-places', kind: 'widget', appId: 'places', x: 8, y: 2, w: 4, h: 2 },
+    ],
+    portal: {
+      title: 'My Studio',
+      subtitle: 'Quick launch',
+      icon: 'assets/home.svg',
+      background: 'assets/portal.webp',
+      showPreview: false,
+      customCss: '.room-portal { border-radius: 24px; }',
+    },
+  });
+  assert.equal(custom.room.itemsCustomized, true);
+  assert.deepEqual(custom.room.items[0], { id: 'builtin-clock', kind: 'builtin', appId: 'clock', builtin: 'clock', x: 0, y: 0, w: 3, h: 2 });
+  assert.deepEqual(custom.room.items[1], { id: 'builtin-calendar', kind: 'builtin', appId: 'calendar', builtin: 'calendar', x: 3, y: 0, w: 3, h: 2 });
+  assert.deepEqual(custom.room.portal, {
+    title: 'My Studio',
+    subtitle: 'Quick launch',
+    icon: 'assets/home.svg',
+    background: 'assets/portal.webp',
+    showPreview: false,
+    customCss: '.room-portal { border-radius: 24px; }',
+  });
+  assert.equal(custom.room.canUndo, true);
+
+  // Persists across runtime restart.
+  await rt1.dispose();
+  const rt2 = runtimeFor(home);
+  const reloaded = await rt2.run({ action: 'list' });
+  assert.deepEqual(reloaded.room, custom.room);
+
+  // Removing user app "clock" prunes app-clock but keeps builtin-clock untouched.
+  await rt2.run({ action: 'remove', appId: 'clock' });
+  const afterRemove = await rt2.run({ action: 'list' });
+  assert.equal(afterRemove.room.items.some((it) => it.id === 'app-clock'), false);
+  assert.equal(afterRemove.room.items.some((it) => it.id === 'builtin-clock' && it.kind === 'builtin'), true);
+  assert.deepEqual(afterRemove.room.portal, custom.room.portal);
+
+  // Intentionally empty items: [] preserves itemsCustomized: true; items: null resets to uncustomized defaults.
+  const emptied = await rt2.run({ action: 'set_room', items: [] });
+  assert.deepEqual(emptied.room.items, []);
+  assert.equal(emptied.room.itemsCustomized, true);
+
+  // undo_shell restores previous built-in layout; reset: true clears portal while keeping layout.
+  const undone = await rt2.run({ action: 'undo_shell' });
+  assert.equal(undone.room.items.some((it) => it.id === 'builtin-clock'), true);
+  const resetPortal = await rt2.run({ action: 'undo_shell', reset: true });
+  assert.equal('portal' in resetPortal.room, false);
+  assert.equal(resetPortal.room.itemsCustomized, true);
+
+  // items: null restores uncustomized auto-seeded items without itemsCustomized.
+  const restoredDefaults = await rt2.run({ action: 'set_room', items: null });
+  assert.equal('itemsCustomized' in restoredDefaults.room, false);
+  assert.deepEqual(restoredDefaults.room.items.map((it) => it.appId), ['places']);
+
+  // Empty portal object normalizes to null (unset).
+  const keyIcon = await rt2.run({ action: 'set_room', portal: { icon: 'Home' } });
+  assert.deepEqual(keyIcon.room.portal, { icon: 'home' });
+  const httpsIcon = await rt2.run({ action: 'set_room', portal: { icon: 'https://cdn.example.com/home.png' } });
+  assert.deepEqual(httpsIcon.room.portal, { icon: 'https://cdn.example.com/home.png' });
+  const clearedPortal = await rt2.run({ action: 'set_room', portal: {} });
+  assert.equal('portal' in clearedPortal.room, false);
+});
+
+test('room.chatTheme validates wallpaper and safe CSS bubble colors, persists, undoes, and resets', async (t) => {
+  const { home } = makeHome(t);
+  const rt1 = runtimeFor(home);
+  assert.equal('chatTheme' in (await rt1.run({ action: 'list' })).room, false);
+
+  // Validation rejects unsafe CSS or traversal paths.
+  await assert.rejects(() => rt1.run({ action: 'set_room', chatTheme: 'bad' }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', chatTheme: { wallpaper: '../secret.png' } }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', chatTheme: { sentBubble: 'red; background: url(x)' } }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', chatTheme: { accent: 'not a color!!' } }), (e) => e.status === 400);
+
+  const saved = await rt1.run({
+    action: 'set_room',
+    chatTheme: {
+      wallpaper: 'assets/chat-bg.webp',
+      sentBubble: '#2563eb',
+      sentBubbleText: '#ffffff',
+      receivedBubble: 'oklch(0.95 0.01 240)',
+      receivedBubbleText: 'rgb(24, 24, 27)',
+      accent: 'var(--primary)',
+    },
+  });
+  assert.deepEqual(saved.room.chatTheme, {
+    wallpaper: 'assets/chat-bg.webp',
+    sentBubble: '#2563eb',
+    sentBubbleText: '#ffffff',
+    receivedBubble: 'oklch(0.95 0.01 240)',
+    receivedBubbleText: 'rgb(24, 24, 27)',
+    accent: 'var(--primary)',
+  });
+  assert.equal(saved.room.canUndo, true);
+
+  // Persists across restart.
+  await rt1.dispose();
+  const rt2 = runtimeFor(home);
+  assert.deepEqual((await rt2.run({ action: 'list' })).room.chatTheme, saved.room.chatTheme);
+
+  // Undo restores previous state; reset clears chatTheme directly.
+  const step2 = await rt2.run({ action: 'set_room', chatTheme: { sentBubble: '#10b981' } });
+  assert.deepEqual(step2.room.chatTheme, { sentBubble: '#10b981' });
+  const undone = await rt2.run({ action: 'undo_shell' });
+  assert.deepEqual(undone.room.chatTheme, saved.room.chatTheme);
+  const reset = await rt2.run({ action: 'undo_shell', reset: true });
+  assert.equal('chatTheme' in reset.room, false);
+
+  // Empty object or null clears chatTheme.
+  await rt2.run({ action: 'set_room', chatTheme: { accent: '#ec4899' } });
+  assert.equal('chatTheme' in (await rt2.run({ action: 'set_room', chatTheme: {} })).room, false);
+  await rt2.run({ action: 'set_room', chatTheme: { accent: '#ec4899' } });
+  assert.equal('chatTheme' in (await rt2.run({ action: 'set_room', chatTheme: null })).room, false);
 });

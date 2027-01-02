@@ -15,11 +15,20 @@ const TAB_KINDS = new Set(['chat', 'apps', 'app']);
 const TAB_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/;
 const DEFAULT_CHAT_TAB = Object.freeze({ id: 'chat', kind: 'chat', label: 'Chat' });
 const DEFAULT_APPS_TAB = Object.freeze({ id: 'apps', kind: 'apps', label: 'Mini apps' });
-const ROOM_ITEM_KINDS = new Set(['app', 'widget']);
+const ROOM_ITEM_KINDS = new Set(['app', 'widget', 'builtin']);
+const ROOM_BUILTIN_WIDGETS = new Set(['clock', 'calendar', 'tasks', 'records']);
 const ROOM_VIEWS = new Set(['chat', 'room']);
 const ROOM_HISTORY_LIMIT = 10;
 const ROOM_WALLPAPER_MAX_LEN = 2048;
 const ROOM_CUSTOM_CSS_MAX_BYTES = 64 * 1024;
+const ROOM_PORTAL_TITLE_MAX_LEN = 80;
+const ROOM_PORTAL_SUBTITLE_MAX_LEN = 120;
+const ROOM_PORTAL_ICON_MAX_LEN = 2048;
+const ROOM_PORTAL_ICON_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+const EMOJI_RE = /\p{Extended_Pictographic}/u;
+const ROOM_PORTAL_CSS_MAX_BYTES = 16 * 1024;
+const CHAT_THEME_COLOR_FIELDS = Object.freeze(['sentBubble', 'sentBubbleText', 'receivedBubble', 'receivedBubbleText', 'accent']);
+const CHAT_THEME_COLOR_MAX_LEN = 128;
 const ICON_EXT_RE = /\.(?:png|webp|jpe?g|svg|gif|avif|ico)$/i;
 const DEFAULT_ICON_FILES = ['icon.png', 'icon.webp', 'icon.jpg', 'icon.svg'];
 const WALLPAPER_GRADIENT_RE = /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
@@ -322,10 +331,36 @@ function normalizeRoomItem(raw, index) {
     throw fail(`items[${index}].id must be a valid item id`, 400, 'ERR_INVALID_ROOM');
   }
   if (!ROOM_ITEM_KINDS.has(raw.kind)) {
-    throw fail(`items[${index}].kind must be "app" or "widget"`, 400, 'ERR_INVALID_ROOM');
+    throw fail(`items[${index}].kind must be "app", "widget", or "builtin"`, 400, 'ERR_INVALID_ROOM');
   }
-  if (!validSlug(raw.appId)) {
-    throw fail(`items[${index}].appId must be a valid app slug`, 400, 'ERR_INVALID_ROOM');
+  let appId;
+  let builtin;
+  if (raw.kind === 'builtin') {
+    const rawBuiltin = typeof raw.builtin === 'string' ? raw.builtin.trim() : undefined;
+    const rawAppId = typeof raw.appId === 'string' ? raw.appId.trim() : undefined;
+    if (raw.builtin !== undefined && typeof raw.builtin !== 'string') {
+      throw fail(`items[${index}].builtin must be a built-in widget id`, 400, 'ERR_INVALID_ROOM');
+    }
+    if (raw.appId !== undefined && typeof raw.appId !== 'string') {
+      throw fail(`items[${index}].appId must be a string`, 400, 'ERR_INVALID_ROOM');
+    }
+    if (rawBuiltin && rawAppId && rawBuiltin !== rawAppId) {
+      throw fail(`items[${index}].appId must match builtin "${rawBuiltin}"`, 400, 'ERR_INVALID_ROOM');
+    }
+    const resolved = rawBuiltin || rawAppId || '';
+    if (!ROOM_BUILTIN_WIDGETS.has(resolved)) {
+      throw fail(`items[${index}].builtin must be one of ${[...ROOM_BUILTIN_WIDGETS].join(', ')}`, 400, 'ERR_INVALID_ROOM');
+    }
+    builtin = resolved;
+    appId = resolved;
+  } else {
+    if (raw.builtin !== undefined) {
+      throw fail(`items[${index}].builtin is only valid for kind "builtin"`, 400, 'ERR_INVALID_ROOM');
+    }
+    if (!validSlug(raw.appId)) {
+      throw fail(`items[${index}].appId must be a valid app slug`, 400, 'ERR_INVALID_ROOM');
+    }
+    appId = raw.appId;
   }
   if (!Number.isInteger(raw.x) || raw.x < 0 || !Number.isInteger(raw.y) || raw.y < 0) {
     throw fail(`items[${index}] coordinates x and y must be non-negative integers`, 400, 'ERR_INVALID_ROOM');
@@ -333,7 +368,16 @@ function normalizeRoomItem(raw, index) {
   if (!Number.isInteger(raw.w) || raw.w < 1 || !Number.isInteger(raw.h) || raw.h < 1) {
     throw fail(`items[${index}] dimensions w and h must be positive integers`, 400, 'ERR_INVALID_ROOM');
   }
-  const item = { id, kind: raw.kind, appId: raw.appId, x: raw.x, y: raw.y, w: raw.w, h: raw.h };
+  const item = {
+    id,
+    kind: raw.kind,
+    appId,
+    ...(builtin ? { builtin } : {}),
+    x: raw.x,
+    y: raw.y,
+    w: raw.w,
+    h: raw.h,
+  };
   if (raw.title !== undefined) {
     if (typeof raw.title !== 'string' || CTRL_RE.test(raw.title)) {
       throw fail(`items[${index}].title must be a valid string`, 400, 'ERR_INVALID_ROOM');
@@ -420,6 +464,146 @@ function normalizeRoomCustomCss(raw, { lenient = false } = {}) {
   return raw;
 }
 
+function normalizeRoomPortalIcon(raw, { lenient = false } = {}) {
+  if (raw === undefined || raw === null) return null;
+  const reject = (msg) => {
+    if (lenient) return null;
+    throw fail(msg, 400, 'ERR_INVALID_ROOM');
+  };
+  if (typeof raw !== 'string') return reject('portal.icon must be a string or null');
+  const value = raw.trim();
+  if (!value) return null;
+  if (value.length > ROOM_PORTAL_ICON_MAX_LEN || CTRL_RE.test(value)) {
+    return reject('portal.icon is invalid or too long');
+  }
+  if (EMOJI_RE.test(value)) {
+    return reject('portal.icon must not use raw emojis; use an image/SVG path, icon key, or https:// URL');
+  }
+  if (/^https:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol === 'https:' && parsed.hostname) return parsed.toString();
+    } catch {}
+    return reject('portal.icon URL must be a valid https:// URL');
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) {
+    return reject('portal.icon must be a relative image/SVG path, icon key, or https:// URL');
+  }
+  if (ROOM_PORTAL_ICON_KEY_RE.test(value) && !ICON_EXT_RE.test(value)) {
+    return value.toLowerCase();
+  }
+  if (value.startsWith('/') || value.startsWith('\\') || DRIVE_RE.test(value) || /(^|[\\/])\.\.([\\/]|$)/.test(value)) {
+    return reject('portal.icon path must be a relative image/SVG path inside companion home');
+  }
+  const normalized = value.replace(/^(?:\.\/)+/, '').replace(/\\/g, '/');
+  if (!normalized || !ICON_EXT_RE.test(normalized)) {
+    return reject('portal.icon must be a relative image/SVG path, icon key, or https:// URL');
+  }
+  return normalized;
+}
+
+function normalizeRoomPortal(raw, { lenient = false } = {}) {
+  if (raw === undefined || raw === null) return null;
+  const reject = (msg) => {
+    if (lenient) return null;
+    throw fail(msg, 400, 'ERR_INVALID_ROOM');
+  };
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return reject('portal must be an object or null');
+  }
+  const portal = {};
+  if (raw.title !== undefined && raw.title !== null) {
+    if (typeof raw.title !== 'string' || CTRL_RE.test(raw.title)) {
+      return reject('portal.title must be a valid string or null');
+    }
+    const title = raw.title.trim();
+    if (title.length > ROOM_PORTAL_TITLE_MAX_LEN) {
+      return reject(`portal.title exceeds ${ROOM_PORTAL_TITLE_MAX_LEN} characters`);
+    }
+    if (title) portal.title = title;
+  }
+  if (raw.subtitle !== undefined && raw.subtitle !== null) {
+    if (typeof raw.subtitle !== 'string' || CTRL_RE.test(raw.subtitle)) {
+      return reject('portal.subtitle must be a valid string or null');
+    }
+    const subtitle = raw.subtitle.trim();
+    if (subtitle.length > ROOM_PORTAL_SUBTITLE_MAX_LEN) {
+      return reject(`portal.subtitle exceeds ${ROOM_PORTAL_SUBTITLE_MAX_LEN} characters`);
+    }
+    if (subtitle) portal.subtitle = subtitle;
+  }
+  if (raw.icon !== undefined && raw.icon !== null) {
+    const icon = normalizeRoomPortalIcon(raw.icon, { lenient });
+    if (icon) portal.icon = icon;
+  }
+  if (raw.background !== undefined && raw.background !== null) {
+    const bg = normalizeRoomWallpaper(raw.background, { lenient });
+    if (bg) portal.background = bg;
+  }
+  if (raw.showPreview !== undefined && raw.showPreview !== null) {
+    if (typeof raw.showPreview !== 'boolean') {
+      return reject('portal.showPreview must be a boolean or null');
+    }
+    portal.showPreview = raw.showPreview;
+  }
+  if (raw.customCss !== undefined && raw.customCss !== null) {
+    if (typeof raw.customCss !== 'string') {
+      return reject('portal.customCss must be a string or null');
+    }
+    if (raw.customCss.includes('\0') || /<\/style/i.test(raw.customCss)) {
+      return reject('portal.customCss contains forbidden sequence');
+    }
+    if (raw.customCss.trim()) {
+      if (Buffer.byteLength(raw.customCss, 'utf8') > ROOM_PORTAL_CSS_MAX_BYTES) {
+        return reject(`portal.customCss exceeds ${ROOM_PORTAL_CSS_MAX_BYTES} byte limit`);
+      }
+      portal.customCss = raw.customCss;
+    }
+  }
+  return Object.keys(portal).length > 0 ? portal : null;
+}
+
+function normalizeSafeCssColor(raw, fieldName, { lenient = false } = {}) {
+  if (raw === undefined || raw === null) return null;
+  const reject = (msg) => {
+    if (lenient) return null;
+    throw fail(msg, 400, 'ERR_INVALID_ROOM');
+  };
+  if (typeof raw !== 'string') return reject(`${fieldName} must be a CSS color string or null`);
+  const value = raw.trim();
+  if (!value) return null;
+  if (value.length > CHAT_THEME_COLOR_MAX_LEN || CTRL_RE.test(value) || UNSAFE_WALLPAPER_CSS_RE.test(value)) {
+    return reject(`${fieldName} contains unsafe or invalid CSS`);
+  }
+  if (!WALLPAPER_COLOR_RE.test(value) || ICON_EXT_RE.test(value)) {
+    return reject(`${fieldName} must be a valid CSS color`);
+  }
+  return value;
+}
+
+function normalizeRoomChatTheme(raw, { lenient = false } = {}) {
+  if (raw === undefined || raw === null) return null;
+  const reject = (msg) => {
+    if (lenient) return null;
+    throw fail(msg, 400, 'ERR_INVALID_ROOM');
+  };
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return reject('chatTheme must be an object or null');
+  }
+  const chatTheme = {};
+  if (raw.wallpaper !== undefined && raw.wallpaper !== null) {
+    const wp = normalizeRoomWallpaper(raw.wallpaper, { lenient });
+    if (wp) chatTheme.wallpaper = wp;
+  }
+  for (const field of CHAT_THEME_COLOR_FIELDS) {
+    if (raw[field] !== undefined && raw[field] !== null) {
+      const color = normalizeSafeCssColor(raw[field], `chatTheme.${field}`, { lenient });
+      if (color) chatTheme[field] = color;
+    }
+  }
+  return Object.keys(chatTheme).length > 0 ? chatTheme : null;
+}
+
 function normalizeRoomSnapshot(raw, { lenient = false } = {}) {
   const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const dock = obj.dock !== undefined && obj.dock !== null ? normalizeRoomDock(obj.dock, { lenient }) : undefined;
@@ -440,6 +624,12 @@ function normalizeRoomSnapshot(raw, { lenient = false } = {}) {
   const customCss = obj.customCss !== undefined && obj.customCss !== null
     ? normalizeRoomCustomCss(obj.customCss, { lenient })
     : null;
+  const portal = obj.portal !== undefined && obj.portal !== null
+    ? normalizeRoomPortal(obj.portal, { lenient })
+    : null;
+  const chatTheme = obj.chatTheme !== undefined && obj.chatTheme !== null
+    ? normalizeRoomChatTheme(obj.chatTheme, { lenient })
+    : null;
   return {
     ...(dock !== undefined ? { dock } : {}),
     ...(items !== undefined ? { items } : {}),
@@ -447,11 +637,13 @@ function normalizeRoomSnapshot(raw, { lenient = false } = {}) {
     defaultView,
     ...(wallpaper !== null ? { wallpaper } : {}),
     ...(customCss !== null ? { customCss } : {}),
+    ...(portal !== null ? { portal } : {}),
+    ...(chatTheme !== null ? { chatTheme } : {}),
   };
 }
 
 function emptyRoomState() {
-  return { dock: undefined, items: undefined, shellAppId: null, defaultView: 'chat', wallpaper: null, customCss: null, history: [] };
+  return { dock: undefined, items: undefined, shellAppId: null, defaultView: 'chat', wallpaper: null, customCss: null, portal: null, chatTheme: null, history: [] };
 }
 
 function cloneRoomSnapshot(room) {
@@ -462,17 +654,21 @@ function cloneRoomSnapshot(room) {
     defaultView: room.defaultView ?? 'chat',
     ...(room.wallpaper ? { wallpaper: room.wallpaper } : {}),
     ...(room.customCss ? { customCss: room.customCss } : {}),
+    ...(room.portal ? { portal: { ...room.portal } } : {}),
+    ...(room.chatTheme ? { chatTheme: { ...room.chatTheme } } : {}),
   };
 }
 
 function pruneAppFromSnapshot(snap, appId) {
   return {
     ...(snap.dock !== undefined ? { dock: snap.dock.filter((id) => id !== appId) } : {}),
-    ...(snap.items !== undefined ? { items: snap.items.filter((it) => it.appId !== appId) } : {}),
+    ...(snap.items !== undefined ? { items: snap.items.filter((it) => it.kind === 'builtin' || it.appId !== appId) } : {}),
     shellAppId: snap.shellAppId === appId ? null : (snap.shellAppId ?? null),
     defaultView: snap.defaultView ?? 'chat',
     ...(snap.wallpaper ? { wallpaper: snap.wallpaper } : {}),
     ...(snap.customCss ? { customCss: snap.customCss } : {}),
+    ...(snap.portal ? { portal: { ...snap.portal } } : {}),
+    ...(snap.chatTheme ? { chatTheme: { ...snap.chatTheme } } : {}),
   };
 }
 
@@ -509,6 +705,8 @@ function readState(home) {
         defaultView: snap.defaultView,
         wallpaper: snap.wallpaper ?? null,
         customCss: snap.customCss ?? null,
+        portal: snap.portal ?? null,
+        chatTheme: snap.chatTheme ?? null,
         history,
       };
     }
@@ -522,7 +720,7 @@ function writeState(home, state) {
   if (!staysInside(home, file)) throw fail('State path escapes companion home', 403, 'EACCES');
   mkdirSync(appsDir, { recursive: true, mode: 0o700 });
   const r = state.room ?? emptyRoomState();
-  const hasRoom = r.dock !== undefined || r.items !== undefined || r.shellAppId !== null || r.defaultView !== 'chat' || r.wallpaper !== null || r.customCss !== null || (r.history && r.history.length > 0);
+  const hasRoom = r.dock !== undefined || r.items !== undefined || r.shellAppId !== null || r.defaultView !== 'chat' || r.wallpaper !== null || r.customCss !== null || r.portal !== null || r.chatTheme !== null || (r.history && r.history.length > 0);
   const roomPayload = hasRoom
     ? {
       ...cloneRoomSnapshot(r),
@@ -616,11 +814,14 @@ function createRuntime(home, key) {
     return {
       dock,
       items,
+      ...(r.items !== undefined ? { itemsCustomized: true } : {}),
       shellAppId: r.shellAppId ?? null,
       defaultView: r.defaultView ?? 'chat',
       ...(r.wallpaper ? { wallpaper: r.wallpaper } : {}),
       ...(r.customCss ? { customCss: r.customCss } : {}),
-      canUndo: r.history.length > 0 || r.shellAppId !== null || r.wallpaper !== null || r.customCss !== null,
+      ...(r.portal ? { portal: { ...r.portal } } : {}),
+      ...(r.chatTheme ? { chatTheme: { ...r.chatTheme } } : {}),
+      canUndo: r.history.length > 0 || r.shellAppId !== null || r.wallpaper !== null || r.customCss !== null || r.portal !== null || r.chatTheme !== null,
     };
   };
   const getEntry = (id) => {
@@ -843,7 +1044,7 @@ function createRuntime(home, key) {
     });
   }
 
-  async function run({ action, companionId = 'segno', appId, pinned, tail, tabs, defaultTab, dock, items, shellAppId, defaultView, wallpaper, customCss, reset } = {}) {
+  async function run({ action, companionId = 'segno', appId, pinned, tail, tabs, defaultTab, dock, items, shellAppId, defaultView, wallpaper, customCss, portal, chatTheme, reset } = {}) {
     if (disposed) throw fail('Runtime disposed', 500, 'ERR_DISPOSED');
     if (!ACTIONS.has(action)) throw fail(`Unknown action "${action}"`, 400, 'ERR_INVALID_ACTION');
     ensureWatch();
@@ -852,8 +1053,8 @@ function createRuntime(home, key) {
       return { apps, room: resolveRoom(apps), ...resolveTabs(apps.length) };
     }
     if (action === 'set_room') {
-      if (dock === undefined && items === undefined && shellAppId === undefined && defaultView === undefined && wallpaper === undefined && customCss === undefined) {
-        throw fail('set_room requires at least one of "dock", "items", "shellAppId", "defaultView", "wallpaper", or "customCss"', 400, 'ERR_INVALID_ROOM');
+      if (dock === undefined && items === undefined && shellAppId === undefined && defaultView === undefined && wallpaper === undefined && customCss === undefined && portal === undefined && chatTheme === undefined) {
+        throw fail('set_room requires at least one of "dock", "items", "shellAppId", "defaultView", "wallpaper", "customCss", "portal", or "chatTheme"', 400, 'ERR_INVALID_ROOM');
       }
       const nextDock = dock === undefined ? state.room.dock : (dock === null ? undefined : normalizeRoomDock(dock));
       const nextItems = items === undefined ? state.room.items : (items === null ? undefined : normalizeRoomItems(items));
@@ -871,6 +1072,8 @@ function createRuntime(home, key) {
       }
       const nextWallpaper = wallpaper === undefined ? state.room.wallpaper : normalizeRoomWallpaper(wallpaper);
       const nextCustomCss = customCss === undefined ? state.room.customCss : normalizeRoomCustomCss(customCss);
+      const nextPortal = portal === undefined ? state.room.portal : normalizeRoomPortal(portal);
+      const nextChatTheme = chatTheme === undefined ? state.room.chatTheme : normalizeRoomChatTheme(chatTheme);
       const prevSnap = cloneRoomSnapshot(state.room);
       const nextSnap = cloneRoomSnapshot({
         dock: nextDock,
@@ -879,6 +1082,8 @@ function createRuntime(home, key) {
         defaultView: nextDefaultView,
         wallpaper: nextWallpaper,
         customCss: nextCustomCss,
+        portal: nextPortal,
+        chatTheme: nextChatTheme,
       });
       const nextHistory = state.room.history.map(cloneRoomSnapshot);
       if (JSON.stringify(prevSnap) !== JSON.stringify(nextSnap)) {
@@ -894,6 +1099,8 @@ function createRuntime(home, key) {
         defaultView: nextDefaultView,
         wallpaper: nextWallpaper,
         customCss: nextCustomCss,
+        portal: nextPortal,
+        chatTheme: nextChatTheme,
         history: nextHistory,
       };
       writeState(home, { ...state, room: nextRoom });
@@ -906,8 +1113,8 @@ function createRuntime(home, key) {
       }
       let nextRoom = state.room;
       if (reset === true) {
-        if (state.room.shellAppId !== null || state.room.wallpaper !== null || state.room.customCss !== null) {
-          nextRoom = { ...state.room, shellAppId: null, wallpaper: null, customCss: null };
+        if (state.room.shellAppId !== null || state.room.wallpaper !== null || state.room.customCss !== null || state.room.portal !== null || state.room.chatTheme !== null) {
+          nextRoom = { ...state.room, shellAppId: null, wallpaper: null, customCss: null, portal: null, chatTheme: null };
           writeState(home, { ...state, room: nextRoom });
           state.room = nextRoom;
         }
@@ -920,12 +1127,14 @@ function createRuntime(home, key) {
           defaultView: restored.defaultView,
           wallpaper: restored.wallpaper ?? null,
           customCss: restored.customCss ?? null,
+          portal: restored.portal ?? null,
+          chatTheme: restored.chatTheme ?? null,
           history: state.room.history.slice(0, -1),
         };
         writeState(home, { ...state, room: nextRoom });
         state.room = nextRoom;
-      } else if (state.room.shellAppId !== null || state.room.wallpaper !== null || state.room.customCss !== null) {
-        nextRoom = { ...state.room, shellAppId: null, wallpaper: null, customCss: null };
+      } else if (state.room.shellAppId !== null || state.room.wallpaper !== null || state.room.customCss !== null || state.room.portal !== null || state.room.chatTheme !== null) {
+        nextRoom = { ...state.room, shellAppId: null, wallpaper: null, customCss: null, portal: null, chatTheme: null };
         writeState(home, { ...state, room: nextRoom });
         state.room = nextRoom;
       }
@@ -1022,6 +1231,8 @@ function createRuntime(home, key) {
       defaultView: prunedRoom.defaultView,
       wallpaper: prunedRoom.wallpaper ?? null,
       customCss: prunedRoom.customCss ?? null,
+      portal: prunedRoom.portal ?? null,
+      chatTheme: prunedRoom.chatTheme ?? null,
       history: state.room.history.map((snap) => pruneAppFromSnapshot(snap, appId)),
     };
     writeState(home, state);

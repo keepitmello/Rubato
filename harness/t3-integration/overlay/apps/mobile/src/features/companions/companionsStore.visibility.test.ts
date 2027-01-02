@@ -2,14 +2,14 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import { useCompanions } from "./companionsStore";
+import { entryTitle, useCompanions } from "./companionsStore";
+import { renameCompanion } from "./companionNames";
 
 const { catalog, hosts } = vi.hoisted(() => ({ hosts: { ids: ["mac"] }, catalog: vi.fn(async (_env: string, _route: string, _action: string, _body: Record<string, unknown>): Promise<unknown> => ({ companions: [] })) }));
-vi.mock("react-native", () => ({ AppState: {
+vi.mock("react-native", () => ({ Platform: { OS: "ios" }, Settings: { get: () => ["en-US"] }, AppState: {
   currentState: "active", addEventListener: () => ({ remove() {} }),
 } }));
 vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
-vi.mock("./copy", () => ({ copy: {} }));
 vi.mock("../../../modules/rubato-call", () => ({ RubatoCall: null }));
 vi.mock("./callStore", () => ({ callApi: { companions: async () => [] } }));
 vi.mock("./rubatoHttp", () => ({ postRubato: catalog }));
@@ -20,6 +20,24 @@ function List({ visible }: { visible: boolean }) {
   useCompanions(visible);
   return null;
 }
+
+it("localizes only the default Segno name, using the app locale even before a Mac answers", () => {
+  for (const original of [null, "segno", "Segno", "세뇨"]) {
+    expect(entryTitle("segno", original, "ko-KR")).toBe("세뇨");
+    expect(entryTitle("segno", original, "en-US")).toBe("Segno");
+  }
+  expect(entryTitle("other", "Segno", "ko")).toBe("Segno");
+  expect(entryTitle("segno", "Muse", "ko")).toBe("Muse");
+  try {
+    renameCompanion("segno", "Segno");
+    expect(entryTitle("segno", "Segno", "ko")).toBe("Segno");
+    renameCompanion("segno", "소리");
+    expect(entryTitle("segno", "Segno", "en")).toBe("소리");
+  } finally {
+    renameCompanion("segno", "");
+  }
+  expect(entryTitle("segno", "Segno", "ko")).toBe("세뇨");
+});
 
 it("a covered list stops polling; fast pops reuse fresh data and a later pop refreshes once", async () => {
   vi.useFakeTimers();

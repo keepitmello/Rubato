@@ -15,6 +15,7 @@ export function BubbleFiles(props: {
   readonly files: string;
   readonly body: { readonly fontSize: number; readonly lineHeight: number };
   readonly mine: boolean;
+  readonly ink: string;
   readonly media: RoomMedia;
 }) {
   return (
@@ -24,7 +25,7 @@ export function BubbleFiles(props: {
           {file.embed ? (
             props.media.renderImage({ href: file.path, alt: file.name || null, title: null })
           ) : (
-            <BubbleMarkdown contentWidth={props.contentWidth} markdown={`[${file.name}](<${file.path}>)`} body={props.body} mine={props.mine} media={props.media} />
+            <BubbleMarkdown contentWidth={props.contentWidth} markdown={`[${file.name}](<${file.path}>)`} body={props.body} mine={props.mine} ink={props.ink} media={props.media} />
           )}
         </Fragment>
       ))}

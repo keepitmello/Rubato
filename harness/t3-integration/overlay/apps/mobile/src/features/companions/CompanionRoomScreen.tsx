@@ -11,8 +11,9 @@ import { CommonActions, useIsFocused, useNavigation, useRoute, type RouteProp, t
 import { MenuView } from "@react-native-menu/menu";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { BlurView } from "expo-blur";
+import { Image } from "expo-image";
 import IconSearch from "@tabler/icons-react-native/IconSearch";
-import IconPhone from "@tabler/icons-react-native/IconPhone";
+import IconPhoneFilled from "@tabler/icons-react-native/IconPhoneFilled";
 import * as Haptics from "expo-haptics";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { ActivityIndicator, Alert, BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
@@ -57,8 +58,8 @@ import { roomTaskHeadline, roomTaskStatus, type RoomTask } from "@t3tools/shared
 import { RoomLaunchCard, useOpenRoomLead } from "./RoomLaunchCard";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
 import { RoomReadReceipt, useDeliveryCopy, useRoomSources } from "./roomDelivery";
-import { appLaunchId, type CompanionApp, type CompanionAppOpenParams } from "@t3tools/shared/rubatoCompanionApps";
-import { AppLaunchCard, RoomAppsGrid, RoomAppViewer, useAppsCopy, useRoomApps } from "./RoomApps";
+import { appLaunchId, type CompanionApp, type CompanionAppOpenParams, type CompanionChatTheme, type CompanionRoomPortal } from "@t3tools/shared/rubatoCompanionApps";
+import { AppLaunchCard, resolveMobileAssetUrl, RoomAppsGrid, RoomAppViewer, useAppsCopy, useRoomApps } from "./RoomApps";
 import { openSessionActivity } from "./sessionActivityNavigation";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { buildThreadFeed, createThreadFeedCache } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -93,10 +94,11 @@ import "../rubato-cache/coldCacheGuard";
 import { RubatoContextRingButton, useRubatoContextRingIcon } from "../rubato-cache/RubatoContextRingButton";
 import { BubbleAttachments } from "./BubbleAttachments";
 import { BubbleFiles } from "./BubbleFiles";
-import { BubbleMarkdown } from "./BubbleMarkdown";
+import { BubbleCopy, BubbleMarkdown, BubblePlainText, BubbleTap } from "./BubbleMarkdown";
 import { CallCard } from "./CallCard";
 import { callActions, callApi, useCallVersion, useOnCall, type CallRecord } from "./callStore";
 import { CompanionAvatar } from "./CompanionAvatar";
+import { companionDisplayName } from "./companionNames";
 import { forgetCompanionArt, useCompanion, type CompanionEntry } from "./companionsStore";
 import { RoomFind, RoomRail, useRoomFindColors } from "./RoomTimeline";
 import { FIND_HEIGHT, matchingBubbles, matchPieces, messageIdOf } from "./roomTimelineModel";
@@ -110,7 +112,7 @@ import { ProposalCard, ProposalReview } from "./ProposalCard";
 import type { Proposal } from "./proposalModel";
 import { isClosedProposal, isRevisedProposal, isStaleProposal, proposalActions } from "./proposalsStore";
 import { requestRoomComposer, roomPromptText, takeRoomRequest, useRoomRequest } from "./roomRequests";
-import { SENT_FOREGROUND, sentBubbleColor } from "./roomColors";
+import { roomBubbleColors, SENT_FOREGROUND, sentBubbleColor, type BubbleColors } from "./roomColors";
 import {
   BUBBLE_LINE_RATIO,
   BUBBLE_PADDING_X,
@@ -123,8 +125,11 @@ import {
   GAP_IN_GROUP,
   HEADER_AVATAR,
   HEADER_BUTTON,
+  PORTAL_LINE_HEIGHT,
   ROW_TIME_SIZE,
+  roomArtwork,
   roomLayout,
+  roomPortalContent,
   timeRevealOffset,
   timeRevealWidth,
   ROOM_SIDE,
@@ -154,13 +159,12 @@ export type CompanionRoomParams = {
 
 const LOCALE = phoneLocale();
 const RoomMeasures = createContext<ReturnType<typeof roomLayout> & { revealWidth: number } | null>(null);
+const ChatWallpaper = createContext<ReturnType<typeof roomArtwork> | null>(null);
 const rowTimeStyle = { fontSize: ROW_TIME_SIZE, lineHeight: 15, includeFontPadding: false };
 const timeFormat = new Intl.DateTimeFormat(LOCALE, { hour: "numeric", minute: "2-digit" });
 // Measure both day periods with tabular digits in the same font as the visible timestamps.
 const timeSample = [11, 23].map(hour => timeFormat.format(new Date(2026, 0, 1, hour, 58))).join("\n");
 
-/** The two bubble colors and the words on the companion's. */
-type BubbleColors = { readonly sent: string; readonly received: string; readonly receivedText: string };
 type BodyText = { readonly fontSize: number; readonly lineHeight: number };
 
 /** A companion's calls for its room, fetched again when a call this phone saw ends, and every so often. */
@@ -220,6 +224,65 @@ function RoomDock({ children }: React.PropsWithChildren) {
   );
 }
 
+function RoomArtwork({ artwork, baseUrl, opacity }: {
+  readonly artwork: ReturnType<typeof roomArtwork>;
+  readonly baseUrl: string | null | undefined;
+  readonly opacity: number;
+}) {
+  const { backgroundUrl, backgroundColor, backgroundImage } = artwork;
+  const uri = resolveMobileAssetUrl(baseUrl, backgroundUrl);
+  if (!uri && !backgroundColor && !backgroundImage) return null;
+  return (
+    <View pointerEvents="none" style={{ ...StyleSheet.absoluteFill, opacity, backgroundColor, backgroundImage }}>
+      {uri && <Image source={{ uri }} contentFit="cover" style={{ width: "100%", height: "100%" }} />}
+    </View>
+  );
+}
+
+function RoomPortal({ portal, baseUrl, title, onRoom }: {
+  readonly portal: CompanionRoomPortal | null | undefined;
+  readonly baseUrl: string | null;
+  readonly title: string;
+  readonly onRoom: () => void;
+}) {
+  const { portalTop, portalHeight, portalWidth } = useContext(RoomMeasures)!;
+  const theme = useUniwindTheme();
+  const words = copyFor(useLocale());
+  const content = roomPortalContent(portal, words.roomTitle.replace("{name}", () => title));
+  const icon = resolveMobileAssetUrl(baseUrl, content.iconUrl);
+  const [failedIcon, setFailedIcon] = useState<string>();
+  const compact = portalWidth < 120;
+  const iconSize = compact ? 20 : 22;
+  const customBackground = content.backgroundUrl || content.backgroundColor || content.backgroundImage;
+  const tint = customBackground ? theme["--color-foreground"] : theme["--color-primary-text"];
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={content.title} onPress={onRoom}
+      className="absolute active:opacity-60" style={{ top: portalTop, right: ROOM_SIDE }}>
+      <GlassSurface chrome="none" style={{
+        minHeight: portalHeight, minWidth: Math.min(128, portalWidth), maxWidth: portalWidth, borderRadius: portalHeight / 2,
+        flexDirection: "row", alignItems: "center", justifyContent: "center",
+        gap: compact ? 4 : 6, paddingHorizontal: compact ? 7 : 10, overflow: "hidden",
+      }}>
+        <RoomArtwork artwork={content} baseUrl={baseUrl} opacity={0.3} />
+        <View style={{ width: iconSize, height: iconSize }}>
+          {icon && icon !== failedIcon ? (
+            <Image source={{ uri: icon }} style={{ width: iconSize, height: iconSize, borderRadius: 6 }}
+              contentFit="cover" onError={() => setFailedIcon(icon)} />
+          ) : content.iconPath ? (
+            <Svg width={iconSize} height={iconSize} viewBox="0 0 24 24" accessible={false}>
+              <Path d={content.iconPath} stroke={tint} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+            </Svg>
+          ) : <SymbolView name="house" size={iconSize} weight="semibold" tintColor={tint} />}
+        </View>
+        <Text numberOfLines={2} className="font-t3-bold text-foreground text-center"
+          style={{ flexShrink: 1, fontSize: compact ? 15 : 16, lineHeight: PORTAL_LINE_HEIGHT, includeFontPadding: false }}>
+          {content.title}
+        </Text>
+      </GlassSurface>
+    </Pressable>
+  );
+}
+
 /**
  * The face with its name in a glass pill under it, over the stack's own transparent bar: the bar
  * keeps iOS's glass back button, the call button and the swipe back (hiding the bar turns UIKit's
@@ -230,31 +293,21 @@ function RoomDock({ children }: React.PropsWithChildren) {
 function RoomHeader(props: {
   readonly companion: CompanionEntry | null;
   readonly title: string;
-  readonly onRoom: () => void;
   readonly onProfile: () => void;
   /** What hangs under the header (a first conversation's chips): the soft edge reaches past it. */
   readonly below: number;
 }) {
-  const t = useAppsCopy();
-  const { headerTop, headerBottom, nameHeight, nameWidth, compactHeader } = useContext(RoomMeasures)!;
+  const { avatarTop, headerBottom, nameHeight, nameWidth } = useContext(RoomMeasures)!;
+  const wallpaper = useContext(ChatWallpaper);
   const named = props.companion === null || props.companion.macTitle !== null;
   // Centre the 44 pt press target around the measured pill, without moving its glass.
   const nameOffset = -3 - Math.max(0, (HEADER_BUTTON - nameHeight) / 2);
   return (
     <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, top: 0, height: headerBottom + props.below + 24 }}>
-      <TopEdge height={headerBottom + props.below} />
-      {compactHeader && (
-        <Pressable
-          accessibilityRole="button" accessibilityLabel={t("enter")} onPress={props.onRoom}
-          className="absolute items-center justify-center active:opacity-60"
-          style={{ top: headerTop + 52, left: ROOM_SIDE, width: HEADER_BUTTON, height: HEADER_BUTTON }}
-        >
-          <GlassSurface chrome="none" className="size-11 items-center justify-center">
-            <SymbolView name="square.grid.2x2" size={20} tintColorClassName="accent-foreground" />
-          </GlassSurface>
-        </Pressable>
-      )}
-      <View pointerEvents="box-none" accessibilityRole="header" accessibilityLabel={props.title} style={{ position: "absolute", left: 0, right: 0, top: Math.max(0, headerTop - (Platform.OS === "ios" ? 1.5 : 0)), alignItems: "center" }}>
+      {/* A blur ending at the toolbar puts a hard seam across a photo. Fade the wallpaper instead. */}
+      {wallpaper ? <EdgeFade edge="top" height={headerBottom + props.below + 24} solid={0.64} /> :
+        <TopEdge height={headerBottom + props.below} />}
+      <View pointerEvents="box-none" accessibilityRole="header" accessibilityLabel={props.title} style={{ position: "absolute", left: 0, right: 0, top: Math.max(0, avatarTop - (Platform.OS === "ios" ? 1.5 : 0)), alignItems: "center" }}>
         <CompanionAvatar companionId={props.companion?.id} art={props.companion?.art ?? null} title={named ? props.title : "?"} size={HEADER_AVATAR} />
         <Pressable
           accessibilityRole="button"
@@ -270,7 +323,9 @@ function RoomHeader(props: {
           <Text numberOfLines={1} className="font-t3-bold text-foreground" style={{ fontSize: 17, lineHeight: 21, includeFontPadding: false, maxWidth: nameWidth }}>
             {props.title}
           </Text>
-          <SymbolView name="chevron.right" size={10} weight="bold" tintColorClassName="accent-icon-muted" />
+          <View style={{ width: 10, height: 10 }}>
+            <SymbolView name="chevron.right" size={10} weight="bold" tintColorClassName="accent-icon-muted" />
+          </View>
         </GlassSurface>
         </Pressable>
       </View>
@@ -280,12 +335,14 @@ function RoomHeader(props: {
 
 /** A time line: the day in bold, then the time, as Messages writes it. */
 function TimeLine(props: { readonly at: number }) {
+  const wallpaper = useContext(ChatWallpaper);
   // Today and yesterday as of when the line came into view.
   const [now] = useState(() => Date.now());
   const { day, time } = separatorParts(props.at, now, LOCALE);
   return (
-    <Text className="text-center text-foreground-muted tabular-nums" style={{ fontSize: 12, lineHeight: 16, includeFontPadding: false, marginTop: 14 }}>
-      <Text className="font-t3-bold text-foreground-muted">{day}</Text> {time.replace(/\s/g, "\u00a0")}
+    <Text className={wallpaper ? "self-center rounded-full bg-screen/75 px-2 py-0.5 text-center text-foreground tabular-nums" : "text-center text-foreground-muted tabular-nums"}
+      style={{ fontSize: 12, lineHeight: 16, includeFontPadding: false, marginTop: 14 }}>
+      <Text className={wallpaper ? "font-t3-bold text-foreground" : "font-t3-bold text-foreground-muted"}>{day}</Text> {time.replace(/\s/g, "\u00a0")}
     </Text>
   );
 }
@@ -318,6 +375,8 @@ const roomItemKey = (item: RoomItem) => item.id;
 
 const RoomRow = memo(function RoomRow(props: {
   readonly item: RoomItem;
+  readonly active: boolean;
+  readonly selectBubble: (id: string | null) => void;
   readonly onPresent: (key: string) => void;
   readonly apps: readonly CompanionApp[];
   readonly appsLoaded: boolean;
@@ -394,7 +453,7 @@ const RoomRow = memo(function RoomRow(props: {
           busy={props.busyProposal !== null}
           onApply={() => props.onProposal?.(item.proposal, "apply")}
           onMore={() => props.onProposal?.(item.proposal, "more")}
-          name={props.companion?.title}
+          name={props.title}
           onDecline={(reason) => props.onProposal?.(item.proposal, "decline", reason)}
         />
         <RowTime at={item.at} />
@@ -408,31 +467,36 @@ const RoomRow = memo(function RoomRow(props: {
       </Animated.View>
     );
   // The row also owns changing span, edit and proposal controls. They don't change the bubble.
+  const active = props.active && !!item.text && !item.streaming;
   const bubble = <RoomRowId value={item.id}><Bubble item={item} environmentId={props.environmentId} body={props.body}
+    active={active} selectBubble={props.selectBubble}
     colors={props.colors} media={props.media} fresh={props.fresh} /></RoomRowId>;
   const dimmed = props.dropped ? <View style={{ opacity: 0.35 }}>{bubble}</View> : bubble;
   const mine = item.side === "me";
   return (
     <Animated.View style={[{ marginTop: item.groupStart ? GAP_BEFORE_GROUP : GAP_IN_GROUP }, slide]}>
       {spanLine}
-      {/* The person's own sent words: a long press offers to edit (rewinding to here) or copy them. */}
-      {mine && item.pending === null ? (
-        // The menu hugs the bubble, so iOS lifts just the bubble.
-        <SentMessageMenu
-          threadKey={props.threadKey}
-          environmentId={props.environmentId as EnvironmentId}
-          message={{ id: item.id as MessageId, text: item.text, attachments: item.attachments }}
-          companion
-          editable
-          labels={ROOM_EDIT_LABELS}
-          style={{ alignSelf: "flex-end" }}
-        >
-          {dimmed}
-        </SentMessageMenu>
-      ) : (
-        dimmed
-      )}
-      {item.part === 0 ? <RowTime at={item.at} /> : null}
+      {/* Once tapped, a hold must reach the text instead of the sent-message menu. */}
+      <View>
+        {mine && item.pending === null && !active ? (
+          // The menu hugs the bubble, so iOS lifts just the bubble.
+          <SentMessageMenu
+            threadKey={props.threadKey}
+            environmentId={props.environmentId as EnvironmentId}
+            message={{ id: item.id as MessageId, text: item.text, attachments: item.attachments }}
+            companion
+            editable
+            labels={ROOM_EDIT_LABELS}
+            style={{ alignSelf: "flex-end" }}
+          >
+            {dimmed}
+          </SentMessageMenu>
+        ) : (
+          dimmed
+        )}
+        {item.part === 0 ? <RowTime at={item.at} /> : null}
+      </View>
+      {active ? <BubbleCopy mine={mine} text={item.text} /> : null}
     </Animated.View>
   );
 });
@@ -440,9 +504,10 @@ const RoomRow = memo(function RoomRow(props: {
 /** A message's time, just past the room's right edge: the drag to the left brings it in. */
 function RowTime(props: { readonly at: number }) {
   const { revealWidth } = useContext(RoomMeasures)!;
+  const wallpaper = useContext(ChatWallpaper);
   return (
     <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, right: -timeRevealOffset(revealWidth), width: revealWidth - ROOM_SIDE, justifyContent: "center" }}>
-      <Text className="text-right text-foreground-muted tabular-nums" style={rowTimeStyle} numberOfLines={1}>
+      <Text className={wallpaper ? "text-right text-foreground tabular-nums" : "text-right text-foreground-muted tabular-nums"} style={rowTimeStyle} numberOfLines={1}>
         {timeFormat.format(props.at)}
       </Text>
     </View>
@@ -451,6 +516,8 @@ function RowTime(props: { readonly at: number }) {
 
 const Bubble = memo(function Bubble(props: {
   readonly item: Extract<RoomItem, { kind: "bubble" }>;
+  readonly active: boolean;
+  readonly selectBubble: (id: string | null) => void;
   readonly environmentId: string;
   readonly body: BodyText;
   readonly colors: BubbleColors;
@@ -476,6 +543,7 @@ const Bubble = memo(function Bubble(props: {
   const contentWidth = width - 2 * BUBBLE_PADDING_X;
   const fade = usePendingFade(item.pending !== null);
   const color = mine ? props.colors.sent : props.colors.received;
+  const ink = mine ? props.colors.sentText : props.colors.receivedText;
   return (
     <Animated.View
       entering={props.fresh ? (mine ? sentEntering : receivedEntering) : undefined}
@@ -491,7 +559,10 @@ const Bubble = memo(function Bubble(props: {
       ]}
     >
       {item.groupEnd ? <BubbleTail mine={mine} color={color} /> : null}
-      <View
+      <BubbleTap
+        id={item.id}
+        active={props.active}
+        select={item.text && !item.streaming ? props.selectBubble : null}
         style={{
           gap: 8,
           backgroundColor: color,
@@ -518,24 +589,22 @@ const Bubble = memo(function Bubble(props: {
           </View>
         ) : null}
         {item.text && (!mine || sentAlert) && !inline ? (
-          <BubbleMarkdown mine={mine} contentWidth={contentWidth} markdown={item.text} body={props.body} media={props.media} />
+          <BubbleMarkdown mine={mine} ink={ink} contentWidth={contentWidth} markdown={item.text} body={props.body} media={props.media} />
         ) : item.text || (item.streaming && item.attachments.length === 0) ? (
-          <Text
-            selectable={!mine}
-            style={[
-              props.body,
-              { includeFontPadding: false, color: mine ? SENT_FOREGROUND : props.colors.receivedText },
-              item.voiced ? VOICE_UNDERLINE : null,
-            ]}
+          <BubblePlainText
+            text={item.text}
+            active={props.active}
+            style={{ ...props.body, includeFontPadding: false, color: ink,
+              ...(item.voiced ? VOICE_UNDERLINE : {}) }}
           >
             {inline ? pieces.map((part, index) => index % 2 === 0 ? part : (
               <Text key={index} style={{ backgroundColor: current ? hits.colors.selected : hits.colors.fill,
                 color: current ? hits.colors.selectedInk : hits.colors.ink }}>{part}</Text>
             )) : item.text || "…"}
-          </Text>
+          </BubblePlainText>
         ) : null}
-        {item.files ? <BubbleFiles contentWidth={contentWidth} files={item.files} body={props.body} mine={mine} media={props.media} /> : null}
-      </View>
+        {item.files ? <BubbleFiles contentWidth={contentWidth} files={item.files} body={props.body} mine={mine} ink={ink} media={props.media} /> : null}
+      </BubbleTap>
     </Animated.View>
   );
 });
@@ -875,6 +944,8 @@ function renderRoomScrollView(props: ComponentProps<typeof ScrollView>) {
 /** The room once its thread is known: route params carry environmentId and threadId. */
 function RoomBody(props: {
   readonly companion: CompanionEntry | null;
+  readonly chatTheme: CompanionChatTheme | null | undefined;
+  readonly title: string;
   readonly companionId: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -929,11 +1000,12 @@ function RoomBody(props: {
   });
   const supportsFiles = Boolean(selectedEnvironmentRuntime?.serverConfig?.environment.capabilities.fileAttachments);
   const [composerHeight, setComposerHeight] = useState(80);
-  const title = props.companion?.title ?? props.companionId;
+  const { title } = props;
   const focused = useIsFocused();
   const active = useAppActive();
   const visible = focused && active;
   const [selectedSpan, setSelectedSpan] = useState<{ readonly place: RoomSpanPlace; readonly summary: RoomSpanSummary | null } | null>(null);
+  const [activeBubble, selectBubble] = useState<string | null>(null);
   const { tasks, cards, reading, chosen, progressOpen, setProgressOpen, selected, setPresentKey,
     polling, proposals, waking, review, setReviewId } = useRoomSources(
     props.environmentId, props.companionId, visible, previewOpen || selectedSpan !== null || props.appsCovered,
@@ -1115,10 +1187,12 @@ function RoomBody(props: {
   );
   const theme = useUniwindTheme();
   const accent = theme["--color-primary"];
-  const colors = useMemo<BubbleColors>(
-    () => ({ sent: sentBubbleColor(String(accent)), received: theme["--color-grouped-card"], receivedText: theme["--color-foreground"] }),
-    [accent, theme],
-  );
+  const sendColor = useMemo(() => sentBubbleColor(String(accent)), [accent]);
+  const colors = useMemo(() => roomBubbleColors({
+    sent: sendColor, sentText: SENT_FOREGROUND,
+    received: theme["--color-grouped-card"], receivedText: theme["--color-foreground"],
+  }, props.chatTheme), [sendColor, theme, props.chatTheme]);
+  const wallpaper = useContext(ChatWallpaper);
   const [viewport] = useState(roomVisibility);
   const onViewable = useCallback((info: Parameters<typeof timeline.onViewableItemsChanged>[0]) => {
     viewport.update(new Set(info.viewableItems.map(token => token.item.id)));
@@ -1141,6 +1215,7 @@ function RoomBody(props: {
   });
   const wasAway = useRef(false);
   const collapse = useCallback(() => {
+    selectBubble(null);
     wasAway.current = false;
     historyScroll.resetScroll();
     timeline.latest();
@@ -1202,6 +1277,8 @@ function RoomBody(props: {
       return (
         <RoomRow
           onPresent={present}
+          active={activeBubble === item.id}
+          selectBubble={selectBubble}
           apps={props.apps}
           appsLoaded={props.appsLoaded}
           appsFailed={props.appsFailed}
@@ -1227,10 +1304,10 @@ function RoomBody(props: {
         />
       );
     },
-    [present, props.apps, props.appsLoaded, props.appsFailed, props.appsBaseUrl, props.onRetryApps, props.onOpenApp, body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
+    [present, activeBubble, props.apps, props.appsLoaded, props.appsFailed, props.appsBaseUrl, props.onRetryApps, props.onOpenApp, body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
   );
   return (
-    <>
+    <View style={{ flex: 1 }} onTouchStart={() => selectBubble(null)}>
       <RoomReadReceipt
         environmentId={props.environmentId}
         companionId={props.companionId}
@@ -1241,6 +1318,7 @@ function RoomBody(props: {
       />
       <GestureDetector gesture={timeDrag}>
         <View style={{ flex: 1 }}>
+          {wallpaper && <RoomArtwork artwork={wallpaper} baseUrl={props.appsBaseUrl} opacity={0.46} />}
           <RoomViewport value={viewport}><RoomHits value={hits}>
           <TableParentPanContext value={timeDrag}>
           {/* Inverted: the header component sits at the bottom, the footer at the top. */}
@@ -1256,7 +1334,7 @@ function RoomBody(props: {
             onEndReachedThreshold={0.5}
             onContentSizeChange={historyScroll.onContentSizeChange}
             onTouchStart={() => dismissIndex.current?.()}
-            onScrollBeginDrag={() => { dismissIndex.current?.(); timeline.startScroll(); historyScroll.onScrollBeginDrag(); }}
+            onScrollBeginDrag={() => { selectBubble(null); dismissIndex.current?.(); timeline.startScroll(); historyScroll.onScrollBeginDrag(); }}
             onViewableItemsChanged={onViewable}
             onScrollToIndexFailed={retryJump}
             scrollEventThrottle={32}
@@ -1335,7 +1413,7 @@ function RoomBody(props: {
         ownerKey={composer.composerDraftKey ?? null}
         title={title}
         body={body}
-        sendColor={colors.sent}
+        sendColor={sendColor}
         onHeight={setComposerHeight}
         threadKey={threadKey}
         focusRequest={focusRequest}
@@ -1343,7 +1421,7 @@ function RoomBody(props: {
       />
       {modals}
       {proposalReviewOpen ? (
-        <ProposalReview key={review.id} proposal={review} name={props.companion?.title} busy={busyProposal !== null}
+        <ProposalReview key={review.id} proposal={review} name={title} busy={busyProposal !== null}
           initialDraft={initialDraft} onDraft={draft => drafts.current.set(review.id, draft)}
           onClose={() => setReviewId(null)} onDecide={decision => onProposal(review, decision)}
           onAskAgain={() => onProposal(review, "again")} />
@@ -1357,7 +1435,7 @@ function RoomBody(props: {
         selected={selectedSpan}
         onClose={closeSpan}
       />
-    </>
+    </View>
   );
 }
 
@@ -1384,7 +1462,6 @@ type RoomActions = {
   readonly gutter: number;
   readonly environmentId: string | undefined;
   readonly threadId: string | undefined;
-  readonly onRoom: () => void;
   readonly onWork: () => void;
   readonly onSearch: () => void;
   readonly onCall: () => void;
@@ -1392,56 +1469,47 @@ type RoomActions = {
 };
 
 // Android hides the native stack bar. Its placed Toolbar is a no-op.
-function AndroidRoomActions({ environmentId, threadId, onRoom, onWork, onSearch, onCall, callLabel }: RoomActions) {
+function AndroidRoomActions({ environmentId, threadId, onWork, onSearch, onCall, callLabel }: RoomActions) {
   const gt = useGT();
-  const t = useAppsCopy();
   const navigation = useNavigation();
   const theme = useUniwindTheme();
   const sidebar = useSidebarToggle();
   const leading = navigation.canGoBack() ? null : sidebar;
-  const { headerTop, compactHeader } = useContext(RoomMeasures)!;
+  const { actionsTop } = useContext(RoomMeasures)!;
   const button = { width: HEADER_BUTTON, height: HEADER_BUTTON };
   return (
     <View pointerEvents="box-none" className="absolute flex-row justify-between"
-      style={{ top: headerTop + 6, left: ROOM_SIDE, right: ROOM_SIDE }}>
+      style={{ top: actionsTop, left: ROOM_SIDE, right: ROOM_SIDE }}>
       <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2, flexDirection: "row" }}>
         <Pressable style={button} className="items-center justify-center active:opacity-60"
           accessibilityRole="button" accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
           onPress={leading?.onPress ?? (() => navigation.goBack())}>
           <SymbolView name={leading?.icon ?? "chevron.left"} size={24} tintColorClassName="accent-foreground" />
         </Pressable>
-        {!compactHeader && (
-          <Pressable style={button} className="items-center justify-center active:opacity-60"
-            accessibilityRole="button" accessibilityLabel={t("enter")} onPress={onRoom}>
-            <SymbolView name="square.grid.2x2" size={20} tintColorClassName="accent-foreground" />
-          </Pressable>
-        )}
+      </GlassSurface>
+      <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2, flexDirection: "row" }}>
+        {environmentId && threadId ? <Pressable style={button} className="items-center justify-center active:opacity-60"
+          accessibilityRole="button" accessibilityLabel={copy.searchRoom} onPress={onSearch}>
+          <IconSearch size={21} color={theme["--color-foreground"]} />
+        </Pressable> : null}
+        <Pressable style={button} className="items-center justify-center active:opacity-60"
+          accessibilityRole="button" accessibilityLabel={callLabel} onPress={onCall}>
+          <IconPhoneFilled size={21} color={theme["--color-foreground"]} />
+        </Pressable>
         {environmentId && threadId ? (
           <RubatoContextRingButton size={HEADER_BUTTON} environmentId={environmentId} threadId={threadId}
             accessibilityLabel={gt`Work`} onPress={onWork} />
         ) : null}
       </GlassSurface>
-      <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2, flexDirection: "row" }}>
-        <Pressable style={button} className="items-center justify-center active:opacity-60"
-          accessibilityRole="button" accessibilityLabel={callLabel} onPress={onCall}>
-          <IconPhone size={21} color={theme["--color-foreground"]} />
-        </Pressable>
-        {environmentId && threadId ? <Pressable style={button} className="items-center justify-center active:opacity-60"
-          accessibilityRole="button" accessibilityLabel={copy.searchRoom} onPress={onSearch}>
-          <IconSearch size={21} color={theme["--color-foreground"]} />
-        </Pressable> : null}
-      </GlassSurface>
     </View>
   );
 }
 
-function IosRoomActions({ environmentId, threadId, onRoom, onWork, onSearch, onCall, callLabel, gutter }: RoomActions) {
+function IosRoomActions({ environmentId, threadId, onWork, onSearch, onCall, callLabel, gutter }: RoomActions) {
   const gt = useGT();
-  const t = useAppsCopy();
   const navigation = useNavigation();
   const sidebar = useSidebarToggle();
   const leading = navigation.canGoBack() ? null : sidebar;
-  const { compactHeader } = useContext(RoomMeasures)!;
   const ring = useRubatoContextRingIcon({ environmentId, threadId, accessibilityLabel: gt`Work` });
   return (
     <>
@@ -1451,18 +1519,15 @@ function IosRoomActions({ environmentId, threadId, onRoom, onWork, onSearch, onC
           <Toolbar.Button icon={leading?.icon ?? "chevron.left"} accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
             onPress={leading?.onPress ?? (() => navigation.goBack())} />
         ) : null}
-        {compactHeader ? (
-          environmentId && threadId ? <Toolbar.Button icon={ring.icon} accessibilityLabel={ring.accessibilityLabel} onPress={onWork} /> : null
-        ) : <Toolbar.Button accessibilityLabel={t("enter")} icon="square.grid.2x2" onPress={onRoom} />}
       </Toolbar>
       <Toolbar placement="right">
         {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
-        {environmentId && threadId ? <Toolbar.Button accessibilityLabel={copy.searchRoom} icon="magnifyingglass" onPress={onSearch} /> : null}
-        <Toolbar.Button accessibilityLabel={callLabel} icon="phone.fill" onPress={onCall} />
-        {/* UIKit lays out right-bar items from the outside in. */}
-        {!compactHeader && environmentId && threadId ? (
+        {/* The V5 stack forwards the first trailing item to UIKit's rightmost position. */}
+        {environmentId && threadId ? (
           <Toolbar.Button icon={ring.icon} accessibilityLabel={ring.accessibilityLabel} onPress={onWork} />
         ) : null}
+        <Toolbar.Button accessibilityLabel={callLabel} icon="phone.fill" onPress={onCall} />
+        {environmentId && threadId ? <Toolbar.Button accessibilityLabel={copy.searchRoom} icon="magnifyingglass" onPress={onSearch} /> : null}
       </Toolbar>
     </>
   );
@@ -1576,7 +1641,7 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
       threadId: companion.threadId,
     } as never);
   }, [companion?.threadId, companion?.environmentId, threadId, environmentId, navigation]);
-  const title = companion?.title ?? companionId;
+  const title = companionDisplayName(companionId, companion?.title, useLocale());
   const openProfile = useCallback(() => {
     const env = companion?.environmentId ?? environmentId;
     if (!env) return;
@@ -1600,6 +1665,11 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
     setOpenAppId(null);
   }, [roomKey]);
   const { layout } = miniApps;
+  const chatTheme = layout?.chatTheme;
+  const wallpaper = useMemo(() => {
+    const art = roomArtwork(chatTheme?.wallpaper, chatTheme?.wallpaperUrl);
+    return art.backgroundUrl || art.backgroundImage || art.backgroundColor ? art : null;
+  }, [chatTheme?.wallpaper, chatTheme?.wallpaperUrl]);
   useEffect(() => {
     if (layout) setView((prev) => prev ?? layout.defaultView === "room");
   }, [layout]);
@@ -1689,7 +1759,7 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
       .change("undo_shell", { reset })
       .catch(() => Alert.alert(appsCopy("updateFailed")));
   return (
-    <RoomFrame>
+    <ChatWallpaper value={wallpaper}><RoomFrame>
       <NativeStackScreenOptions options={options} optionsVersion={[options.title, inRoom, gutter]} />
       {environmentId && threadId ? (
         inRoom ? (
@@ -1722,6 +1792,8 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
           <RoomBody
             key={`${environmentId}:${threadId}`}
             companion={companion}
+            chatTheme={chatTheme}
+            title={title}
             companionId={companionId}
             environmentId={environmentId as EnvironmentId}
             threadId={threadId as ThreadId}
@@ -1755,9 +1827,10 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
         ]} />
       ) : (
         <>
-          <RoomHeader companion={companion} title={title} onProfile={openProfile} below={topInset} onRoom={() => select(true)} />
+          <RoomHeader companion={companion} title={title} onProfile={openProfile} below={topInset} />
+          <RoomPortal portal={layout?.portal} baseUrl={miniApps.baseUrl} title={title} onRoom={() => select(true)} />
           <RoomActions environmentId={environmentId} threadId={threadId} gutter={gutter}
-            onRoom={() => select(true)} onWork={openWork} onSearch={openSearch}
+            onWork={openWork} onSearch={openSearch}
             callLabel={callable?.ready ? copy.call : copy.cannotCall} onCall={call} />
         </>
       )}
@@ -1781,6 +1854,6 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
           }}
         />
       )}
-    </RoomFrame>
+    </RoomFrame></ChatWallpaper>
   );
 }

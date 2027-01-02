@@ -1,4 +1,7 @@
-// The room's bubble colors, the way Messages places them (user a9b0890f, mockup B): the person's
+import { themeColorToNativeColor, themeColorWithContrast } from "@t3tools/shared/mobileTheme";
+import { parseRoomWallpaper, type CompanionChatTheme } from "@t3tools/shared/rubatoCompanionApps";
+
+// The room's default bubble colors, the way Messages places them (user a9b0890f, mockup B): the person's
 // bubble is the theme's accent made deep enough for white words, so both sides read in white on a
 // dark theme; the companion's stays the theme's grey card. Worked out from the theme's own colors,
 // so every theme, light or dark, gets its own.
@@ -83,6 +86,31 @@ export function sentBubbleColor(accent: string): string {
 
 /** The words on the person's bubble. */
 export const SENT_FOREGROUND = "#ffffff";
+
+export type BubbleColors = {
+  readonly sent: string;
+  readonly sentText: string;
+  readonly received: string;
+  readonly receivedText: string;
+};
+
+function nativeColor(value: string | undefined) {
+  const parsed = parseRoomWallpaper(value && themeColorToNativeColor(value));
+  return parsed?.kind === "css" ? parsed.nativeColor : undefined;
+}
+
+/** Keep explicit ink; when only the fill changes, adapt the default ink for readability. */
+export function roomBubbleColors(defaults: BubbleColors, custom?: CompanionChatTheme | null): BubbleColors {
+  if (!custom) return defaults;
+  const sent = nativeColor(custom.sentBubble);
+  const received = nativeColor(custom.receivedBubble);
+  return {
+    sent: sent ?? defaults.sent,
+    sentText: nativeColor(custom.sentBubbleText) ?? (sent ? themeColorWithContrast(defaults.sentText, sent) : defaults.sentText),
+    received: received ?? defaults.received,
+    receivedText: nativeColor(custom.receivedBubbleText) ?? (received ? themeColorWithContrast(defaults.receivedText, received) : defaults.receivedText),
+  };
+}
 
 /** A color at the faint alpha of a spoken message's underline; the color itself if it does not parse. */
 export function rubatoFaintInk(color: string, alpha = 0.18): string {

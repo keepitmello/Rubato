@@ -1,9 +1,9 @@
-import { RoomDesktop, type WindowState, focusApp } from "./RoomDesktop";
-import type { CompanionApp } from "@t3tools/shared/rubatoCompanionApps";
+import { RoomDesktop, RoomPortal, useRoomBackground, type WindowState, focusApp } from "./RoomDesktop";
+import type { CompanionApp, CompanionChatTheme } from "@t3tools/shared/rubatoCompanionApps";
 import {
-  AppTile, RoomApps, useMiniAppsCopy,
+  RoomApps, useMiniAppsCopy,
   useCompanionAppsShell,
-  type AppOpenMode,
+  type AppOpenMode, type Room,
 } from "./RubatoCompanionApps";
 import { workTarget } from "@t3tools/shared/rubatoCompanionWorkThreads";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
@@ -18,7 +18,6 @@ import { retainEqual } from "../../state/rubatoRoomCache";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowUpRightIcon,
-  ArrowRightIcon,
   LayoutGridIcon,
   ChevronRightIcon,
   CircleAlertIcon,
@@ -457,10 +456,41 @@ export function useOpenListAfterSegno(inSegno: boolean): () => void {
   }, []);
 }
 
+function ChatWallpaper({ room, theme }: { room: Room; theme: CompanionChatTheme }) {
+  const { image, css, fail } = useRoomBackground(room, theme.wallpaper, theme.wallpaperUrl);
+  if (!image && !css) return null;
+  return (
+    <div data-rubato-chat-wallpaper="" aria-hidden="true" style={{ background: css }}>
+      {image && <img alt="" src={image} draggable={false} onError={fail} />}
+    </div>
+  );
+}
+
+function chatColors(theme?: CompanionChatTheme | null): CSSProperties | undefined {
+  if (!theme) return;
+  return {
+    "--rb-chat-sent": theme.sentBubble,
+    "--rb-chat-sent-ink": theme.sentBubbleText,
+    "--rb-chat-received": theme.receivedBubble,
+    "--rb-chat-received-ink": theme.receivedBubbleText,
+    "--primary": theme.accent,
+    "--color-primary": theme.accent,
+    "--app-theme-accent": theme.accent,
+    "--ring": theme.accent,
+  } as CSSProperties;
+}
+
 export function RubatoSegnoSpace({ children, companionId = "segno" }: { children: ReactNode; companionId?: string }) {
   const environmentId = useReadyEnvironmentId();
   const choice = useRubatoCompanion().companions.find(item => item.id === companionId);
-  const identity = { id: companionId, title: choice?.title ?? "Segno" };
+  // The portal is already translated as a sentence. Only the built-in name is UI text.
+  const segno = useUiText("Segno");
+  const identity = {
+    id: companionId,
+    title: companionId === "segno" && (!choice?.title || choice.title === "Segno")
+      ? segno
+      : choice?.title ?? companionId,
+  };
   const { panel, known, refresh } = usePanel(environmentId, companionId);
   const now = useNow();
   const state = known ? stageStateOf(panel, new Date(now)) : null;
@@ -499,6 +529,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
 
   const t = useMiniAppsCopy();
   const shell = useCompanionAppsShell(roomRef, !hiddenRoom);
+  const chatTheme = shell.layout?.chatTheme;
   const [view, setView] = useState<"chat" | "room">();
   const [windows, setWindows] = useState<WindowState[]>([]);
   const inRoom = (view ?? shell.layout?.defaultView) === "room";
@@ -613,7 +644,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
     ? "size-8 text-muted-foreground hover:text-foreground"
     : "size-8 bg-card text-muted-foreground shadow-xs";
   const canResetRoom = Boolean(
-    shell.layout?.shellAppId || shell.layout?.wallpaper || shell.layout?.customCss,
+    shell.layout?.shellAppId || shell.layout?.wallpaper || shell.layout?.customCss || shell.layout?.portal || chatTheme,
   );
   const roomControls = (
     <>
@@ -750,7 +781,14 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
                   className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
                 >
                   {/* The chat is the ordinary chat at its ordinary width. */}
-                  <div data-rubato-segno-chat="" className="flex min-h-0 min-w-0 flex-1 flex-col">
+                  <div
+                    data-rubato-segno-chat=""
+                    className="flex min-h-0 min-w-0 flex-1 flex-col"
+                    data-chat-sent-ink={chatTheme?.sentBubbleText ? "" : undefined}
+                    data-chat-received-ink={chatTheme?.receivedBubbleText ? "" : undefined}
+                    style={chatColors(chatTheme)}
+                  >
+                    {roomRef && chatTheme && <ChatWallpaper room={roomRef} theme={chatTheme} />}
                     <RoomPanelContext.Provider value={panel}>{children}</RoomPanelContext.Provider>
                   </div>
                   {/* Progress belongs at the composer. Only messages held for approval need to stay
@@ -773,26 +811,14 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
                             width: layout.artWidth || layout.stageWidth,
                           }}
                         >
-                          <button
-                            type="button"
-                            className="room-portal"
-                            onClick={() => setView("room")}
-                          >
-                            {portalHeight >= 168 && portalApps.length > 0 && (
-                              <span className="room-preview">
-                                {portalApps.map((app) => (
-                                  <AppTile key={app.id} app={app} />
-                                ))}
-                              </span>
-                            )}
-                            <span className="flex w-full items-center gap-2">
-                              {!portalApps.length && <LayoutGridIcon aria-hidden size={19} />}
-                              <span className="mr-auto truncate" translate="no">
-                                {t("portal").replace("{name}", identity.title)}
-                              </span>
-                              <ArrowRightIcon aria-hidden size={19} />
-                            </span>
-                          </button>
+                          <RoomPortal
+                            room={{ environmentId, companionId }}
+                            portal={shell.layout?.portal}
+                            defaultTitle={t("portal").replace("{name}", identity.title)}
+                            apps={portalApps}
+                            height={portalHeight}
+                            open={() => setView("room")}
+                          />
                         </div>
                       ) : null}
                       {layout.showArt ? (
@@ -828,6 +854,8 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
                     >
                       <RoomDesktop
                         room={roomRef}
+                        portalTitle={t("portal").replace("{name}", identity.title)}
+                        portalApps={portalApps}
                         home={{
                           now,
                           count: known ? panel.held.length + panel.leads.length : null,
@@ -849,7 +877,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
                       role="alert"
                       className="absolute top-16 left-4 z-30 rounded-lg bg-card p-3 text-sm text-destructive"
                     >
-                      {t("updateFailed")}
+                      {t("roomFailed")}
                     </p>
                   )}
                   {!inRoom && tasksOpen && hasTasks ? (
