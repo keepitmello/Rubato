@@ -44,3 +44,11 @@ test('detectCrashSignals flags stalled Still connecting recovery screen', () => 
   });
   assert.equal(reasons.length, 1);
 });
+
+test('a caught exception logged to the console blocks release even without pageerror or an error screen', () => {
+  for (const ErrorType of [TypeError, ReferenceError, RangeError, SyntaxError]) {
+    const message = String(new ErrorType('settings could not render'));
+    assert.deepEqual(detectCrashSignals({ consoleErrors: [message] }), [`Fatal console.error: ${message}`]);
+  }
+  assert.deepEqual(detectCrashSignals({ consoleErrors: ['NotTypeError: ordinary diagnostic'] }), []);
+});
