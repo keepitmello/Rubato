@@ -46,6 +46,7 @@ const SEARCH_DEBOUNCE_MS = 250;
 type LoadFailureKind = "permission" | "not-configured" | "other";
 
 interface LoadedData {
+  readonly incomplete: boolean;
   readonly items: readonly MemoryListItem[];
   readonly storeLabels: ReadonlyMap<string, string>;
 }
@@ -123,7 +124,9 @@ async function fetchMemoryWorkspace(
       lang,
     });
 
-    return { ok: true, data: { items, storeLabels } };
+    const incomplete = (userFilesResult.status === "rejected" && userViewFallback === null)
+      || projectFilesSettled.some(result => result.status === "rejected");
+    return { ok: true, data: { items, storeLabels, incomplete } };
   } catch (error) {
     return { ok: false, kind: "other", message: error instanceof Error ? error.message : fallbackMessage };
   }
@@ -358,6 +361,7 @@ export function SettingsRubatoMemoryRouteScreen() {
         />
         {searching ? <AppActivityIndicator /> : null}
       </View>
+      {loaded?.incomplete ? <Notice tone="danger" message={copy.listIncomplete} /> : null}
       {searchFailed ? (
         <View className="gap-2">
           <Notice tone="danger" message={copy.searchFailed} />
@@ -427,7 +431,7 @@ export function SettingsRubatoMemoryRouteScreen() {
                   {copy.loading}
                 </Text>
               </View>
-            ) : searchFailed ? null : query.trim().length > 0 || scope !== "all" ? (
+            ) : searchFailed || (loaded.incomplete && remoteHits === null) ? null : query.trim().length > 0 || scope !== "all" ? (
               <EmptyState
                 variant="plain"
                 title={copy.searchEmptyTitle}

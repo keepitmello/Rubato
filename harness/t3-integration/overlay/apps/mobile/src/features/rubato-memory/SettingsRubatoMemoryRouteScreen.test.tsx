@@ -2,6 +2,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
+import { memoryApi } from "./memoryApi";
 import { SettingsRubatoMemoryRouteScreen } from "./SettingsRubatoMemoryRouteScreen";
 
 const state = vi.hoisted(() => ({
@@ -27,7 +28,8 @@ vi.mock("react-native", () => ({
     createElement("div", null, ListHeaderComponent, data.length === 0 ? ListEmptyComponent : null, data.map((item, index) => createElement("div", { key: item.key }, renderItem({ item, index })))),
 }));
 vi.mock("../settings/components/SettingsEnvironmentFilterHeader", () => ({ useSettingsEnvironmentMenu: () => ({}) }));
-vi.mock("../settings/components/SettingsScreen", () => ({ SettingsScreen: ({ children }: { children: ReactNode }) => children }));
+vi.mock("../settings/components/SettingsScreen", () => ({ SettingsScreen: ({ children, refresh }: { children: ReactNode; refresh?: { onPress: () => void } }) =>
+  createElement("div", null, refresh && createElement("button", { onClick: refresh.onPress }, "Refresh"), children) }));
 vi.mock("../../components/ui/Sheet", () => ({ Sheet: ({ children }: { children: ReactNode }) => children }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: ({ children }: { children: ReactNode }) => children }));
 vi.mock("../../components/ui/KeyboardSheetBody", () => ({ KeyboardSheetBody: ({ toolbar, children }: { toolbar: ReactNode; children: ReactNode }) => createElement("div", null, toolbar, children) }));
@@ -171,6 +173,48 @@ it.each(["cobalt", "note"])("distinguishes a failed full-text search for %s from
   } finally {
     act(() => root.unmount());
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  ["user.shared", false], ["project", false], ["project", true],
+] as const)("does not report missing memories as an empty or complete list when %s fails (other rows: %s)", async (failedStore, hasOtherRows) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  state.environmentId = "Mac";
+  const stores = vi.spyOn(memoryApi, "stores").mockResolvedValue({ stores: failedStore === "project" ? [{
+    store: "project", empty: false, files: 1, roots: ["/work"], home: false, enabled: true, lastChangeAt: null,
+  }] : [] });
+  let fail = true;
+  const files = vi.spyOn(memoryApi, "files").mockImplementation(async (_env, store) => {
+    if (fail && store === failedStore) throw new Error("The Mac did not answer in time.");
+    const title = store === failedStore ? "Recovered note" : "Available note";
+    return { store, truncated: false, files: store === failedStore || hasOtherRows ? [{
+      path: "note.md", title, description: null, kind: "other", changedAt: null, writer: null,
+    }] : [] };
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(createElement(SettingsRubatoMemoryRouteScreen)); });
+    expect(host.textContent).not.toContain("No memories yet");
+    expect(host.textContent).toContain("Could not load all memories");
+    if (hasOtherRows) expect(host.textContent).toContain("Available note");
+
+    fail = false;
+    const refresh = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Refresh")!;
+    await act(async () => { refresh.click(); });
+    expect(host.textContent).toContain("Recovered note");
+    expect(host.textContent).not.toContain("Could not load all memories");
+    if (hasOtherRows) expect(host.textContent).toContain("Available note");
+
+    files.mockImplementation(async (_env, store) => ({ store, truncated: false, files: [] }));
+    await act(async () => { refresh.click(); });
+    expect(host.textContent).toContain("No memories yet");
+  } finally {
+    act(() => root.unmount());
+    stores.mockRestore();
+    files.mockRestore();
     vi.unstubAllGlobals();
   }
 });
