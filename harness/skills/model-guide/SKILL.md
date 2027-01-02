@@ -18,7 +18,6 @@ Continue an existing session holding the relevant code and context first (see `S
 - **Rules & notes first:** Check `User rules & notes` above before picking a pool. Auto-pick only enforces `avoid` rules; when a rule or note matches, pass its explicit `model` (and `effort`, if noted) or use the noted runner.
 - **Standard vs Deep:** When no rule or note specifies a model, **Standard** (`tier: "standard"`, default) handles most work (implementation, investigation, verification). Choose **Deep** (`tier: "deep"`) when deeper reasoning or framing is needed, or when a rule/note or the user asks for it.
 - **Within Deep (Neon vs Astra):** When Deep has both Neon and Astra, pick **Neon** when framing, judgment, or intent alignment leads, and **Astra** when execution, exploration, or verification toward a clear goal leads (avoid having Astra direct Neon).
-- **Auto-pick & effort:** When any model in the chosen pool fits equally well, omit `model` so Rubato picks from the pool and fails over on exhaustion. Keep each entry's configured effort unless the user asks or the task calls for an override.
 - **Cross-family verification:** For independent reviews and verification, use a fresh session and prefer a different provider from the implementer when one is available in the pool; report whether it was cross-family.
 - **Approval-gated models:** Models listed under approval rules require explicit user approval naming the outcome, model, and effort once per scope.
 
