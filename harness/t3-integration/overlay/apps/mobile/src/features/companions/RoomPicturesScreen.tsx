@@ -1,10 +1,10 @@
 // "대화에 온 사진에서 고르기": the pictures in a companion's room, newest first, as a grid in a
 // sheet (pictureModel.ts roomPictures). The one the person taps is fetched from the Mac and opens in
 // the circle (AvatarCropScreen), which closes this sheet with itself when done.
-import { CommonActions, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
+import { CommonActions, useFocusEffect, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Image } from "expo-image";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, FlatList, Pressable, View } from "react-native";
 import { columnStyle, pictureGrid } from "../../lib/rubatoResponsive";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -72,12 +72,20 @@ export function RoomPicturesScreen(_props: StaticScreenProps<CompanionPicturesPa
     [items, threadId, cache],
   );
   const [busy, setBusy] = useState<string | null>(null);
+  const pending = useRef<symbol | null>(null);
+  useFocusEffect(useCallback(() => {
+    setBusy(null);
+    return () => { pending.current = null; };
+  }, [environmentId, threadId, route.params.companionId]));
   const { size, columns } = pictureGrid(width, GAP);
   const choose = async (picture: RoomPicture) => {
-    if (busy) return;
+    if (pending.current) return;
+    const request = Symbol();
+    pending.current = request;
     setBusy(picture.key);
     await fetchRoomPicture(environmentId, picture.resource).then(
-      (prepared) =>
+      (prepared) => {
+        if (pending.current !== request) return;
         navigation.dispatch(
           CommonActions.navigate("CompanionAvatarCrop", {
             companionId: route.params.companionId,
@@ -87,12 +95,16 @@ export function RoomPicturesScreen(_props: StaticScreenProps<CompanionPicturesPa
             height: String(prepared.height),
             depth: "2",
           }),
-        ),
+        );
+      },
       (error: unknown) => {
+        if (pending.current !== request) return;
         console.warn("[RoomPicturesScreen] fetchRoomPicture failed:", error);
         Alert.alert(copy.pictureFailed, copy.retryHint);
       },
     );
+    if (pending.current !== request) return;
+    pending.current = null;
     setBusy(null);
   };
   return (

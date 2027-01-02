@@ -43,6 +43,7 @@ export const mobileCompanionOverlays = [
   `${companions}/ProposalCard.test.tsx`,
   `${companions}/CompanionProfileScreen.tsx`,
   `${companions}/RoomPicturesScreen.tsx`,
+  `${companions}/RoomPicturesScreen.test.tsx`,
   `${companions}/AvatarCropScreen.tsx`,
   `${companions}/companionsStore.ts`,
   `${companions}/companionsStore.visibility.test.ts`,
