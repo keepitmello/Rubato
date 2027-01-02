@@ -377,13 +377,15 @@ test("formatAllocation renders unordered pools, rules/notes, and optional recent
   const allocation = normalizeAllocation({ ...PERSONAL, considerQuota: true, rules: [...PERSONAL.rules, { kind: "note", text: "Gemini Task has its own quota." }] });
   assert.equal(formatAllocation(allocation, ["owner", "verifier"], { quotaLine: "Claude 40% | Neon 85% | Recommend: Neon > Claude" }), [
     "Model allocation from Settings › Models (a model or effort the user names still wins):",
-    `- Team owner: ${OPUS} (high), ${NEON} (medium), ${OPUS_SUB} (high)`,
-    `- Team verifier: ${OPUS} (high), ${NEON} (medium), ${OPUS_SUB} (high); never ${ASTRA}, ${SOL}`,
+    "User rules & notes (check first — pass an explicit model/effort or noted runner when these match; auto-pick ignores rules and notes):",
     `- 영상, 디자인, in any seat: ${OPUS} (high)`,
     "- Only with the user's approval: anthropic/claude-fable-5-2, xai/grok-4.7",
     "- Note: Gemini Task has its own quota.",
+    "Model pools:",
+    `- Team owner: ${OPUS} (high), ${NEON} (medium), ${OPUS_SUB} (high)`,
+    `- Team verifier: ${OPUS} (high), ${NEON} (medium), ${OPUS_SUB} (high); never ${ASTRA}, ${SOL}`,
     "- Recent quota: Claude 40% | Neon 85% | Recommend: Neon > Claude",
-    "Each pool is unordered. Omit model when any model in the chosen pool fits (tier defaults to 'standard') so Rubato picks by quota headroom (or run `rubato auth usage` if no recent quota is shown) and fails over on exhaustion. If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override.",
+    "Each pool is unordered. Only when no rule or note above applies and any model in the chosen pool fits, omit model (tier defaults to 'standard') so Rubato picks by quota headroom (or run `rubato auth usage` if no recent quota is shown) and fails over on exhaustion. If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override.",
   ].join("\n"));
   assert.match(formatAllocation(defaultAllocation(new Set()), ["leadMain"]), /- Lead deep: no model set \(use the default model\)/);
 
@@ -399,6 +401,7 @@ test("formatAllocation renders unordered pools, rules/notes, and optional recent
   assert.equal(anySeatUsesQuotaSpread(singleModelOnly), false);
   const renderedSingle = formatAllocation(singleModelOnly, ["leadMain", "leadLight"]);
   assert.doesNotMatch(renderedSingle, /\[quota spread\]|\[listed order\]|\[random\]|\[round-robin\]|\[custom:/);
+  assert.doesNotMatch(renderedSingle, /User rules & notes/);
 });
 
 test("orderSeat and resolveSeatCandidates order pools by quota headroom, drop exhausted pools, and prefer cross-family for verifiers", () => {
@@ -542,6 +545,10 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
   assert.match(renderedSpread, /## Current allocation\n\nModel allocation from Settings › Models/);
   assert.match(renderedSpread, /- Standard models: anthropic\/claude-sonnet-5-6 \(high\), agy\/gemini-4-neon \(low\)/);
   assert.match(renderedSpread, /- Deep models: anthropic\/claude-opus-5-6 \(high\), agy\/gemini-4-neon \(medium\), anthropic\/claude-opus-5-6-sub \(high\)/);
+  assert.ok(
+    renderedSpread.indexOf("User rules & notes") < renderedSpread.indexOf("- Standard models:"),
+    "User rules & notes must appear ahead of model pools in live model-guide injection",
+  );
   assert.ok(
     renderedSpread.indexOf("- Standard models:") < renderedSpread.indexOf("- Deep models:"),
     "Standard models must appear ahead of Deep models in live model-guide injection",
