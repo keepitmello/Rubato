@@ -974,12 +974,15 @@ export function formatAllocation(allocation, seatIds, { quotaLine = "" } = {}) {
   const considerQuota = allocation?.considerQuota === true;
   const trimmedQuota = considerQuota && typeof quotaLine === "string" ? quotaLine.trim() : "";
   const rules = ruleLines(allocation);
+  const autoPickLead = rules.length > 0
+    ? "If a rule or note above matches, pass its explicit model/effort. Otherwise, omit model when any model in the chosen pool fits (tier defaults to 'standard')"
+    : "Omit model when any model in the chosen pool fits (tier defaults to 'standard')";
   const guidance = considerQuota
-    ? "Each pool is unordered. Only when no rule or note above applies and any model in the chosen pool fits, omit model (tier defaults to 'standard') so Rubato picks by quota headroom " +
+    ? `Each pool is unordered. ${autoPickLead} so Rubato picks by quota headroom ` +
       "(or run `rubato auth usage` if no recent quota is shown) and fails over on exhaustion. " +
       "If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override."
     : "Each pool is unordered. Quota-aware selection is off in Settings › Models: ignore quota percentages (including 0% limits when using credits). " +
-      "Only when no rule or note above applies and any model in the chosen pool fits, omit model (tier defaults to 'standard') so Rubato rotates across the pool and fails over on exhaustion.";
+      `${autoPickLead} so Rubato rotates across the pool and fails over on exhaustion.`;
   const isAllSeats = seatIds.length === SEAT_IDS.length && SEAT_IDS.every((id, idx) => seatIds[idx] === id);
   let lines;
   if (isAllSeats) {

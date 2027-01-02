@@ -385,7 +385,7 @@ test("formatAllocation renders unordered pools, rules/notes, and optional recent
     `- Team owner: ${OPUS} (high), ${NEON} (medium), ${OPUS_SUB} (high)`,
     `- Team verifier: ${OPUS} (high), ${NEON} (medium), ${OPUS_SUB} (high); never ${ASTRA}, ${SOL}`,
     "- Recent quota: Claude 40% | Neon 85% | Recommend: Neon > Claude",
-    "Each pool is unordered. Only when no rule or note above applies and any model in the chosen pool fits, omit model (tier defaults to 'standard') so Rubato picks by quota headroom (or run `rubato auth usage` if no recent quota is shown) and fails over on exhaustion. If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override.",
+    "Each pool is unordered. If a rule or note above matches, pass its explicit model/effort. Otherwise, omit model when any model in the chosen pool fits (tier defaults to 'standard') so Rubato picks by quota headroom (or run `rubato auth usage` if no recent quota is shown) and fails over on exhaustion. If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override.",
   ].join("\n"));
   assert.match(formatAllocation(defaultAllocation(new Set()), ["leadMain"]), /- Lead deep: no model set \(use the default model\)/);
 
