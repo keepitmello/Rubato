@@ -368,11 +368,3 @@ test('HTTP job survives closing the picker, rejects overlapping writes and never
   assert.equal(read(file('.rubato/AGENTS.md')), 'Original Rubato preferences.');
   assert.equal(existsSync(file('.rubato/mcp.json')), false);
 });
-
-test('the Guide and onboarding skill describe the same conversational import and manual fallback', () => {
-  for (const name of ['skills/rubato-onboarding/SKILL.md', '../docs/library/imports/first-login-import.md']) {
-    const text = read(join(harnessDir, name));
-    for (const term of ['scan --json', 'inspect', 'nextOffset', 'harnessEngineeringPath', 'import --stdin',
-      'drafts', 'harness-engineering', 'picker', 'import <id>']) assert.ok(text.includes(term), `${name}: ${term}`);
-  }
-});

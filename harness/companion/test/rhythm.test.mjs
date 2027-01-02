@@ -802,16 +802,6 @@ test('search: msearch over Segno\'s own memory/, its own channel and index, Ruba
   assert.equal(segnoSearchEnv(env).MSEARCH_ROOT, path.join(env.RUBATO_COMPANION_HOME, 'memory'));
 });
 
-test('prompt: default rules, clock texts and user-facing language are portable', () => {
-  for (const name of ['companion', 'tools', 'delivery', 'memory', 'coda', 'greet-night', 'greet-morning', 'wake', 'recall', 'sleep']) {
-    const text = readFileSync(path.join(defaultsDir, `${name}.pi.md`), 'utf8');
-    const prose = text.split('\n').filter(line => line.trim());
-    assert.ok(prose.length > 0 && prose.filter(line => /[a-z]{3}/i.test(line)).length / prose.length > 0.8, name);
-  }
-  const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  assert.doesNotMatch(companion, /\bq (add|project)|inner-thoughts/);
-});
-
 test('heartbeat text: schedule lines under the tick line, a greeting body after a blank line', () => {
   const moment = at(21, 1);
   assert.equal(heartbeatText({ tick: 4, at: moment, action: 'greet_night', schedule: ['SCHEDULE_WARN x'], greeting: '밤 안부' }),
@@ -884,27 +874,6 @@ test('schedule: monthly by weekday (first Monday, last Friday), by month day (th
   mkdirSync(env.RUBATO_COMPANION_HOME, { recursive: true });
   const lines = await scheduleNudges({ sources: [{ kind: 'ics', location: '/cal.ics' }], now: Date.UTC(2026, 9, 20), env, readFile: () => mixed });
   assert.equal(lines[0], 'SCHEDULE_WARN 일정 출처를 못 읽어서 그 일정은 챙기지 못하고 있어: cal.ics (반복 규칙을 못 읽는 일정: "Board" BYSETPOS)');
-});
-
-test('prompt: Segno defaults and product skills exclude Telegram, messenger, and legacy tool names', () => {
-  const files = ['preamble', 'soul', 'identity', 'user', 'companion', 'tools', 'delivery', 'memory', 'coda', 'greet-night', 'greet-morning', 'wake', 'recall', 'sleep'];
-  for (const name of files) {
-    const text = readFileSync(path.join(defaultsDir, `${name}.pi.md`), 'utf8');
-    assert.doesNotMatch(text, /telegram|텔레그램|messenger|메신저|voice_text|\/heartbeat|\/context|tell_user/i, name);
-  }
-  for (const skill of ['companion-rhythm', 'companion-records', 'companion-sleep']) {
-    assert.doesNotMatch(productSkill(skill), /telegram|텔레그램|messenger|메신저|voice_text|\/heartbeat|\/context|tell_user/i, skill);
-  }
-});
-
-test('prompt: the default soul names no code spans, tool names, or companion mechanics (users 6ce437ae, 0f850065)', () => {
-  const soul = readFileSync(path.join(defaultsDir, 'soul.pi.md'), 'utf8');
-  assert.doesNotMatch(soul, /`/, 'no code spans: tool names and mechanics live in companion.pi.md and tools.pi.md');
-  const tools = [...readFileSync(path.join(defaultsDir, 'tools.pi.md'), 'utf8').matchAll(/`([a-z][a-z0-9_]+)(?:\(|`)/g)].map((m) => m[1]);
-  assert.ok(tools.includes('reply'), 'the tools piece lists the reply tool');
-  // Plain words like "reply" and "say" are English too; a tool is named in code style or with its underscores.
-  for (const name of new Set(tools)) if (name.includes('_')) assert.doesNotMatch(soul, new RegExp(`\\b${name}\\b`), name);
-  assert.doesNotMatch(soul, /companion rules|heartbeat|lead's ending/i);
 });
 
 test('Own Time rolls once since the latest conversation, backs off, then waits for a return', async t => {
@@ -1061,22 +1030,4 @@ test('custom greeting times respect quiet hours, then deliver once even with Own
   assert.equal(k.of('greeting').length, 1);
   await k.poke(at(21, 21, 15));
   assert.equal(k.of('greeting').length, 2);
-});
-
-test('bundled companion prompts under harness/prompts/companion contain zero em-dashes', () => {
-  const files = [];
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith('.pi.md')) files.push(full);
-    }
-  };
-  walk(defaultsDir);
-  assert.ok(files.length > 0, 'expected bundled companion prompt files');
-  assert.ok(files.some((file) => file.endsWith(path.join('new', 'onboarding.pi.md'))), 'expected nested new/ prompts to be checked');
-  for (const file of files) {
-    const rel = path.relative(defaultsDir, file);
-    assert.doesNotMatch(readFileSync(file, 'utf8'), /—/, `${rel} must not contain em-dashes (—)`);
-  }
 });

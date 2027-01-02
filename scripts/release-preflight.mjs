@@ -44,10 +44,13 @@ delete isolatedEnv.RUBATO_HOME;
 
 try {
   // 1. Registration, release-asset, and companion checks under a CI-like empty HOME.
+  run('node', ['scripts/check-no-prose-tests.mjs'], { env: isolatedEnv });
+  run('node', ['--test', 'scripts/check-no-prose-tests.test.mjs'], { env: isolatedEnv });
   run('node', ['--test', 'scripts/stage-release-assets.test.mjs'], { env: isolatedEnv });
   run('node', ['--test', 'scripts/t3-typecheck-gate.test.mjs'], { env: isolatedEnv });
   run('node', ['--test', 'scripts/t3-web-smoke.test.mjs'], { env: isolatedEnv });
   run('node', ['--test', 'harness/t3-integration/test/apply.test.mjs'], { env: isolatedEnv });
+  run('node', ['--test', 'harness/t3-integration/test/bundle-windows-runtime.test.mjs'], { env: isolatedEnv });
   const hasCompanionDeps = existsSync(path.join(repoRoot, 'packages/rubato-config-core/node_modules'))
     && existsSync(path.join(repoRoot, 'harness/companion/call-agent/node_modules'));
   if (hasCompanionDeps) {

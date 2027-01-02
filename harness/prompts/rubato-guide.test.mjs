@@ -8,13 +8,7 @@ import { replaceSystemPrompt } from "../rubato-pi/src/system-prompt.mjs";
 import { openCompanionAgy } from "../pi-server/src/companion-agy.mjs";
 import { installLeadSkills, renderLeadAgent } from "../t3-integration/agy-lead.mjs";
 
-function checkPointer(prompt) {
-	const lines = prompt.split("\n").filter((line) => /`rubato_(guide|control)`/.test(line));
-	assert.equal(lines.length, 1);
-	assert.ok(lines[0].includes("`rubato_guide`") && lines[0].includes("`rubato_control`"));
-}
-
-test("native and ACP prompts keep one Guide pointer and a common visual skill, but separate delivery by role", async (t) => {
+test("native and ACP prompts wire the common visual skill and separate delivery pieces by role", async (t) => {
 	const home = mkdtempSync(join(tmpdir(), "rubato-guide-prompts-"));
 	t.after(() => rmSync(home, { recursive: true, force: true }));
 	const prompts = join(home, "prompts");
@@ -30,11 +24,9 @@ test("native and ACP prompts keep one Guide pointer and a common visual skill, b
 	const lead = readFileSync(join(prompts, "delivery.pi.md"), "utf8").trim();
 	const companion = readFileSync(join(prompts, "companion/delivery.pi.md"), "utf8").trim();
 	function checkRole(prompt, role) {
-		checkPointer(prompt);
 		assert.equal(prompt.includes(lead), role === "lead");
 		assert.equal(prompt.includes(companion), role === "companion");
 	}
-	checkPointer(readFileSync(join(prompts, ".build/lead.pi.md"), "utf8"));
 	const agent = await renderLeadAgent(prompts, { home });
 	checkRole(agent, "lead");
 	await installLeadSkills(home, { skills: ["visual-delivery"] });

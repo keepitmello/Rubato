@@ -287,15 +287,6 @@ test('turning Segno off while waiting cancels startup without another write', as
   assert.ok(!called.includes('enable'));
 });
 
-test('Windows onboarding uses the active unpacked bundle rather than a static resources tree', () => {
-  const skill = readFileSync(new URL('../../skills/rubato-onboarding/SKILL.md', import.meta.url), 'utf8');
-  assert.ok(skill.includes(String.raw`%RUBATO_BUNDLE_DIR%\harness\scripts\rubato-onboard.mjs`));
-  assert.ok(skill.includes(String.raw`%LOCALAPPDATA%\Rubato\rt\<sha12>`));
-  assert.ok(skill.includes(String.raw`resources\rubato-bundle.json`));
-  assert.ok(skill.includes(String.raw`resources\engine\node.exe`));
-  assert.ok(!skill.includes(String.raw`resources\rubato\harness`));
-});
-
 test('Git installation is explicit and the CLI returns an unverified launch as pending', async t => {
   let requests = 0;
   const { service, env } = fixture(t, 'win32', {

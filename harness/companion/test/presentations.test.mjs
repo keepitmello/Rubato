@@ -307,11 +307,10 @@ test('savePresentation validates markdown vs html vs neither vs both vs empty/ov
   assert.equal(readPresentation('report', env).html, '<section>custom</section>');
 });
 
-test('soul.pi.md has no code spans or em-dashes and matches default-update-notes hash', () => {
+test('soul.pi.md matches default-update-notes hash', () => {
   const soul = readFileSync(path.join(promptsDir, 'soul.pi.md'), 'utf8');
   const notes = JSON.parse(readFileSync(path.join(promptsDir, 'default-update-notes.json'), 'utf8'));
 
-  assert.doesNotMatch(soul, /`|—/);
   const soulHash = createHash('sha256').update(soul.trim()).digest('hex');
   assert.equal(notes.pieces.soul.at(-1).defaultHash, soulHash, 'latest soul update note defaultHash must match soul.pi.md');
 });

@@ -11,11 +11,15 @@ say() { printf '== %s ==\n' "$1"; }
 say "required executables"
 node scripts/check-executables.mjs
 
+say "no prompt/skill prose-assertion tests"
+node scripts/check-no-prose-tests.mjs
+
 say "license and notice policy"
 node scripts/license-policy.mjs
 node scripts/check-third-party-notices.mjs
 node --test \
   scripts/check-executables.test.mjs \
+  scripts/check-no-prose-tests.test.mjs \
   scripts/check-third-party-notices.test.mjs \
   scripts/license-policy.test.mjs
 
