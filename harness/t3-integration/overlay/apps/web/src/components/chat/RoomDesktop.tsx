@@ -7,6 +7,7 @@ import {
 } from "@t3tools/shared/rubatoCompanionApps";
 import {
   Activity,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -18,17 +19,18 @@ import {
   ArrowDownRight,
   Check,
   Columns2,
-  Grid2X2,
+  ListChecks,
   Maximize,
-  MessageCircle,
   Minimize,
   Minus,
   Pencil,
+  Plus,
   RefreshCw,
   RotateCcw,
   SquarePen,
   X,
 } from "lucide-react";
+import { uiLanguage } from "../../rubatoI18n";
 import { Menu, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
 import { Button } from "../ui/button";
 import {
@@ -41,6 +43,130 @@ import {
   type Room,
   type AppOpenMode,
 } from "./RubatoCompanionApps";
+
+interface RoomHomeState {
+  now: number;
+  work: string;
+  detail: string;
+  count: number | null;
+}
+
+// The month and the clock share one local timestamp, including at midnight.
+function Calendar({ date, locale }: { date: Date; locale: string }) {
+  const first = new Date(date.getFullYear(), date.getMonth(), 1).getDay();
+  const days = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: "narrow" });
+  return (
+    <div className="room-calendar room-paper">
+      <strong>{date.toLocaleDateString(locale, { month: "long" })}</strong>
+      <div>
+        {Array.from({ length: 7 }, (_, i) => (
+          <b key={i}>
+            {weekday.format(new Date(date.getFullYear(), date.getMonth(), 1 - first + i))}
+          </b>
+        ))}
+        {Array.from({ length: days }, (_, i) => (
+          <span
+            key={i}
+            style={i === 0 ? { gridColumnStart: first + 1 } : undefined}
+            aria-current={date.getDate() === i + 1 ? "date" : undefined}
+          >
+            {i + 1}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Clock({ date, locale }: { date: Date; locale: string }) {
+  const time = date.toLocaleTimeString(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const day = date.toLocaleDateString(locale, { month: "long", day: "numeric", weekday: "long" });
+  const minute = date.getMinutes() + date.getSeconds() / 60;
+  const sweep = useRef<SVGPathElement>(null);
+  // Activity may reveal the clock between ticks. Sync once on reveal, then let
+  // the compositor run the second hand without rerendering Room each second.
+  useLayoutEffect(() => {
+    const animation = sweep.current?.getAnimations?.()[0];
+    if (animation) animation.currentTime = Date.now() % 60_000;
+  }, []);
+  return (
+    <div className="room-today room-paper">
+      <time dateTime={date.toISOString()} title={`${time} · ${day}`}>
+        <span className="sr-only">
+          {time} · {day}
+        </span>
+        <svg viewBox="-60 -60 120 120" aria-hidden="true" fill="currentColor">
+          <circle r="60" fill="var(--card)" />
+          {Array.from({ length: 60 }, (_, i) => (
+            <path
+              key={i}
+              d="M0 -57v4"
+              transform={`rotate(${6 * i})`}
+              stroke="currentColor"
+              strokeWidth={i % 5 ? 0.78 : 1.35}
+              opacity={i % 5 ? 0.6 : 1}
+            />
+          ))}
+          {Array.from({ length: 12 }, (_, i) => (
+            <text
+              key={i}
+              transform={`rotate(${30 * i}) translate(0 -44) rotate(${-30 * i})`}
+              textAnchor="middle"
+              y="4.6"
+            >
+              {i || 12}
+            </text>
+          ))}
+          <text className="room-day" y="-18" textAnchor="middle">
+            {date.toLocaleDateString(locale, { weekday: "short", day: "numeric" })}
+          </text>
+          <g stroke="currentColor" strokeLinecap="round">
+            <path
+              d="M0 0v-28"
+              strokeWidth="5.2"
+              transform={`rotate(${30 * date.getHours() + minute / 2})`}
+            />
+            <path d="M0 0v-49" strokeWidth="3.8" transform={`rotate(${minute * 6})`} />
+          </g>
+          <circle r="3.8" />
+          <g fill="var(--primary)">
+            <path ref={sweep} className="room-sweep" d="M-.7 14V-58H.7V14Z" />
+            <circle r="2.25" />
+          </g>
+          <circle r=".9" />
+        </svg>
+      </time>
+    </div>
+  );
+}
+
+function RoomHome({ home }: { home: RoomHomeState }) {
+  const t = useMiniAppsCopy();
+  const date = new Date(home.now);
+  const locale = uiLanguage();
+  return (
+    <div className="room-home">
+      <Clock date={date} locale={locale} />
+      <Calendar date={date} locale={locale} />
+      <div className="room-work room-paper">
+        <div>
+          <ListChecks size={22} strokeWidth={2.25} />
+          {t("tasks")}
+          <strong>{home.count ?? "–"}</strong>
+        </div>
+        <span className="line-clamp-2" translate="no">
+          {home.work}
+        </span>
+        {home.detail && <small>{home.detail}</small>}
+      </div>
+    </div>
+  );
+}
 
 type Box = { x: number; y: number; w: number; h: number };
 type Item = CompanionRoomState["items"][number];
@@ -89,6 +215,7 @@ function fit(b: Box, width: number, height: number) {
 const edges = ["n", "e", "s", "w", "ne", "se", "sw", "nw"];
 export function RoomDesktop({
   room,
+  home,
   shell,
   windows,
   setWindows,
@@ -97,6 +224,7 @@ export function RoomDesktop({
   open,
 }: {
   room: Room;
+  home: RoomHomeState;
   shell: ReturnType<typeof useCompanionAppsShell>;
   windows: WindowState[];
   setWindows: Dispatch<SetStateAction<WindowState[]>>;
@@ -171,6 +299,9 @@ export function RoomDesktop({
   const extent = (layout?.items ?? []).reduce((n, i) => Math.max(n, i.x + i.w), 8);
   const cols = clamp(Math.floor((width - 40) / 80), 2, Math.min(12, extent));
   const items = arrange(layout?.items ?? [], cols);
+  // A custom board gets the entire canvas; the starter never consumes saved grid coordinates.
+  const showHome =
+    !apps.length || !items.some((item) => item.kind === "widget" || item.y > 0 || item.h > 1);
   const launch = (id: string, mode?: AppOpenMode) => {
     showDrawer(false);
     setStopped((ids) => ids.filter((a) => a !== id));
@@ -277,6 +408,20 @@ export function RoomDesktop({
       </button>
     );
   }
+  useEffect(() => {
+    if (!drawer) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) showDrawer(false);
+    };
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [drawer]);
+  function requestApp() {
+    if (!threadId) return;
+    showDrawer(false);
+    chat();
+    appendComposerDraft(room.environmentId, threadId, t("createPrompt"));
+  }
   const target = menu?.app;
   const pinIndex = layout && target ? layout.dock.indexOf(target.id) : -1;
   function shift(delta: number) {
@@ -306,6 +451,7 @@ export function RoomDesktop({
     <section
       ref={root}
       data-rubato-apps-canvas=""
+      data-default-wallpaper={(!custom && !showWallpaperImg && !showWallpaperCss) || undefined}
       aria-label={t("room")}
       className="room-canvas flex flex-col overflow-hidden text-foreground [-webkit-app-region:no-drag]"
     >
@@ -327,23 +473,25 @@ export function RoomDesktop({
           className="room-wallpaper-css"
           style={{ background: parsedWallpaper.value }}
         />
+      ) : !custom ? (
+        <div className="room-prism" aria-hidden="true">
+          <div />
+        </div>
       ) : null}
       {custom ? (
         frame(custom)
       ) : (
         <>
-          <div className="room-scroll flex-1 overflow-auto px-5 pt-14 pb-28">
-            {!apps.length ? (
-              <div className="mx-auto mt-24 max-w-xs text-center text-sm text-muted-foreground">
-                {shell.failed ? (
-                  <Button variant="outline" onClick={shell.refresh}>
-                    {t("retry")}
-                  </Button>
-                ) : (
-                  t(layout ? "empty" : "loading")
-                )}
-              </div>
-            ) : null}
+          <div
+            className="room-scroll flex-1 overflow-auto px-5 pt-14 pb-32"
+            data-home={showHome || undefined}
+          >
+            {showHome && <RoomHome home={home} />}
+            {shell.failed && (
+              <Button className="mx-auto" variant="outline" onClick={shell.refresh}>
+                {t("loadFailed")} {t("retry")}
+              </Button>
+            )}
             <div
               className="room-grid"
               data-edit={editing || undefined}
@@ -565,14 +713,21 @@ export function RoomDesktop({
       })}
       {drawer && (
         <div
-          className="absolute inset-0 flex items-end justify-center pb-24"
+          className="absolute inset-0 flex items-end justify-center pb-32"
           style={{ zIndex: front + 1 }}
           onClick={() => showDrawer(false)}
         >
           <div
-            className="dropdown-glass grid max-h-full w-[min(92%,480px)] grid-cols-3 gap-5 overflow-auto rounded-3xl p-5"
+            className="room-library dropdown-glass grid max-h-full w-[min(92%,480px)] grid-cols-3 gap-5 overflow-auto rounded-3xl bg-card/85 p-5"
+            role="group"
+            aria-label={t("drawer")}
             onClick={(e) => e.stopPropagation()}
           >
+            {!apps.length && (
+              <span className="col-span-full text-center text-sm text-muted-foreground">
+                {t(shell.failed ? "loadFailed" : layout ? "emptyDrawer" : "loading")}
+              </span>
+            )}
             {apps.map((a) => (
               <div key={a.id}>{icon(a, true)}</div>
             ))}
@@ -580,26 +735,72 @@ export function RoomDesktop({
         </div>
       )}
       {showDock && (
-        <nav className="room-dock dropdown-glass" style={{ zIndex: front + 2 }}>
-          <button type="button" title={t("tabChat")} aria-label={t("tabChat")} onClick={chat}>
-            <MessageCircle />
-          </button>
+        <nav
+          className="room-dock dropdown-glass"
+          data-populated={apps.length > 0 || undefined}
+          style={{ zIndex: front + 2 }}
+        >
+          <Button
+            variant="ghost"
+            size="icon"
+            data-room-chat=""
+            aria-label={t("returnChat")}
+            title={t("returnChat")}
+            onClick={() => {
+              showDrawer(false);
+              chat();
+            }}
+          >
+            <span aria-hidden className="room-tile room-message">
+              <svg viewBox="0 0 40 40" fill="currentColor">
+                <path d="M20 3C9.5 3 1 10 1 19c0 5.6 3 10 8 13 0 2-1.5 4.8-3.5 6.1 4 .1 7.4-1.2 10.1-3.6 1.3.3 3 .5 4.4.5 10.5 0 19-7.1 19-16S30.5 3 20 3Z" />
+              </svg>
+            </span>
+          </Button>
           {pinned.map((id) => {
             const app = appFor(id);
             return app ? <div key={id}>{icon(app, false)}</div> : null;
           })}
-          <span aria-hidden className="room-divider" />
+          {apps.length > 0 && <span aria-hidden className="room-divider" />}
           {extras.map((app) => (
             <div key={app.id}>{icon(app, false)}</div>
           ))}
-          <button
-            type="button"
-            aria-label={t("title")}
-            title={t("title")}
+          {threadId && (
+            <Button
+              variant="ghost"
+              size="icon"
+              data-room-create=""
+              aria-label={t("create")}
+              title={t("create")}
+              onClick={requestApp}
+            >
+              <span aria-hidden className="room-tile room-add">
+                <Plus strokeWidth={2.1} />
+              </span>
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            data-room-drawer=""
+            aria-label={t("drawer")}
+            title={t("drawer")}
+            aria-expanded={drawer}
             onClick={() => showDrawer(!drawer)}
           >
-            <Grid2X2 />
-          </button>
+            <span aria-hidden className="room-tile room-drawer-icon">
+              <svg viewBox="0 0 32 32" fill="currentColor">
+                <rect x="1" y="1" width="14" height="14" rx="4" />
+                <rect x="17" y="1" width="14" height="14" rx="4" />
+                <rect x="1" y="17" width="14" height="14" rx="4" />
+                {[17, 25].map((x) =>
+                  [17, 25].map((y) => (
+                    <rect key={`${x}-${y}`} x={x} y={y} width="6" height="6" rx="1.8" />
+                  )),
+                )}
+              </svg>
+            </span>
+          </Button>
         </nav>
       )}
       {layout && target && menu && (

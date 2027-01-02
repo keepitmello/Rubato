@@ -35,6 +35,13 @@ const env = EnvironmentId.make("local");
 const threadId = ThreadId.make("segno-thread");
 const ref = scopeThreadRef(env, threadId);
 
+const home = {
+  now: new Date(2028, 1, 29, 23, 59).getTime(),
+  work: "진행 중인 작업이 없습니다.",
+  detail: "",
+  count: 0,
+};
+
 let host: HTMLDivElement;
 let root: Root;
 
@@ -411,6 +418,7 @@ it("renders custom app icon images with SVG fallback on error, and renders Room 
           value={{ environmentId: env, apps: [customIconApp], open: vi.fn(), active: true }}
         >
           <RoomDesktop
+            home={home}
             room={{ environmentId: env, companionId: "segno" }}
             shell={makeShell(layout)}
             windows={[]}
@@ -424,6 +432,7 @@ it("renders custom app icon images with SVG fallback on error, and renders Room 
     });
   };
   await renderDesktop(baseLayout);
+  expect(host.querySelector("[data-default-wallpaper], .room-prism")).toBeNull();
   const wpImg = host.querySelector<HTMLImageElement>('[data-rubato-room-wallpaper="image"]');
   expect(wpImg?.src).toBe(
     "http://127.0.0.1:3773/rubato/companion-apps/segno/_asset?path=assets%2Fbg.webp&__rubato_media=tok1",
@@ -441,6 +450,7 @@ it("renders custom app icon images with SVG fallback on error, and renders Room 
     customCss: null,
   });
   expect(host.querySelector('[data-rubato-room-wallpaper="css"]')).toBeTruthy();
+  expect(host.querySelector("[data-default-wallpaper], .room-prism")).toBeNull();
   expect(host.querySelector("style[data-rubato-room-custom-css]")).toBeNull();
 });
 
@@ -526,4 +536,56 @@ it("guarantees @scope ([data-rubato-apps-canvas]) isolation against @scope bypas
   // Valid CSS with braces inside strings and comments passes through intact.
   const valid = '.a::after { content: "a}b"; } /* } */ .b { width: calc(100% - 8px); }';
   expect(scopeRoomCss(valid)).toBe(`${outerPrefix}${valid}\n}`);
+});
+
+it("keeps read-only widgets independent of the mini-app service and rolls the calendar over with the clock", () => {
+  const chat = vi.fn();
+  const refresh = vi.fn();
+  const render = (now: number, failed: boolean) =>
+    act(() =>
+      root.render(
+        <RoomDesktop
+          room={{ environmentId: env, companionId: "segno" }}
+          home={{ ...home, now }}
+          shell={{
+            apps: [],
+            layout: starterRoom([]),
+            failed,
+            busy: false,
+            error: false,
+            refresh,
+            save: vi.fn(),
+            change: vi.fn(),
+          }}
+          windows={[]}
+          setWindows={vi.fn()}
+          threadId={threadId}
+          chat={chat}
+          open={vi.fn()}
+        />,
+      ),
+    );
+  render(home.now, true);
+  const current = () => host.querySelector('.room-calendar [aria-current="date"]')?.textContent;
+  expect(current()).toBe("29");
+  expect(host.querySelector(".room-day")?.textContent).toContain("29");
+  expect(host.querySelector(".room-today time")?.textContent).toContain("23:59");
+  expect(host.querySelector(".room-work strong")?.textContent).toBe("0");
+  expect(host.querySelector(".room-today img")).toBeNull();
+  expect(host.querySelectorAll(".room-dock .room-tile")).toHaveLength(3);
+  const click = (selector: string) =>
+    act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
+  click(".room-scroll > button");
+  expect(refresh).toHaveBeenCalledOnce();
+  render(home.now + 60_000, false);
+  expect(current()).toBe("1");
+  expect(host.querySelector(".room-day")?.textContent).toContain("1");
+  expect(host.querySelector(".room-today time")?.textContent).toContain("00:00");
+  expect(host.querySelector(".room-scroll > button")).toBeNull();
+  expect(host.querySelector(".room-home button, .room-home a, .room-divider")).toBeNull();
+  click(".room-today");
+  click(".room-work");
+  expect(chat).not.toHaveBeenCalled();
+  click("[data-room-chat]");
+  expect(chat).toHaveBeenCalledOnce();
 });

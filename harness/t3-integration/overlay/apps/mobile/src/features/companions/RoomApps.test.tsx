@@ -57,27 +57,48 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
 }));
 vi.mock("../../lib/useUniwindTheme", () => ({
   useUniwindTheme: () => ({
+    "--color-primary": "accent-fill",
+    "--color-primary-foreground": "contrast-ink",
+    "--color-foreground": "foreground-fill",
+    "--color-screen": "screen-ink",
     "--color-border-subtle": "#222",
     "--color-primary-text": "#49f",
     "--color-danger-foreground": "#f55",
     "--color-foreground-muted": "#999",
   }),
 }));
-vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/AppSymbol", () => ({
+  SymbolView: ({
+    name,
+    tintColor,
+    size,
+  }: {
+    name: string | { ios: string; android: string };
+    tintColor?: string;
+    size?: number;
+  }) => (
+    <i
+      data-icon={typeof name === "string" ? name : name[s.os]}
+      data-tint={tintColor}
+      data-size={size}
+    />
+  ),
+}));
+vi.mock("@tabler/icons-react-native/IconLayoutGridFilled", () => ({
+  default: ({ color, size }: { color: string; size: number }) => (
+    <i data-icon="grid" data-tint={color} data-size={size} />
+  ),
+}));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
 vi.mock("expo-image", () => ({
-  Image: ({
-    source,
-    onError,
-  }: {
-    source?: { uri?: string };
-    onError?: () => void;
-  }) => <img data-expo-image="" src={source?.uri} alt="" onError={onError} />,
+  Image: ({ source, onError }: { source?: { uri?: string }; onError?: () => void }) => (
+    <img data-expo-image="" src={source?.uri} alt="" onError={onError} />
+  ),
 }));
 vi.mock("react-native-svg", () => ({
-  default: "svg",
+  default: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
   Path: "path",
   Defs: "defs",
   LinearGradient: "lineargradient",
@@ -104,6 +125,7 @@ vi.mock("react-native-webview", async () => {
 vi.mock("react-native", () => {
   const box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
+    useWindowDimensions: () => ({ fontScale: 1 }),
     Platform: {
       get OS() {
         return s.os;
@@ -131,12 +153,19 @@ vi.mock("react-native", () => {
       children,
       onPress,
       accessibilityLabel,
+      style,
     }: {
+      style?: Record<string, unknown>;
       children?: ReactNode;
       onPress?: () => void;
       accessibilityLabel?: string;
     }) => (
-      <button type="button" aria-label={accessibilityLabel} onClick={onPress}>
+      <button
+        type="button"
+        aria-label={accessibilityLabel}
+        onClick={onPress}
+        data-tile={JSON.stringify(style)}
+      >
         {children}
       </button>
     ),
@@ -156,6 +185,13 @@ import { appLaunchId } from "@t3tools/shared/rubatoCompanionApps";
 import { roomItems } from "./roomModel";
 
 const env = "mac" as EnvironmentId;
+const system = {
+  // A legacy portrait supplied by a caller must never appear in the clock.
+  avatar: <span data-avatar="" />,
+  title: "Segno",
+  status: "idle" as const,
+  active: true,
+};
 const pinned: CompanionApp = {
   id: "notes",
   name: "Notes",
@@ -488,6 +524,8 @@ it("handles offline lists, seeds old lists, renders the dock, and restores the d
   await act(async () =>
     root.render(
       <RoomAppsGrid
+        system={system}
+        onTweak={vi.fn()}
         Dock={({ children }) => <div>{children}</div>}
         shell={shell}
         onOpen={open}
@@ -505,6 +543,17 @@ it("handles offline lists, seeds old lists, renders the dock, and restores the d
     host.querySelector<HTMLButtonElement>('button[aria-label="대화"]')!.click(),
   );
   expect(chat).toHaveBeenCalledOnce();
+  // The drawer lists only installed mini apps, not built-in shortcuts.
+  const tap = (label: string) =>
+    act(async () =>
+      host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click(),
+    );
+  expect(host.textContent).not.toContain("Segno");
+  await tap("미니앱");
+  expect(host.textContent).toContain("Map");
+  expect(host.textContent).not.toContain("Saved spots");
+  await tap("닫기");
+  expect(host.textContent).toContain("Saved spots");
 });
 
 it("keeps dock membership separate from legacy pins and confirms removal", async () => {
@@ -557,9 +606,7 @@ it("renders custom app icons and Room wallpapers (companion asset, gradient, and
     iconUrl: "/rubato/companion-apps/segno/_icon/notes?v=7",
   };
   await act(async () =>
-    root.render(
-      <AppLaunchCard app={withIcon} baseUrl="http://127.0.0.1:3773" onOpen={vi.fn()} />,
-    ),
+    root.render(<AppLaunchCard app={withIcon} baseUrl="http://127.0.0.1:3773" onOpen={vi.fn()} />),
   );
   const cardImg = host.querySelector<HTMLImageElement>("img[data-expo-image]");
   expect(cardImg?.src).toBe("http://127.0.0.1:3773/rubato/companion-apps/segno/_icon/notes?v=7");
@@ -620,6 +667,8 @@ it("renders custom app icons and Room wallpapers (companion asset, gradient, and
   await act(async () =>
     root.render(
       <RoomAppsGrid
+        system={system}
+        onTweak={vi.fn()}
         Dock={({ children }) => <div>{children}</div>}
         shell={makeShell("assets/bg.webp")}
         onOpen={vi.fn()}
@@ -642,6 +691,8 @@ it("renders custom app icons and Room wallpapers (companion asset, gradient, and
   await act(async () =>
     root.render(
       <RoomAppsGrid
+        system={system}
+        onTweak={vi.fn()}
         Dock={({ children }) => <div>{children}</div>}
         shell={makeShell("linear-gradient(135deg, #102030, #304050)")}
         onOpen={vi.fn()}
@@ -714,6 +765,8 @@ it("renders live widget WebViews on mobile Room with unlocked props, SDK bridge,
   await act(async () =>
     root.render(
       <RoomAppsGrid
+        system={system}
+        onTweak={vi.fn()}
         Dock={({ children }) => <div>{children}</div>}
         shell={shell}
         onOpen={onOpen}
@@ -777,4 +830,121 @@ it("renders live widget WebViews on mobile Room with unlocked props, SDK bridge,
   expect(
     host.querySelector<HTMLButtonElement>('button[aria-label="오프라인 위젯, 다시 시도"]'),
   ).toBeTruthy();
+});
+
+it.each(["ios", "android"] as const)(
+  "keeps %s widgets read-only and the empty drawer inside Room with zero installed apps",
+  async (os) => {
+    s.os = os;
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2027, 0, 2, 9, 43, 59));
+    const chat = vi.fn(),
+      draft = vi.fn(),
+      launch = vi.fn();
+    const row = { date: "2027-01-02", headline: "준비한 자료" };
+    s.post.mockImplementation(async (_env, _route, action) => {
+      if (action === "apps") return { apps: [] };
+      if (action === "companion-memory") return { records: [row] };
+      throw new Error(action);
+    });
+    function Home({ working }: { working: boolean }) {
+      const shell = useRoomApps(env, "segno", true);
+      return (
+        <RoomAppsGrid
+          shell={shell}
+          top={56}
+          Dock={({ children }) => <div data-dock="">{children}</div>}
+          system={{ ...system, status: working ? "working" : "idle" }}
+          onTweak={draft}
+          onChat={chat}
+          onOpen={launch}
+        />
+      );
+    }
+    const button = (label: string) =>
+      host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    const tap = async (label: string) => act(async () => button(label)!.click());
+    try {
+      await act(async () => root.render(<Home working={false} />));
+      expect(host.textContent).toContain("09:43");
+      expect(host.textContent).toContain("Segno");
+      expect(host.textContent).toContain("대기 중");
+      expect(host.querySelector("lineargradient")).not.toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      await act(async () => root.render(<Home working />));
+      expect(host.textContent).toContain("09:44");
+      expect(host.textContent).toContain("작업 중");
+      expect(host.textContent).toContain(row.headline);
+      expect(host.textContent).toContain(row.date);
+      expect(host.querySelectorAll("button")).toHaveLength(3);
+      expect(
+        [...host.querySelectorAll("[data-dock] button")].map((b) => b.getAttribute("aria-label")),
+      ).toEqual(["대화", "새 미니앱 요청하기", "미니앱"]);
+      expect(host.querySelector("[data-avatar], img")).toBeNull();
+      const tiles = [...host.querySelectorAll<HTMLButtonElement>("[data-dock] button")].map(
+        (control) => {
+          const style = JSON.parse(control.dataset.tile!);
+          const glyph = control.querySelector<HTMLElement>("[data-icon]")!.dataset;
+          expect(style.width).toBeGreaterThanOrEqual(56);
+          expect(style.height).toBe(style.width);
+          expect(style.borderCurve).toBe("continuous");
+          expect(style.borderRadius).toBeGreaterThan(style.width / 4);
+          expect(style.borderRadius).toBeLessThan(style.width / 3);
+          expect(Number(glyph.size)).toBeGreaterThanOrEqual(style.width / 2);
+          return [glyph.icon, style.backgroundColor, glyph.tint];
+        },
+      );
+      expect(tiles).toEqual([
+        [os === "ios" ? "message.fill" : "chat_bubble", "accent-fill", "contrast-ink"],
+        ["plus", "#999", "screen-ink"],
+        ["grid", "foreground-fill", "screen-ink"],
+      ]);
+      await tap("미니앱");
+      expect(host.textContent).toContain("아직 미니앱이 없어요.");
+      expect(host.querySelectorAll("button")).toHaveLength(3);
+      expect(chat).not.toHaveBeenCalled();
+      expect(draft).not.toHaveBeenCalled();
+      await tap("닫기");
+      expect(host.textContent).not.toContain("아직 미니앱이 없어요.");
+      expect(host.textContent).toContain("09:44");
+      await tap("새 미니앱 요청하기");
+      expect(draft).toHaveBeenCalledWith(expect.stringContaining("미니앱"));
+      await tap("대화");
+      expect(chat).toHaveBeenCalledOnce();
+      expect(launch).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.render(null));
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("keeps the clock, status and Dock when neither the app list nor records are available", async () => {
+  s.post.mockRejectedValue(new Error("offline"));
+  function Home() {
+    const shell = useRoomApps(env, "segno", true);
+    return (
+      <RoomAppsGrid
+        shell={shell}
+        top={56}
+        Dock={({ children }) => <div>{children}</div>}
+        system={{ ...system, status: "disconnected" }}
+        onTweak={vi.fn()}
+        onChat={vi.fn()}
+        onOpen={vi.fn()}
+      />
+    );
+  }
+  await act(async () => root.render(<Home />));
+  expect(host.textContent).toContain("오프라인");
+  expect(host.textContent).not.toContain("최근 기록");
+  expect(host.textContent).toMatch(/\d{2}:\d{2}/);
+  s.post.mockResolvedValue({ apps: [], records: [] });
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="다시 시도"]')!.click(),
+  );
+  expect(host.textContent).not.toContain("미니앱 목록을 불러올 수 없어요.");
+  expect(host.querySelectorAll("button")).toHaveLength(3);
 });

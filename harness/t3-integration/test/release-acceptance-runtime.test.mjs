@@ -297,15 +297,24 @@ test('the shipped bundle is import-closed: every module the engine and bridge lo
   for (const file of [...workers, 'engine/pi/rubato-features/codemode/src/kernels/js/worker-entry.js',
     'engine/pi/rubato-features/codemode/src/kernels/js/inline-worker-entry.js']) assert.ok(existsSync(path.join(dir, file)), file);
   const imports = ['harness/t3-integration/src/bridge.mjs', 'harness/t3-integration/src/voice/runtime.mjs',
+    'harness/t3-integration/src/companion/apps.mjs', 'harness/scheduler/src/launchd.mjs',
     'harness/pi-server/src/hosted-runtime.mjs', 'harness/msearch/msearch.mjs', 'packages/model-core/src/index.ts',
     'packages/rubato-config-core/src/index.ts', 'harness/pi-runtime/features/media-tools/src/research/cua-health.mjs',
     'harness/pi-runtime/features/media-tools/src/research/desktop-process.mjs', 'harness/t3-integration/agy-native-tools.mjs',
     'engine/pi/rubato-features/media-tools/src/webfetch/content.js', 'engine/pi/rubato-features/remote-surface/protocol.mjs'];
   if (process.platform === 'win32') imports.push(...workers, 'harness/companion/call-agent/agent.mjs');
   const urls = imports.map(file => pathToFileURL(path.join(dir, file)).href);
+  const appsUrl = pathToFileURL(path.join(dir, 'harness/t3-integration/src/companion/apps.mjs')).href;
   const box = sandbox(t);
   execFileSync(process.execPath, ['--preserve-symlinks', '--preserve-symlinks-main', '--input-type=module', '-e',
-    `for (const url of ${JSON.stringify(urls)}) await import(url)`],
+    `for (const url of ${JSON.stringify(urls)}) await import(url);
+    const { serveApp } = await import(${JSON.stringify(appsUrl)});
+    const sdk = await serveApp(new Request('http://localhost/rubato/companion-apps/_sdk.js'));
+    const kit = await serveApp(new Request('http://localhost/rubato/companion-apps/_kit.css'));
+    const sdkText = await sdk.text();
+    const kitText = await kit.text();
+    if (sdk.status !== 200 || !sdkText.includes('window.RubatoApp') || sdkText.includes('__rbRequire')) throw new Error('Invalid packaged app-sdk.js');
+    if (kit.status !== 200 || kitText.trim().length === 0) throw new Error('Invalid packaged app-kit.css');`],
     { cwd: box.home, env: { ...box.env, RUBATO_BUNDLE_DIR: dir }, timeout: 30_000 });
 });
 

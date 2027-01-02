@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { mobileColumn, MOBILE_COLUMNS, PANE_BREAKPOINTS, type MobileColumnKind } from "../../lib/rubatoResponsive";
 import { cardFieldFitsHalf, computeMobileTableLayout, parseTableCell } from "../../lib/rubatoMarkdownSegments";
 import {
-  BUBBLE_PADDING_X, HEADER_BUTTON, HEADER_DEPTH, HEADER_NAME_HEIGHT,
+  BUBBLE_PADDING_X, HEADER_AVATAR, HEADER_BUTTON, HEADER_DEPTH, HEADER_NAME_HEIGHT,
   ROOM_RIGHT, ROOM_SIDE, roomLayout, timeRevealOffset, timeRevealWidth,
 } from "./roomLayout";
 
@@ -10,6 +10,8 @@ describe("room geometry", () => {
   it("keeps the iPhone's original text bubble and header", () => {
     const layout = roomLayout(390, 1, 47, false);
     expect(layout.bubbleWidth).toBe(270);
+    expect([HEADER_AVATAR, HEADER_NAME_HEIGHT, HEADER_DEPTH]).toEqual([59, 31, 86]);
+    expect(layout.compactHeader).toBe(false);
     expect(layout.nameHeight).toBe(HEADER_NAME_HEIGHT);
     expect(layout.headerBottom).toBe(47 + HEADER_DEPTH);
   });
@@ -22,7 +24,11 @@ describe("room geometry", () => {
     expect(layout.headerBottom).toBeGreaterThanOrEqual(layout.headerTop + Math.max(HEADER_BUTTON,layout.nameHeight));
     expect(layout.nameHeight).toBeGreaterThanOrEqual(21 * scale + 10);
     expect(layout.nameWidth + 39).toBeLessThanOrEqual(width - 2 * ROOM_SIDE);
-    expect(layout.nameWidth + 4 * HEADER_BUTTON + 2 * ROOM_SIDE).toBeLessThanOrEqual(width);
+    const buttonsPerSide = layout.compactHeader ? 2 : 3;
+    expect(2 * (buttonsPerSide * HEADER_BUTTON + ROOM_SIDE) + HEADER_AVATAR).toBeLessThanOrEqual(width);
+    if (layout.compactHeader) {
+      expect(layout.nameWidth + 39 + 2 * (ROOM_SIDE + HEADER_BUTTON + 8)).toBeLessThanOrEqual(width);
+    }
     expect(layout.blockWidth).toBeGreaterThanOrEqual(layout.bubbleWidth);
     expect(layout.blockWidth).toBeLessThan(width - 2 * ROOM_SIDE);
     const measured = 61.3 * scale;

@@ -25,24 +25,30 @@ export const ROOM_RIGHT = RAIL_WIDTH + 8;
 export const COMPOSER_HEIGHT = 39;
 export const COMPOSER_SIDE = 28;
 export const COMPOSER_SIDE_TYPING = 16;
-/** The header: navigation, name, switch and overflow. */
+/** The header: glass buttons, the face, and the name's pill under it. */
 export const HEADER_BUTTON = 44;
-
+export const HEADER_AVATAR = 59;
 export const HEADER_NAME_HEIGHT = 31;
 /** From the top safe edge to the bottom of the name's pill. */
-export const HEADER_DEPTH = 58;
+export const HEADER_DEPTH = 86;
 
 /** Width is the room's own safe frame, not necessarily the whole window. */
 export function roomLayout(width: number, fontScale: number, top: number, android: boolean) {
   const nameHeight = Math.max(HEADER_NAME_HEIGHT, Math.ceil(21 * fontScale) + 10);
   const headerTop = android ? top + 6 : top;
+  // Three native bar buttons need a clear lane beside the face. Below that width,
+  // keep two per side and move Room to the leading edge of the name row.
+  const compactHeader = width < HEADER_AVATAR + 2 * (ROOM_SIDE + 3 * HEADER_BUTTON + 12);
+  const nameInset = ROOM_SIDE + (compactHeader ? HEADER_BUTTON + 12 : 0);
   const maxBubble = Math.max(2 * BUBBLE_PADDING_X, Math.floor(width - ROOM_SIDE - ROOM_RIGHT));
   const bubbleWidth = Math.min(maxBubble, 520, Math.floor(width * BUBBLE_MAX_WIDTH * Math.max(1, fontScale)));
   return {
     headerTop,
     nameHeight,
     headerBottom: headerTop + HEADER_DEPTH + nameHeight - HEADER_NAME_HEIGHT + (android ? 1 : 0),
-    nameWidth: Math.max(0, Math.min(220, width - 2 * ROOM_SIDE - 4 * HEADER_BUTTON - 12)),
+    compactHeader,
+    roomTop: headerTop + Math.max(HEADER_BUTTON, nameHeight) + 12,
+    nameWidth: Math.max(0, Math.min(220, width - 2 * nameInset - 39)),
     bubbleWidth,
     // A table needs stable constraints even when its contents switch to cards.
     blockWidth: Math.min(maxBubble, 600),

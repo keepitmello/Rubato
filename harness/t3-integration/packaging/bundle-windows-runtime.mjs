@@ -7,26 +7,31 @@ import path from "node:path";
 
 // Only run after Windows dependency collapse and validation of the original
 // closure. Compile a disposable sibling; callers publish only after validation.
-export async function bundleWindowsRuntime(source, out) {
-  const esbuild = createRequire(import.meta.url)("../../pi-server/node_modules/esbuild");
-  const root = realpathSync(source);
-  if (JSON.parse(readFileSync(path.join(root, "bundle.json"))).platform !== "win32") throw Error("Not a Windows stage");
-  const posix = (p) => p.split(path.sep).join("/");
-  const rel = (p) => posix(path.relative(root, p));
+// Browser or static assets whose extension matches `code` (.js/.mjs) and must
+// be copied verbatim instead of esbuild-bundled with Node runtime preambles.
+export const RAW_STATIC_ASSETS = new Set([
+  "harness/t3-integration/src/companion/app-sdk.js",
+]);
+
+/**
+ * Single canonical classifier for Windows compiled runtime outputs.
+ * Used both by `bundleWindowsRuntime()` and by fast static preflight coverage checks.
+ */
+export function planWindowsRuntime(files, { read, requireWsWrapper = true } = {}) {
+  if (typeof read !== "function") throw TypeError("planWindowsRuntime requires a read(relPath) function");
   const code = /\.(?:mjs|cjs|js|ts)$/;
   const pi = "engine/pi/node_modules/@earendil-works/";
   const features = "engine/pi/rubato-features/";
   const host = "harness/pi-server/src/";
   const call = "harness/companion/call-agent/";
   const agent = call + "node_modules/@livekit/agents/dist/";
+  const catalog = "node_modules/@earendil-works/pi-ai/";
   const group = (p) =>
     p.startsWith("engine/pi/node_modules/")
       ? "engine/pi/node_modules/"
       : p.includes("node_modules/")
         ? "node_modules/"
         : "";
-  const files = inventory(root);
-  const read = (p) => readFileSync(path.join(root, p), "utf8");
   // Stable paths that escape the import graph: hosted loads, child processes,
   // SDK/extension aliases, provider factories and worker URLs.
   const entries = new Set();
@@ -86,9 +91,11 @@ export async function bundleWindowsRuntime(source, out) {
       rubato-pi/src/role-contract.mjs rubato-pi/src/launch.mjs rubato-pi/src/anthropic-setup-token.mjs
       rubato-pi/src/claude-code-identity.mjs rubato-pi/src/extensions/remote-surface.mjs
       rubato-pi/src/rubato-stream.mjs rubato-pi/src/transforms/misc-claude-code-version.mjs
+      rubato-pi/src/engine-paths.mjs rubato-pi/src/select-node.mjs rubato-pi/scripts/sync-speed-data.mjs
       msearch/src/authority.mjs msearch/msearch.mjs pi-runtime/pi-version.mjs
       pi-runtime/features/child-runtime/stock-rpc-runtime.mjs
       pi-runtime/features/session-title/session-title.mjs scheduler/src/service.mjs scheduler/src/cli.mjs
+      scheduler/src/launchd.mjs
     `,
   );
   add(
@@ -96,12 +103,15 @@ export async function bundleWindowsRuntime(source, out) {
     `
       rubato-config-core/src/index.ts model-core/src/index.ts schedule-core/src/index.mjs
       rubato-runtime/src/dream/child-env.ts
+      rubato-config-core/src/schema/reasoning-vocabulary.ts
+      model-core/src/product-model-catalog.mjs model-core/src/agy-acp-run.mjs
+      model-core/src/agy-accounts.mjs model-core/src/dream-defaults.mjs
     `,
   );
   const loose =
     /^(?:engine\/plugin\/|engine\/pi\/rubato-features\/rubato-components\/(?!bootstrap\.mjs)|harness\/(?:skills|prompts)\/)|\.bundled\.mjs$|\/node_modules\/(?:jiti|@silvia-odwyer\/photon-node|@cursor\/sdk(?:-[^/]+)?|@statsig\/(?:js-client|client-core)|zod)\/|^node_modules\/(?:jiti|qrcode-terminal|@silvia-odwyer\/photon-node|@cursor\/sdk(?:-[^/]+)?|@statsig\/(?:js-client|client-core)|zod)\//;
   for (const f of files) {
-    if (!code.test(f) || loose.test(f) || f.endsWith(".d.ts")) continue;
+    if (!code.test(f) || loose.test(f) || RAW_STATIC_ASSETS.has(f) || f.endsWith(".d.ts")) continue;
     if (f.includes("node_modules/")) {
       if (
         /\/pi-(?:codemode\/dist\/runtime\/worker|coding-agent\/dist\/utils\/image-resize-worker)\.js$|\/openai\/resources\/evals\/evals\.mjs$/.test(
@@ -126,7 +136,11 @@ export async function bundleWindowsRuntime(source, out) {
   add(pi + "pi-coding-agent/dist/", "core/extensions/runner.js rubato-features/context-notes/extension.mjs");
   add(features, "media-tools/src/webfetch/content.js session-link/host-sdk.mjs");
   add("engine/pi/node_modules/", "jsdom/lib/jsdom/living/xhr/xhr-sync-worker.js");
-  entries.add(resolveWsWrapper(files, call));
+  if (requireWsWrapper) {
+    entries.add(resolveWsWrapper(files, call));
+  } else if (files.includes(call + "node_modules/ws/wrapper.mjs") || files.includes("node_modules/ws/wrapper.mjs")) {
+    entries.add(resolveWsWrapper(files, call));
+  }
   add(
     "harness/",
     `
@@ -158,7 +172,47 @@ export async function bundleWindowsRuntime(source, out) {
   // Desktop and T3 load these modules by joining paths outside the graph.
   add("harness/pi-runtime/features/media-tools/src/research/", "desktop-process.mjs cua-health.mjs");
   add("harness/t3-integration/src/voice/", "runtime.mjs");
+  add("harness/t3-integration/src/companion/", "apps.mjs");
   add(features, "remote-surface/protocol.mjs session-link/model-guide-runtime.mjs session-link/agent-allocation.mjs");
+  for (const asset of RAW_STATIC_ASSETS) {
+    if (entries.has(asset)) throw Error(`Raw static asset cannot also be an esbuild entry: ${asset}`);
+  }
+  // Pino transport workers are CJS programs loaded by filename, not by
+  // static imports from the LiveKit agent.
+  const cjs = files.filter(
+    (p) => p.startsWith(call + "node_modules/") && /(?:pino|thread-stream)\/lib\/worker(?:-pipeline)?\.js$/.test(p),
+  );
+  const keep = new Set(
+    files
+      .filter((f) => !f.startsWith(catalog))
+      .filter(
+        (f) =>
+          loose.test(f) ||
+          RAW_STATIC_ASSETS.has(f) ||
+          /\/@livekit\/(?:blingfire|local-inference)\/index.js$/.test(f) ||
+          f.includes("jsonc-parser/lib/umd/") ||
+          (!group(f) && !code.test(f) && !/(?:^|\/)(?:THIRD_PARTY_NOTICES\.md|README\.md|\.gitignore)$/.test(f)) ||
+          /\.(?:node|dll|exe|wasm|ogg|css|html|png|jpg|gif|proto|tmpl)$/.test(f) ||
+          (/\.json$/.test(f) &&
+            ((!f.endsWith("package.json") &&
+              /node_modules\/(?:@earendil-works|mdn-data|css-tree|jsdom|sharp|@img)\//.test(f)) ||
+              /node_modules\/(?:@code-yeongyu|@earendil-works|@livekit|@img|typebox|jsonc-parser|ws|quickjs-wasi|css-tree|sharp|undici|jsdom|pino|thread-stream)\//.test(
+                f,
+              ))),
+      ),
+  );
+  return { entries, keep, cjs, loose, catalog, group, code, call, staticAssets: RAW_STATIC_ASSETS };
+}
+
+export async function bundleWindowsRuntime(source, out) {
+  const esbuild = createRequire(import.meta.url)("../../pi-server/node_modules/esbuild");
+  const root = realpathSync(source);
+  if (JSON.parse(readFileSync(path.join(root, "bundle.json"))).platform !== "win32") throw Error("Not a Windows stage");
+  const posix = (p) => p.split(path.sep).join("/");
+  const rel = (p) => posix(path.relative(root, p));
+  const files = inventory(root);
+  const read = (p) => readFileSync(path.join(root, p), "utf8");
+  const { entries, keep, cjs, loose, catalog, group, code, call } = planWindowsRuntime(files, { read });
   const markers = new Map();
   // esbuild's CJS shim itself lives in a shared chunk. Preserve the URL
   // of each original source (including native require anchors), not the URL
@@ -329,11 +383,6 @@ export async function bundleWindowsRuntime(source, out) {
   )
     throw Error("Stock Pi CLI changed");
   generated.set(cli, `import "../../../../harness/pi-server/${cli}";\n`);
-  // Pino transport workers are CJS programs loaded by filename, not by
-  // static imports from the LiveKit agent.
-  const cjs = files.filter(
-    (p) => p.startsWith(call + "node_modules/") && /(?:pino|thread-stream)\/lib\/worker(?:-pipeline)?\.js$/.test(p),
-  );
   const workers = await esbuild.build({
     absWorkingDir: root,
     entryPoints: cjs,
@@ -364,27 +413,8 @@ export async function bundleWindowsRuntime(source, out) {
   for (const [k, blocks] of notices) generated.set(k, blocks.join("\n\n"));
   // Only the stock CLI shim and image/codemode workers use this root copy.
   // The graph must not accidentally start depending on a discarded catalog.
-  const catalog = "node_modules/@earendil-works/pi-ai/";
   if (Object.keys(result.metafile.inputs).some((key) => key.startsWith(catalog)))
     throw Error("Unexpected dependency on root Pi catalog");
-  const keep = new Set(
-    files
-      .filter((f) => !f.startsWith(catalog))
-      .filter(
-        (f) =>
-          loose.test(f) ||
-          /\/@livekit\/(?:blingfire|local-inference)\/index.js$/.test(f) ||
-          f.includes("jsonc-parser/lib/umd/") ||
-          (!group(f) && !code.test(f) && !/(?:^|\/)(?:THIRD_PARTY_NOTICES\.md|README\.md|\.gitignore)$/.test(f)) ||
-          /\.(?:node|dll|exe|wasm|ogg|css|html|png|jpg|gif|proto|tmpl)$/.test(f) ||
-          (/\.json$/.test(f) &&
-            ((!f.endsWith("package.json") &&
-              /node_modules\/(?:@earendil-works|mdn-data|css-tree|jsdom|sharp|@img)\//.test(f)) ||
-              /node_modules\/(?:@code-yeongyu|@earendil-works|@livekit|@img|typebox|jsonc-parser|ws|quickjs-wasi|css-tree|sharp|undici|jsdom|pino|thread-stream)\//.test(
-                f,
-              ))),
-      ),
-  );
   for (const f of keep) {
     mkdirSync(path.dirname(path.join(out, f)), { recursive: true });
     copyFileSync(path.join(root, f), path.join(out, f));

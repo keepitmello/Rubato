@@ -1,6 +1,7 @@
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 // Companion mini apps on mobile, matching web's RubatoCompanionApps.tsx.
 import type { ComponentType, PropsWithChildren } from "react";
+import IconLayoutGridFilled from "@tabler/icons-react-native/IconLayoutGridFilled";
 import { MenuView, type MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
@@ -31,6 +32,7 @@ import {
   ScrollView,
   Share,
   StyleSheet,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -47,16 +49,19 @@ import { awaitPrepared, postRubato } from "./rubatoHttp";
 const KO = {
   title: "미니앱",
   tabChat: "대화",
-  noRecords: "아직 기록이 없어요.",
+  working: "작업 중",
+  idle: "대기 중",
+  connecting: "연결 중…",
+  disconnected: "오프라인",
+  records: "최근 기록",
+  create: "새 미니앱 요청하기",
+  prompt: "이런 미니앱을 만들어 주세요: ",
+  emptyDrawer: "아직 미니앱이 없어요. + 버튼으로 원하는 미니앱을 요청하세요.",
   room: "방",
   enter: "방 열기",
   undo: "이전 방으로 되돌리기",
   reset: "기본 방으로 되돌리기",
   shell: "기본 OS 셸로 쓰기",
-  timeline: "타임라인",
-  art: "일러스트",
-  records: "기록 패널",
-  empty: "필요한 기능을 컴패니언에게 이야기해 보세요. 함께 만든 미니앱이 여기에 표시돼요.",
   missing: "더 이상 사용할 수 없는 미니앱이에요.",
   offline: "미니앱 상태를 확인할 수 없어요.",
   loadFailed: "미니앱 목록을 불러올 수 없어요.",
@@ -93,16 +98,19 @@ const KO = {
 const EN: Record<keyof typeof KO, string> = {
   title: "Mini apps",
   tabChat: "Chat",
-  noRecords: "No records yet.",
+  working: "Working",
+  idle: "Idle",
+  connecting: "Connecting…",
+  disconnected: "Offline",
+  records: "Latest record",
+  create: "Request a mini app",
+  prompt: "Please make a mini app that ",
+  emptyDrawer: "No mini apps yet. Tap + to request one.",
   room: "Room",
   enter: "Room",
   undo: "Restore previous room",
   reset: "Restore default room",
   shell: "Use as room shell",
-  timeline: "Timeline",
-  art: "Illustration",
-  records: "Records",
-  empty: "Tell your companion what you need. Mini apps you make together will appear here.",
   missing: "This mini app is no longer available.",
   offline: "Could not check mini apps.",
   loadFailed: "Could not load mini apps.",
@@ -244,7 +252,7 @@ function RoomWallpaperLayer({
 }) {
   const [failedUri, setFailedUri] = useState<string>();
   const parsed = parseRoomWallpaper(wallpaper);
-  if (!parsed) return null;
+  if (!parsed) return <RoomBackdrop />;
   if (parsed.kind === "asset" || parsed.kind === "url") {
     const uri =
       parsed.kind === "asset"
@@ -253,7 +261,7 @@ function RoomWallpaperLayer({
             wallpaperUrl ?? roomWallpaperAssetPath(companionId, parsed.path),
           )
         : parsed.url;
-    if (!uri || failedUri === uri) return null;
+    if (!uri || failedUri === uri) return <RoomBackdrop />;
     return (
       <Image
         source={{ uri }}
@@ -283,8 +291,7 @@ function RoomWallpaperLayer({
                   <Stop
                     key={idx}
                     offset={
-                      stop.offset ??
-                      `${Math.round((idx / Math.max(1, stops.length - 1)) * 100)}%`
+                      stop.offset ?? `${Math.round((idx / Math.max(1, stops.length - 1)) * 100)}%`
                     }
                     stopColor={stop.color}
                   />
@@ -296,8 +303,7 @@ function RoomWallpaperLayer({
                   <Stop
                     key={idx}
                     offset={
-                      stop.offset ??
-                      `${Math.round((idx / Math.max(1, stops.length - 1)) * 100)}%`
+                      stop.offset ?? `${Math.round((idx / Math.max(1, stops.length - 1)) * 100)}%`
                     }
                     stopColor={stop.color}
                   />
@@ -1092,10 +1098,158 @@ export function AppLaunchCard({
   );
 }
 
+interface RoomSystem {
+  readonly title: string;
+  readonly status: "connecting" | "disconnected" | "working" | "idle";
+  readonly active: boolean;
+}
+
+/** A quiet fold of the current theme behind the icons, replaced by any custom wallpaper. */
+function RoomBackdrop() {
+  const theme = useUniwindTheme();
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Svg
+        width="100%"
+        height="100%"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        accessible={false}
+      >
+        <Defs>
+          <LinearGradient id="room-fold" x1="0%" x2="100%" y1="0%" y2="90%">
+            <Stop offset="0%" stopColor={theme["--color-primary"]} stopOpacity={0.04} />
+            <Stop offset="100%" stopColor={theme["--color-primary"]} stopOpacity={0.34} />
+          </LinearGradient>
+        </Defs>
+        <Path d="M0 0 H100 V24 C68 60 38 23 0 72 Z" fill="url(#room-fold)" />
+        <Path d="M0 72 C38 23 68 60 100 24 V100 H0 Z" fill="url(#room-fold)" />
+        <Path d="M0 94 C43 54 72 92 100 51 V100 H0 Z" fill="url(#room-fold)" />
+      </Svg>
+    </View>
+  );
+}
+
+// The paired Mac returns the daily index newest first. Only keep a real headline;
+// an empty or unavailable index needs no placeholder on the home screen.
+function RoomRecordPreview({
+  environmentId,
+  companionId,
+  active,
+}: {
+  environmentId: EnvironmentId;
+  companionId: string;
+  active: boolean;
+}) {
+  type RecordDay = { date: string; headline: string };
+  const t = useAppsCopy();
+  const [latest, setLatest] = useState<RecordDay>();
+  useEffect(() => {
+    if (!active) return;
+    return startRoomPoll(60_000, async (signal) => {
+      const result = await postRubato<{ records: RecordDay[] }>(
+        environmentId,
+        "/rubato/memory",
+        "companion-memory",
+        { companionId },
+        { signal },
+      );
+      if (!signal.aborted) setLatest(result.records.find((day) => day.headline.trim()));
+    });
+  }, [environmentId, companionId, active]);
+  if (!latest) return null;
+  return (
+    <View
+      className="gap-2 bg-grouped-card p-4"
+      style={{
+        borderRadius:
+          Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
+      }}
+    >
+      <View className="flex-row flex-wrap justify-between gap-1">
+        <Text className="text-xs font-medium text-foreground-muted">{t("records")}</Text>
+        <Text className="text-xs text-foreground-muted tabular-nums">{latest.date}</Text>
+      </View>
+      <Text numberOfLines={3} className="text-base text-foreground">
+        {latest.headline}
+      </Text>
+    </View>
+  );
+}
+
+function RoomClock({ system }: { system: RoomSystem }) {
+  const { active } = system;
+  const t = useAppsCopy();
+  const locale = useLocale();
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (!active) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function update() {
+      const time = new Date();
+      setNow(time);
+      timer = setTimeout(update, 60_000 - (time.getTime() % 60_000));
+    }
+    update();
+    return () => clearTimeout(timer);
+  }, [active]);
+  return (
+    <View
+      className="min-h-40 justify-center gap-1 bg-grouped-card px-4 py-5"
+      style={{
+        borderRadius:
+          Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
+      }}
+    >
+      <Text className="text-center text-base font-semibold text-primary-text tabular-nums">
+        {now.toLocaleDateString(locale, { weekday: "long", month: "short", day: "numeric" })}
+      </Text>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        className="text-center font-medium text-foreground tabular-nums"
+        style={{ fontSize: 56, letterSpacing: -1.5, includeFontPadding: false }}
+      >
+        {now.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
+      </Text>
+      <Text
+        className="text-center text-sm text-foreground-muted"
+        numberOfLines={2}
+        ellipsizeMode="middle"
+      >
+        {system.title} · {t(system.status)}
+      </Text>
+    </View>
+  );
+}
+
+function RoomStarter({
+  system,
+  shell,
+}: {
+  system: RoomSystem;
+  shell: ReturnType<typeof useRoomApps>;
+}) {
+  return (
+    <View className="gap-3 px-1.5 pb-4">
+      <RoomClock system={system} />
+      {shell.environmentId && (
+        <RoomRecordPreview
+          key={`${shell.environmentId}:${shell.companionId}`}
+          environmentId={shell.environmentId}
+          companionId={shell.companionId}
+          active={system.active}
+        />
+      )}
+    </View>
+  );
+}
+
 export function RoomAppsGrid({
   shell,
   onOpen,
   onChat,
+  system,
   onTweak,
   top,
   Dock,
@@ -1104,17 +1258,21 @@ export function RoomAppsGrid({
   shell: ReturnType<typeof useRoomApps>;
   onOpen: (id: string) => void;
   onChat: () => void;
-  onTweak?: (draftText: string) => void;
+  system: RoomSystem;
+  onTweak: (draftText: string) => void;
   top: number;
 }) {
   const { apps, layout } = shell;
   const t = useAppsCopy();
   const theme = useUniwindTheme();
   const insets = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
   const [drawer, setDrawer] = useState(false);
   const [width, setWidth] = useState(320);
   const ordered = [...(layout?.items ?? [])].sort((a, b) => a.y - b.y || a.x - b.x);
   const find = (id: string) => apps.find((a) => a.id === id);
+  // User widgets take over the canvas. The drawer only lists actual mini apps.
+  const hasWidgets = ordered.some((item) => item.kind === "widget" && find(item.appId));
   const openFromWidget = useCallback(
     ({ appId }: CompanionAppOpenParams) => {
       if (!apps.some((a) => a.id === appId)) return false;
@@ -1134,18 +1292,28 @@ export function RoomAppsGrid({
     ...apps.filter((a) => !pinned.includes(a.id) && running(a)).map((a) => a.id),
     ...recent.map((a) => a.id),
   ];
-  const cell = Math.max(68, (width - 24) / Math.max(3, Math.floor((width - 24) / 88)));
+  // Leave enough room for at least one scrollable app on a 320 pt phone.
+  const dockSide = dock.length ? 52 : 60;
+  const dockTile = {
+    width: dockSide,
+    height: dockSide,
+    borderRadius: Math.round(dockSide * 0.28),
+    borderCurve: "continuous" as const,
+  };
+  const cell = Math.floor(
+    (width - 24) / Math.max(2, Math.floor((width - 24) / (72 * Math.max(1, fontScale)))),
+  );
   function icon(app: CompanionApp, small = false) {
     const tone = ["bg-primary", "bg-foreground", "bg-grouped-card"][appVector(app.icon).tone % 3];
-    const side = small ? 44 : 56;
-    const radius = small ? 13 : 16;
+    const side = small ? dockSide : 56;
+    const radius = small ? dockTile.borderRadius : 16;
     const iconUri = resolveMobileAssetUrl(shell.baseUrl, app.iconUrl);
     return (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={app.name}
         className="items-center justify-center gap-1 active:opacity-60"
-        style={{ width: small ? 50 : cell, minHeight: small ? 54 : 96 }}
+        style={{ width: small ? dockSide : cell, minHeight: small ? dockSide : 96 }}
         onPress={() => onOpen(app.id)}
       >
         <View
@@ -1154,6 +1322,7 @@ export function RoomAppsGrid({
             width: side,
             height: side,
             borderRadius: radius,
+            borderCurve: "continuous",
             borderWidth: StyleSheet.hairlineWidth,
           }}
         >
@@ -1161,12 +1330,17 @@ export function RoomAppsGrid({
             tile
             icon={app.icon}
             iconUrl={iconUri}
-            size={small ? 24 : 30}
+            size={small ? 28 : 30}
             boxSize={side}
             borderRadius={radius}
           />
         </View>
-        {running(app) && <View className="size-1 rounded-full bg-primary" />}
+        {running(app) && (
+          <View
+            className="size-1 rounded-full bg-primary"
+            style={small ? { position: "absolute", bottom: -8 } : undefined}
+          />
+        )}
         {!small && (
           <Text className="text-center text-xs font-medium text-foreground" numberOfLines={2}>
             {app.name}
@@ -1184,21 +1358,41 @@ export function RoomAppsGrid({
         companionId={shell.companionId}
       />
       <ScrollView
+        key={drawer ? "drawer" : "home"}
         contentContainerStyle={{
           paddingTop: top + 12,
-          paddingBottom: insets.bottom + 104,
+          paddingBottom: insets.bottom + 116,
           paddingHorizontal: 12,
         }}
       >
-        {!apps.length && (
+        {drawer && (
+          <View
+            className="mx-1.5 mb-3 gap-2 bg-grouped-card p-4"
+            style={{
+              borderRadius:
+                Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
+            }}
+          >
+            <Text accessibilityRole="header" className="text-lg font-semibold text-foreground">
+              {t("title")}
+            </Text>
+            {!apps.length && !shell.failed && (
+              <Text className="text-sm text-foreground-muted">
+                {t(shell.loaded ? "emptyDrawer" : "loading")}
+              </Text>
+            )}
+          </View>
+        )}
+        {(!drawer || !apps.length) && !hasWidgets && <RoomStarter system={system} shell={shell} />}
+        {shell.failed && (
           <Pressable
             accessibilityRole="button"
-            disabled={!shell.failed}
+            accessibilityLabel={t("retry")}
             onPress={shell.refresh}
-            className="min-h-11 justify-center px-5 py-12"
+            className="min-h-11 justify-center px-5 py-3"
           >
-            <Text className="text-center text-foreground-muted">
-              {t(shell.failed ? "retry" : shell.loaded ? "empty" : "loading")}
+            <Text className="text-center text-foreground">
+              {t("loadFailed")} {t("retry")}
             </Text>
           </Pressable>
         )}
@@ -1221,7 +1415,7 @@ export function RoomAppsGrid({
                     onOpen={onOpen}
                     onOpenApp={openFromWidget}
                     onRoomChanged={shell.refresh}
-                    {...(onTweak ? { onTweak } : {})}
+                    onTweak={onTweak}
                   />
                 </View>
               );
@@ -1239,47 +1433,73 @@ export function RoomAppsGrid({
           accessibilityRole="button"
           accessibilityLabel={t("tabChat")}
           onPress={onChat}
-          className="size-11 items-center justify-center rounded-2xl bg-primary"
-        >
-          <SymbolView name="text.bubble" size={22} tintColorClassName="text-primary-foreground" />
-        </Pressable>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0, flexShrink: 1 }}
-          contentContainerStyle={{ paddingHorizontal: 5, gap: 3 }}
-        >
-          {dock.map((id, index) => {
-            const app = find(id);
-            return app ? (
-              <View key={id} className="flex-row items-center">
-                {index === pinned.length && index > 0 && (
-                  <View
-                    style={{
-                      height: 32,
-                      width: StyleSheet.hairlineWidth,
-                      marginHorizontal: 6,
-                      backgroundColor: theme["--color-border-subtle"],
-                    }}
-                  />
-                )}
-                {icon(app, true)}
-              </View>
-            ) : null;
-          })}
-        </ScrollView>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("title")}
-          accessibilityState={{ selected: drawer }}
-          onPress={() => setDrawer(!drawer)}
-          className="size-11 items-center justify-center"
+          className="items-center justify-center active:opacity-60"
+          style={{ ...dockTile, backgroundColor: theme["--color-primary"] }}
         >
           <SymbolView
-            name={drawer ? "xmark" : "square.grid.2x2"}
-            size={23}
-            tintColorClassName="text-foreground"
+            name={{ ios: "message.fill", android: "chat_bubble" }}
+            size={Math.round(dockSide * 0.55)}
+            tintColor={theme["--color-primary-foreground"]}
           />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("create")}
+          onPress={() => onTweak(t("prompt"))}
+          className="items-center justify-center active:opacity-60"
+          style={{ ...dockTile, backgroundColor: theme["--color-foreground-muted"] }}
+        >
+          <SymbolView
+            name="plus"
+            size={Math.round(dockSide * 0.5)}
+            weight="bold"
+            tintColor={theme["--color-screen"]}
+          />
+        </Pressable>
+        {dock.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0, flexShrink: 1 }}
+            contentContainerStyle={{ gap: 12, paddingVertical: 8 }}
+            className="-my-2"
+          >
+            {dock.map((id, index) => {
+              const app = find(id);
+              return app ? (
+                <View key={id} className="flex-row items-center">
+                  {index === pinned.length && index > 0 && (
+                    <View
+                      style={{
+                        height: 32,
+                        width: StyleSheet.hairlineWidth,
+                        marginHorizontal: 6,
+                        backgroundColor: theme["--color-border-subtle"],
+                      }}
+                    />
+                  )}
+                  {icon(app, true)}
+                </View>
+              ) : null;
+            })}
+          </ScrollView>
+        )}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={drawer ? t("close") : t("title")}
+          accessibilityState={{ expanded: drawer }}
+          onPress={() => setDrawer(!drawer)}
+          className="items-center justify-center active:opacity-60"
+          style={{ ...dockTile, backgroundColor: theme["--color-foreground"] }}
+        >
+          {drawer ? (
+            <SymbolView name="xmark" size={26} weight="bold" tintColor={theme["--color-screen"]} />
+          ) : (
+            <IconLayoutGridFilled
+              size={Math.round(dockSide * 0.6)}
+              color={theme["--color-screen"]}
+            />
+          )}
         </Pressable>
       </Dock>
     </View>

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Typecheck gate for the Rubato-overlaid T3 workspace (web, desktop, server).
+// Typecheck gate for the Rubato-overlaid T3 workspace (web, desktop, server, mobile).
 // `vp build` strips TypeScript without checking types, so contract mismatches
 // like calling `.filter()` on a `{ environments }` hook return object pass the
-// build and crash at runtime on `/`. This gate runs `effect-tsgo tsc --noEmit`
-// in parallel across `apps/web`, `apps/desktop`, and `apps/server`, failing on:
-//   1. Any diagnostic inside `apps/web/` or `apps/desktop/` (overlay or upstream).
+// build and crash at runtime on `/`. This gate runs `effect-tsgo tsrs --noEmit`
+// in parallel across `apps/web`, `apps/desktop`, `apps/server`, and `apps/mobile`, failing on:
+//   1. Any diagnostic inside `apps/web/`, `apps/desktop/`, or `apps/mobile/` (overlay or upstream).
 //   2. Any diagnostic inside any file added or modified by the Rubato overlay.
 // Untouched upstream diagnostics outside those scopes are reported and ignored
 // so upstream pin bumps do not break unrelated checks.
@@ -21,6 +21,7 @@ export const DEFAULT_PROJECTS = [
   { name: 'web', tsconfig: 'apps/web/tsconfig.json', strictPrefixes: ['apps/web/'] },
   { name: 'desktop', tsconfig: 'apps/desktop/tsconfig.json', strictPrefixes: ['apps/desktop/'] },
   { name: 'server', tsconfig: 'apps/server/tsconfig.json', strictPrefixes: [] },
+  { name: 'mobile', tsconfig: 'apps/mobile/tsconfig.json', strictPrefixes: ['apps/mobile/'] },
 ];
 
 const DIAGNOSTIC_HEADER_RE = /^([^\s(][^(]*?)\((\d+),(\d+)\):\s+error\s+(TS\d+):\s+(.*)$/;
@@ -119,7 +120,7 @@ function runTsgoProject(tsgoBin, t3Dir, project) {
     const started = Date.now();
     const child = spawn(
       tsgoBin,
-      ['tsc', '--noEmit', '--pretty', 'false', '-p', project.tsconfig],
+      ['tsrs', '--noEmit', '--pretty', 'false', '-p', project.tsconfig],
       { cwd: t3Dir, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     let stdout = '';
@@ -168,7 +169,7 @@ async function runCli(argv) {
     ...collectModifiedT3Paths(t3Dir),
   ]);
   console.log(
-    `[typecheck-gate] Running effect-tsgo tsc --noEmit in parallel for ${projects.map((p) => p.name).join(', ')} in ${t3Dir}`,
+    `[typecheck-gate] Running effect-tsgo tsrs --noEmit in parallel for ${projects.map((p) => p.name).join(', ')} in ${t3Dir}`,
   );
 
   const results = await Promise.all(projects.map((project) => runTsgoProject(tsgoBin, t3Dir, project)));

@@ -11,10 +11,11 @@ import { CommonActions, useIsFocused, useNavigation, useRoute, type RouteProp, t
 import { MenuView } from "@react-native-menu/menu";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { BlurView } from "expo-blur";
-import {postRubato} from "./rubatoHttp";
+import IconSearch from "@tabler/icons-react-native/IconSearch";
+import IconPhone from "@tabler/icons-react-native/IconPhone";
 import * as Haptics from "expo-haptics";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { ActivityIndicator, Alert, BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   FadeInDown,
@@ -64,6 +65,8 @@ import { buildThreadFeed, createThreadFeedCache } from "@t3tools/client-runtime/
 import type { ComposerEditorHandle, ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { getComposerDraftSnapshot, useComposerDraft } from "../../state/use-composer-drafts";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
+import { threadFollowsConnection } from "@t3tools/client-runtime/state/models";
+import { useQuietThreadShellSelector } from "../../state/entities";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import {
   useQuietThreadStructure,
@@ -87,6 +90,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { clearThreadComposerError, threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { SentMessageEditBanner, SentMessageMenu, useEditedMessageId, type SentMessageLabels } from "../rubato-message-edit/SentMessageMenu";
 import "../rubato-cache/coldCacheGuard";
+import { RubatoContextRingButton, useRubatoContextRingIcon } from "../rubato-cache/RubatoContextRingButton";
 import { BubbleAttachments } from "./BubbleAttachments";
 import { BubbleFiles } from "./BubbleFiles";
 import { BubbleMarkdown } from "./BubbleMarkdown";
@@ -117,7 +121,7 @@ import {
   COMPOSER_SIDE_TYPING,
   GAP_BEFORE_GROUP,
   GAP_IN_GROUP,
-
+  HEADER_AVATAR,
   HEADER_BUTTON,
   ROW_TIME_SIZE,
   roomLayout,
@@ -203,8 +207,10 @@ function RoomDock({ children }: React.PropsWithChildren) {
         bottom: Math.max(12, insets.bottom),
         alignSelf: "center",
         maxWidth: "94%",
-        padding: 7,
-        borderRadius: 26,
+        padding: 12,
+        gap: 12,
+        borderRadius: 30,
+        borderCurve: "continuous",
         flexDirection: "row",
         alignItems: "center",
       }}
@@ -213,57 +219,62 @@ function RoomDock({ children }: React.PropsWithChildren) {
     </GlassSurface>
   );
 }
-function RoomRecords({ env, id, close }: { env: EnvironmentId; id: string; close: () => void }) {
-  const [records, setRecords] = useState<{ date: string; headline: string }[] | null>();
+
+/**
+ * The face with its name in a glass pill under it, over the stack's own transparent bar: the bar
+ * keeps iOS's glass back button, the call button and the swipe back (hiding the bar turns UIKit's
+ * swipe back off; user b29122dd, a127a93e). Messages lays its header out the same way. The name
+ * pill opens the profile, where the picture changes; the face sits over the bar, which takes taps
+ * there.
+ */
+function RoomHeader(props: {
+  readonly companion: CompanionEntry | null;
+  readonly title: string;
+  readonly onRoom: () => void;
+  readonly onProfile: () => void;
+  /** What hangs under the header (a first conversation's chips): the soft edge reaches past it. */
+  readonly below: number;
+}) {
   const t = useAppsCopy();
-  useEffect(() => {
-    const controller = new AbortController();
-    void postRubato<{ records: { date: string; headline: string }[] }>(
-      env,
-      "/rubato/memory",
-      "companion-memory",
-      { companionId: id },
-      { signal: controller.signal },
-    ).then(
-      (result) => {
-        if (!controller.signal.aborted) setRecords(result.records);
-      },
-      () => {
-        if (!controller.signal.aborted) setRecords(null);
-      },
-    );
-    return () => controller.abort();
-  }, [env, id]);
+  const { headerTop, headerBottom, nameHeight, nameWidth, compactHeader } = useContext(RoomMeasures)!;
+  const named = props.companion === null || props.companion.macTitle !== null;
+  // Centre the 44 pt press target around the measured pill, without moving its glass.
+  const nameOffset = -3 - Math.max(0, (HEADER_BUTTON - nameHeight) / 2);
   return (
-    <Modal visible presentationStyle="pageSheet" onRequestClose={close}>
-      <View className="flex-1 bg-sheet-solid px-5 pt-10">
-        <View className="flex-row items-center justify-between">
-          <Text className="text-lg font-semibold text-foreground">{t("records")}</Text>
-          <Pressable
-            className="size-11 items-center justify-center"
-            accessibilityRole="button"
-            accessibilityLabel={t("close")}
-            onPress={close}
-          >
-            <SymbolView name="xmark" size={18} tintColorClassName="text-foreground" />
-          </Pressable>
-        </View>
-        <ScrollView>
-          {records?.length ? (
-            records.map((row) => (
-              <View key={row.date} className="py-3">
-                <Text className="text-xs text-foreground-muted">{row.date}</Text>
-                <Text className="text-foreground">{row.headline}</Text>
-              </View>
-            ))
-          ) : (
-            <Text className="text-foreground-muted">
-              {t(records === null ? "offline" : records ? "noRecords" : "loading")}
-            </Text>
-          )}
-        </ScrollView>
+    <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, top: 0, height: headerBottom + props.below + 24 }}>
+      <TopEdge height={headerBottom + props.below} />
+      {compactHeader && (
+        <Pressable
+          accessibilityRole="button" accessibilityLabel={t("enter")} onPress={props.onRoom}
+          className="absolute items-center justify-center active:opacity-60"
+          style={{ top: headerTop + 52, left: ROOM_SIDE, width: HEADER_BUTTON, height: HEADER_BUTTON }}
+        >
+          <GlassSurface chrome="none" className="size-11 items-center justify-center">
+            <SymbolView name="square.grid.2x2" size={20} tintColorClassName="accent-foreground" />
+          </GlassSurface>
+        </Pressable>
+      )}
+      <View pointerEvents="box-none" accessibilityRole="header" accessibilityLabel={props.title} style={{ position: "absolute", left: 0, right: 0, top: Math.max(0, headerTop - (Platform.OS === "ios" ? 1.5 : 0)), alignItems: "center" }}>
+        <CompanionAvatar companionId={props.companion?.id} art={props.companion?.art ?? null} title={named ? props.title : "?"} size={HEADER_AVATAR} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${props.title}, ${copy.profile}`}
+          onPress={props.onProfile}
+          style={{ marginTop: nameOffset, minHeight: HEADER_BUTTON, justifyContent: "center" }}
+          className="active:opacity-70"
+        >
+        <GlassSurface
+          chrome="none"
+          style={{ height: nameHeight, borderRadius: nameHeight / 2, paddingLeft: 14, paddingRight: 11, flexDirection: "row", alignItems: "center", gap: 4 }}
+        >
+          <Text numberOfLines={1} className="font-t3-bold text-foreground" style={{ fontSize: 17, lineHeight: 21, includeFontPadding: false, maxWidth: nameWidth }}>
+            {props.title}
+          </Text>
+          <SymbolView name="chevron.right" size={10} weight="bold" tintColorClassName="accent-icon-muted" />
+        </GlassSurface>
+        </Pressable>
       </View>
-    </Modal>
+    </View>
   );
 }
 
@@ -878,7 +889,6 @@ function RoomBody(props: {
   readonly onRetryApps: () => void;
   readonly onOpenApp: (appId: string) => void;
   readonly appsCovered: boolean;
-  readonly rail:boolean;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -1289,7 +1299,7 @@ function RoomBody(props: {
             keyboardShouldPersistTaps="handled"
           />
           </TableParentPanContext>
-          {props.rail&&<RoomRail ref={dismissIndex} timeline={timeline} top={headerHeight + 8} bottom={composerHeight + 8} reveal={reveal} />}
+          <RoomRail ref={dismissIndex} timeline={timeline} top={headerHeight + 8} bottom={composerHeight + 8} reveal={reveal} />
           </RoomHits></RoomViewport>
           {/* Anchor to the keyboard-resized list, not the room's outer padding box. */}
           {awayFromEnd ? (
@@ -1370,139 +1380,137 @@ function OtherRoomFrame({ children }: React.PropsWithChildren) {
 }
 const RoomFrame = Platform.OS === "ios" ? IosRoomFrame : OtherRoomFrame;
 
-// Keep the native iOS bar for swipe-back. Android supplies its own back button.
-function RoomHeader({
-  title,
-  onProfile,
-  room,
-  select,
-  actions,
-  gutter,
-  below,
-}: {
-  title: string;
-  onProfile: () => void;
-  room: boolean;
-  select: (room: boolean) => void;
-  actions: { title: string; id: string; run: () => void }[];
-  gutter: number;
-  below: number;
-}) {
-  const navigation = useNavigation();
-  const sidebar = useSidebarToggle();
+type RoomActions = {
+  readonly gutter: number;
+  readonly environmentId: string | undefined;
+  readonly threadId: string | undefined;
+  readonly onRoom: () => void;
+  readonly onWork: () => void;
+  readonly onSearch: () => void;
+  readonly onCall: () => void;
+  readonly callLabel: string;
+};
+
+// Android hides the native stack bar. Its placed Toolbar is a no-op.
+function AndroidRoomActions({ environmentId, threadId, onRoom, onWork, onSearch, onCall, callLabel }: RoomActions) {
   const gt = useGT();
   const t = useAppsCopy();
+  const navigation = useNavigation();
+  const theme = useUniwindTheme();
+  const sidebar = useSidebarToggle();
   const leading = navigation.canGoBack() ? null : sidebar;
-  const { headerTop, headerBottom, nameWidth } = useContext(RoomMeasures)!;
-  const back = leading?.onPress ?? (() => navigation.goBack());
-  const name = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${title}, ${copy.profile}`}
-      className="min-h-11 min-w-0 shrink justify-center px-1"
-      onPress={onProfile}
-    >
-      <Text
-        numberOfLines={1}
-        style={{ maxWidth: Math.max(44, nameWidth) }}
-        className="font-t3-bold text-foreground"
-      >
-        {title}
-      </Text>
-    </Pressable>
+  const { headerTop, compactHeader } = useContext(RoomMeasures)!;
+  const button = { width: HEADER_BUTTON, height: HEADER_BUTTON };
+  return (
+    <View pointerEvents="box-none" className="absolute flex-row justify-between"
+      style={{ top: headerTop + 6, left: ROOM_SIDE, right: ROOM_SIDE }}>
+      <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2, flexDirection: "row" }}>
+        <Pressable style={button} className="items-center justify-center active:opacity-60"
+          accessibilityRole="button" accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
+          onPress={leading?.onPress ?? (() => navigation.goBack())}>
+          <SymbolView name={leading?.icon ?? "chevron.left"} size={24} tintColorClassName="accent-foreground" />
+        </Pressable>
+        {!compactHeader && (
+          <Pressable style={button} className="items-center justify-center active:opacity-60"
+            accessibilityRole="button" accessibilityLabel={t("enter")} onPress={onRoom}>
+            <SymbolView name="square.grid.2x2" size={20} tintColorClassName="accent-foreground" />
+          </Pressable>
+        )}
+        {environmentId && threadId ? (
+          <RubatoContextRingButton size={HEADER_BUTTON} environmentId={environmentId} threadId={threadId}
+            accessibilityLabel={gt`Work`} onPress={onWork} />
+        ) : null}
+      </GlassSurface>
+      <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2, flexDirection: "row" }}>
+        <Pressable style={button} className="items-center justify-center active:opacity-60"
+          accessibilityRole="button" accessibilityLabel={callLabel} onPress={onCall}>
+          <IconPhone size={21} color={theme["--color-foreground"]} />
+        </Pressable>
+        {environmentId && threadId ? <Pressable style={button} className="items-center justify-center active:opacity-60"
+          accessibilityRole="button" accessibilityLabel={copy.searchRoom} onPress={onSearch}>
+          <IconSearch size={21} color={theme["--color-foreground"]} />
+        </Pressable> : null}
+      </GlassSurface>
+    </View>
   );
-  const toggle = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={room ? t("tabChat") : `${title}, ${t("enter")}`}
-      onPress={() => select(!room)}
-      className="min-h-11 flex-row items-center justify-center gap-1.5 rounded-full bg-primary px-2 active:opacity-70"
-      style={{ width: 2 * HEADER_BUTTON }}
-    >
-      <SymbolView
-        name={room ? "text.bubble" : "square.grid.2x2"}
-        size={18}
-        tintColorClassName="text-primary-foreground"
-      />
-      <Text
-        className="shrink text-sm font-semibold text-primary-foreground"
-        adjustsFontSizeToFit
-        numberOfLines={1}
-      >
-        {t(room ? "tabChat" : "enter")}
-      </Text>
-    </Pressable>
+}
+
+function IosRoomActions({ environmentId, threadId, onRoom, onWork, onSearch, onCall, callLabel, gutter }: RoomActions) {
+  const gt = useGT();
+  const t = useAppsCopy();
+  const navigation = useNavigation();
+  const sidebar = useSidebarToggle();
+  const leading = navigation.canGoBack() ? null : sidebar;
+  const { compactHeader } = useContext(RoomMeasures)!;
+  const ring = useRubatoContextRingIcon({ environmentId, threadId, accessibilityLabel: gt`Work` });
+  return (
+    <>
+      <Toolbar placement="left">
+        {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
+        {leading || (gutter > 0 && navigation.canGoBack()) ? (
+          <Toolbar.Button icon={leading?.icon ?? "chevron.left"} accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
+            onPress={leading?.onPress ?? (() => navigation.goBack())} />
+        ) : null}
+        {compactHeader ? (
+          environmentId && threadId ? <Toolbar.Button icon={ring.icon} accessibilityLabel={ring.accessibilityLabel} onPress={onWork} /> : null
+        ) : <Toolbar.Button accessibilityLabel={t("enter")} icon="square.grid.2x2" onPress={onRoom} />}
+      </Toolbar>
+      <Toolbar placement="right">
+        {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
+        {environmentId && threadId ? <Toolbar.Button accessibilityLabel={copy.searchRoom} icon="magnifyingglass" onPress={onSearch} /> : null}
+        <Toolbar.Button accessibilityLabel={callLabel} icon="phone.fill" onPress={onCall} />
+        {/* UIKit lays out right-bar items from the outside in. */}
+        {!compactHeader && environmentId && threadId ? (
+          <Toolbar.Button icon={ring.icon} accessibilityLabel={ring.accessibilityLabel} onPress={onWork} />
+        ) : null}
+      </Toolbar>
+    </>
+  );
+}
+const RoomActions = Platform.OS === "android" ? AndroidRoomActions : IosRoomActions;
+
+function RoomHomeHeader({ gutter, onChat, actions }: {
+  gutter: number;
+  onChat: () => void;
+  actions: { title: string; id: string; run: () => void }[];
+}) {
+  const t = useAppsCopy();
+  const { headerTop, roomTop } = useContext(RoomMeasures)!;
+  if (Platform.OS === "ios") return (
+    <>
+      <TopEdge height={roomTop - 12} />
+      <Toolbar placement="left">
+        {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
+        <Toolbar.Button icon="chevron.left" accessibilityLabel={t("tabChat")} onPress={onChat} />
+      </Toolbar>
+      <Toolbar placement="right">
+        {actions.length && gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
+        {actions.length ? (
+          <Toolbar.Menu icon="ellipsis" accessibilityLabel={t("more")}>
+            {actions.map(({ id, title, run }) => <Toolbar.MenuAction key={id} onPress={run}>{title}</Toolbar.MenuAction>)}
+          </Toolbar.Menu>
+        ) : null}
+      </Toolbar>
+    </>
   );
   return (
-    <View
-      pointerEvents="box-none"
-      className="absolute inset-x-0 top-0"
-      style={{ height: headerBottom + below + 24 }}
-    >
-      <TopEdge height={headerBottom + below} />
-      {Platform.OS === "ios" ? (
-        <>
-          <Toolbar placement="left">
-            {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
-            {leading || gutter > 0 ? (
-              <Toolbar.Button
-                icon={leading?.icon ?? "chevron.left"}
-                accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
-                onPress={back}
-              />
-            ) : null}
-            <Toolbar.Custom>{name}</Toolbar.Custom>
-          </Toolbar>
-          <Toolbar placement="right">
-            {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
-            <Toolbar.Custom>{toggle}</Toolbar.Custom>
-            <Toolbar.Menu icon="ellipsis" accessibilityLabel={t("more")}>
-              {actions.map((action) => (
-                <Toolbar.MenuAction key={action.id} onPress={action.run}>
-                  {action.title}
-                </Toolbar.MenuAction>
-              ))}
-            </Toolbar.Menu>
-          </Toolbar>
-        </>
-      ) : (
-        <View
-          style={{ top: headerTop, left: ROOM_SIDE, right: ROOM_SIDE }}
-          className="absolute flex-row items-center"
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
-            style={{ width: HEADER_BUTTON, height: HEADER_BUTTON }}
-            className="items-center justify-center"
-            onPress={back}
-          >
-            <SymbolView
-              name={leading?.icon ?? "chevron.left"}
-              size={22}
-              tintColorClassName="text-foreground"
-            />
-          </Pressable>
-          {name}
-          <View className="flex-1" />
-          {toggle}
-          <MenuView
-            actions={actions.map(({ id, title }) => ({ id, title }))}
-            onPressAction={({ nativeEvent }) =>
-              actions.find((a) => a.id === nativeEvent.event)?.run()
-            }
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t("more")}
-              className="size-11 items-center justify-center"
-            >
-              <SymbolView name="ellipsis" size={21} tintColorClassName="text-foreground" />
+    <>
+      <TopEdge height={roomTop - 12} />
+      <View className="absolute flex-row items-center" style={{ top: headerTop, left: ROOM_SIDE, right: ROOM_SIDE }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t("tabChat")} onPress={onChat} className="size-11 items-center justify-center">
+          <SymbolView name="chevron.left" size={22} tintColorClassName="accent-foreground" />
+        </Pressable>
+        <Text accessibilityRole="header" className="flex-1 text-center text-lg font-semibold text-foreground">{t("room")}</Text>
+        {actions.length ? (
+          <MenuView actions={actions.map(({ id, title }) => ({ id, title }))}
+            onPressAction={({ nativeEvent }) => actions.find((a) => a.id === nativeEvent.event)?.run()}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("more")} className="size-11 items-center justify-center">
+              <SymbolView name="ellipsis" size={21} tintColorClassName="accent-foreground" />
             </Pressable>
           </MenuView>
-        </View>
-      )}
-    </View>
+        ) : <View className="size-11" />}
+      </View>
+    </>
   );
 }
 
@@ -1543,17 +1551,16 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
         {timeSample}
       </Text>
       <RoomMeasures value={measures}>
-        <RoomContent gutter={column.gutter} paneWidth={column.width} />
+        <RoomContent gutter={column.gutter} />
       </RoomMeasures>
     </View>
   );
 }
 
-function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: number }) {
+function RoomContent({ gutter }: { readonly gutter: number }) {
   const measures = useContext(RoomMeasures)!;
   const insets = useSafeAreaInsets();
   const appsCopy = useAppsCopy();
-  const gt = useGT();
   const route = useRoute<RouteProp<Record<string, CompanionRoomParams>>>();
   const navigation = useNavigation();
   const focused = useIsFocused();
@@ -1581,9 +1588,6 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
   const [chipsHeight, setChipsHeight] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [view, setView] = useState<boolean>();
-  const [rail, setRail] = useState(true);
-  const [records, setRecords] = useState(false);
-  const [art, setArt] = useState(false);
   const [openAppId, setOpenAppId] = useState<string | null>(null);
   const miniApps = useRoomApps(
     environmentId ? (environmentId as EnvironmentId) : null,
@@ -1594,19 +1598,30 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
   useEffect(() => {
     setView(undefined);
     setOpenAppId(null);
-    setRecords(false);
-    setArt(false);
   }, [roomKey]);
   const { layout } = miniApps;
   useEffect(() => {
     if (layout) setView((prev) => prev ?? layout.defaultView === "room");
   }, [layout]);
   const inRoom = view ?? layout?.defaultView === "room";
+  const statusRef = useMemo(() => inRoom && environmentId && threadId
+    ? { environmentId: environmentId as EnvironmentId, threadId: threadId as ThreadId }
+    : null, [inRoom, environmentId, threadId]);
+  const roomStatus = useQuietThreadShellSelector(statusRef, thread => {
+    if (!thread || thread.connectionPhase === "connecting" || thread.connectionPhase === "reconnecting") return "connecting";
+    if (thread.connectionPhase === "offline" || thread.connectionPhase === "error" || thread.connectionPhase === "unsupported") return "disconnected";
+    return threadFollowsConnection(thread) ? "working" : "idle";
+  });
   const select = useCallback((room: boolean) => {
     Keyboard.dismiss();
     setSearchOpen(false);
     setView(room);
   }, []);
+  useEffect(() => {
+    if (!focused || !inRoom || Platform.OS !== "android") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => { select(false); return true; });
+    return () => sub.remove();
+  }, [focused, inRoom, select]);
   const openTool = useCallback((id: string) => {
     Keyboard.dismiss();
     setOpenAppId(id);
@@ -1632,15 +1647,16 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
   const topInset = onboarding && !inRoom ? chipsHeight : 0;
   const options = useMemo(
     () => ({
-      title: "",
+      title: inRoom ? appsCopy("room") : "",
       // setOptions merges across split-view resizes: explicitly restore the native Back button.
-      headerBackVisible: gutter === 0,
+      headerBackVisible: !inRoom && gutter === 0,
+      headerBackButtonDisplayMode: "minimal" as const,
       unstable_navigationItemStyle: "navigator" as const,
       // UIKit's scroll edge reads the inverted list from the wrong end and blurs the whole room;
       // the room draws its own edge (TopEdge).
       scrollEdgeEffects: NO_EDGE_EFFECTS,
     }),
-    [title, gutter],
+    [appsCopy, inRoom, gutter],
   );
   const callable = companion?.callable ?? null;
   const call = useCallback(() => {
@@ -1650,6 +1666,12 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
     }
     void callActions.dial(environmentId as EnvironmentId, companionId, title);
   }, [callable, environmentId, companionId, title]);
+  const openWork = () => {
+    if (!environmentId || !threadId) return;
+    Keyboard.dismiss();
+    navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }));
+  };
+  const openSearch = () => setSearchOpen(true);
   const viewer = {
     companionId,
     environmentId: environmentId as EnvironmentId,
@@ -1668,7 +1690,7 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
       .catch(() => Alert.alert(appsCopy("updateFailed")));
   return (
     <RoomFrame>
-      <NativeStackScreenOptions options={options} optionsVersion={[title, gutter]} />
+      <NativeStackScreenOptions options={options} optionsVersion={[options.title, inRoom, gutter]} />
       {environmentId && threadId ? (
         inRoom ? (
           custom ? (
@@ -1677,17 +1699,23 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
               key={`${roomKey}:shell:${custom.id}`}
               presentation="inline"
               app={custom}
-              topInset={measures.headerBottom}
+              topInset={measures.roomTop}
               bottomInset={insets.bottom}
             />
           ) : (
             <RoomAppsGrid
+              key={roomKey}
               Dock={RoomDock}
               shell={miniApps}
               onOpen={openTool}
               onChat={() => select(false)}
               onTweak={handleTweak}
-              top={measures.headerBottom}
+              top={measures.roomTop}
+              system={{
+                title,
+                status: roomStatus,
+                active: focused && appActive && !openApp,
+              }}
             />
           )
         ) : (
@@ -1706,8 +1734,7 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
             appsBaseUrl={miniApps.baseUrl}
             onRetryApps={miniApps.refresh}
             onOpenApp={openTool}
-            rail={rail || searchOpen}
-            appsCovered={!!openApp || records || art}
+            appsCovered={!!openApp}
           />
         )
       ) : onboarding ? (
@@ -1720,75 +1747,19 @@ function RoomContent({ gutter }: { readonly gutter: number; readonly paneWidth: 
       ) : (
         <LoadingScreen message={copy.roomLoading} />
       )}
-      <RoomHeader
-        title={title}
-        onProfile={openProfile}
-        room={inRoom}
-        select={select}
-        gutter={gutter}
-        below={topInset}
-        actions={[
-          {
-            id: "search",
-            title: copy.searchRoom,
-            run: () => {
-              select(false);
-              setSearchOpen(true);
-            },
-          },
-          {
-            id: "work",
-            title: gt`Work`,
-            run: () => {
-              if (environmentId && threadId) {
-                Keyboard.dismiss();
-                navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }));
-              }
-            },
-          },
-          {
-            id: "timeline",
-            title: appsCopy("timeline"),
-            run: () => {
-              select(false);
-              setRail((show) => !show);
-            },
-          },
-          { id: "art", title: appsCopy("art"), run: () => setArt(true) },
-          { id: "records", title: appsCopy("records"), run: () => setRecords(true) },
-          { id: "call", title: callable?.ready ? copy.call : copy.cannotCall, run: call },
-          ...(layout?.canUndo
-            ? [{ id: "undo", title: appsCopy("undo"), run: () => undo(false) }]
-            : []),
+      {inRoom ? (
+        <RoomHomeHeader gutter={gutter} onChat={() => select(false)} actions={[
+          ...(layout?.canUndo ? [{ id: "undo", title: appsCopy("undo"), run: () => undo(false) }] : []),
           ...(layout?.shellAppId || layout?.wallpaper || layout?.customCss
-            ? [{ id: "reset", title: appsCopy("reset"), run: () => undo(true) }]
-            : []),
-        ]}
-      />
-      {art && (
-        <Modal visible transparent animationType="fade" onRequestClose={() => setArt(false)}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={appsCopy("close")}
-            className="flex-1 items-center justify-center bg-sheet-solid"
-            onPress={() => setArt(false)}
-          >
-            <CompanionAvatar
-              title={title}
-              art={companion?.art ?? null}
-              companionId={companionId}
-              size={Math.min(260, measures.nameWidth)}
-            />
-            <Text className="mt-4 text-foreground">{appsCopy("close")}</Text>
-          </Pressable>
-        </Modal>
-      )}
-      {records && environmentId && (
-        <RoomRecords
-          env={environmentId as EnvironmentId}
-          id={companionId}
-          close={() => setRecords(false)}
-        />
+            ? [{ id: "reset", title: appsCopy("reset"), run: () => undo(true) }] : []),
+        ]} />
+      ) : (
+        <>
+          <RoomHeader companion={companion} title={title} onProfile={openProfile} below={topInset} onRoom={() => select(true)} />
+          <RoomActions environmentId={environmentId} threadId={threadId} gutter={gutter}
+            onRoom={() => select(true)} onWork={openWork} onSearch={openSearch}
+            callLabel={callable?.ready ? copy.call : copy.cannotCall} onCall={call} />
+        </>
       )}
       {onboarding && !inRoom ? (
         <View

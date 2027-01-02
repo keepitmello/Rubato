@@ -167,31 +167,122 @@
   inset: var(--workspace-topbar-height, 3.25rem) 0 0;
   z-index: 22;
   isolation: isolate;
+  container: room / size;
+  border-top: 0.5px solid var(--rb-hairline);
+  background: var(--background);
+}
+/* A pair of broad, translucent lenses over a diffuse field. All the stops
+   come from the active desktop palette, including the refracted edges. */
+.room-prism {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  /* Focusing a window must not scroll the desktop into the oversized lenses. */
+  overflow: clip;
+  --sea: color-mix(in oklab, var(--app-theme-accent) 64%, var(--success));
+  --sky: var(--info);
+  --glint: var(--card);
+  --lens-light: var(--card);
+  --night: color-mix(in oklch, var(--sky) 60%, var(--foreground));
+  --bloom: color-mix(in oklab, var(--sky) 13%, var(--lens-light));
   background:
     radial-gradient(
-      ellipse 100% 95% at 104% 116%,
-      color-mix(in oklch, var(--primary) 33%, transparent) 20%,
-      color-mix(in oklch, var(--success) 9%, transparent) 73%,
-      transparent 73.3%
+      ellipse 58% 110% at 86% 55%,
+      color-mix(in oklch, var(--sea) 46%, var(--lens-light)),
+      transparent 82%
+    ),
+    radial-gradient(ellipse 54% 74% at 58% 80%, var(--lens-light), transparent 96%),
+    linear-gradient(140deg, var(--sky), var(--bloom) 64%, var(--sea));
+}
+.dark .room-prism {
+  --lens-light: color-mix(in oklab, var(--app-theme-accent) 77%, var(--background));
+  --night: color-mix(in oklab, var(--background) 79%, var(--info));
+  --bloom: color-mix(in oklab, var(--app-theme-accent) 18%, var(--background));
+  --glint: var(--app-theme-accent);
+  --sea: color-mix(in oklch, var(--app-theme-accent) 22%, var(--background));
+  --sky: color-mix(in oklab, var(--info) 53%, var(--background));
+}
+.room-prism::before,
+.room-prism > div::before {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+}
+.room-prism::before {
+  width: 127%;
+  height: 183%;
+  bottom: 22%;
+  right: 37%;
+  transform: rotate(-28deg);
+  background:
+    radial-gradient(
+      ellipse 23% 25% at 83% 84%,
+      color-mix(in oklch, var(--lens-light) 61%, var(--sky)),
+      transparent 91%
     ),
     radial-gradient(
-      ellipse 120% 104% at 88% 123%,
-      transparent 52%,
-      color-mix(in oklch, var(--card) 35%, transparent) 78%,
-      transparent 78.3%
+      ellipse 21% 21% at 66% 88%,
+      color-mix(in oklch, var(--sky) 55%, var(--lens-light)),
+      transparent 94%
+    ),
+    radial-gradient(ellipse 46% 43% at 69% 76%, var(--night) 28%, var(--sky) 69%, var(--night));
+  box-shadow:
+    inset -4px -9px 18px color-mix(in oklab, var(--sky) 70%, transparent),
+    inset -1px -2px 3px var(--lens-light),
+    0 5px 0 color-mix(in oklab, var(--sky) 39%, transparent),
+    0 18px 47px color-mix(in oklab, var(--night) 23%, transparent);
+}
+.room-prism > div::before {
+  width: 115%;
+  height: 142%;
+  left: 26%;
+  top: 25%;
+  transform: rotate(-26deg);
+  background:
+    radial-gradient(
+      ellipse 30% 18% at 54% 6%,
+      color-mix(in oklab, var(--sea) 30%, var(--lens-light)),
+      transparent 100%
     ),
     radial-gradient(
-      ellipse at 0% 80%,
-      color-mix(in oklch, var(--info) 24%, transparent),
-      transparent 72%
+      ellipse 42% 24% at 17% 30%,
+      color-mix(in oklch, var(--sea) 60%, var(--lens-light)),
+      transparent
     ),
-    radial-gradient(
-      ellipse at 95% 0%,
-      color-mix(in oklch, var(--primary) 17%, transparent),
-      transparent 75%
-    ),
-    var(--background);
-  border-top: 0.5px solid var(--rb-hairline);
+    linear-gradient(
+      188deg,
+      var(--sea) 17%,
+      color-mix(in oklch, var(--sea) 65%, var(--sky)) 32%,
+      var(--sky) 43%,
+      var(--night) 50%
+    );
+  box-shadow:
+    inset 2px 2px 4px var(--glint),
+    inset 6px 8px 11px color-mix(in oklch, var(--lens-light) 44%, transparent),
+    inset 12px 36px 52px color-mix(in oklch, var(--sea) 46%, transparent),
+    -5px -6px 20px color-mix(in oklab, var(--sea) 26%, transparent);
+}
+.room-prism > div::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 108% 95% at 81% -11%,
+    transparent 99.78%,
+    color-mix(in oklab, var(--glint) 63%, transparent) 99.94%,
+    color-mix(in oklab, var(--sky) 10%, transparent) 100.1%,
+    color-mix(in oklch, var(--sky) 47%, transparent) 109%,
+    var(--night) 138%
+  );
+}
+.room-prism::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.77' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpath fill='none' d='M0 0H240V240H0Z' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+  opacity: 0.4;
 }
 .room-wallpaper-img,
 .room-wallpaper-css {
@@ -252,21 +343,18 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .room-portal,
-  .room-tile,
-  .room-dock > button {
+  .room-tile {
     transition:
       transform 0.18s ease,
       filter 0.18s ease;
   }
   .room-portal:hover,
-  .room-launch:hover .room-tile,
-  .room-dock > button:hover {
+  .room-launch:hover .room-tile {
     transform: translateY(-3px);
     filter: brightness(1.05);
   }
   .room-portal:active,
-  .room-launch:active .room-tile,
-  .room-dock > button:active {
+  .room-launch:active .room-tile {
     transform: scale(0.96);
   }
   .room-canvas {
@@ -284,6 +372,7 @@
 .room-scroll {
   display: flex;
   flex-direction: column;
+  gap: 24px;
 }
 .room-grid {
   display: grid;
@@ -429,45 +518,105 @@
 }
 .room-dock {
   position: absolute;
-  bottom: 18px;
+  bottom: clamp(8px, 1.1cqh, 16px);
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 17px;
-  border-radius: 29px;
-  padding: 14px 18px 17px;
+  --dock-size: clamp(48px, min(5cqw, 8.2cqh), 64px);
+  --dock-inset: calc(var(--dock-size) * 0.24);
+  gap: calc(var(--dock-size) * 0.36);
+  border-radius: calc(var(--dock-size) * 0.25 + var(--dock-inset));
+  padding: var(--dock-inset) calc(var(--dock-size) * 0.3);
   background: linear-gradient(
-    165deg,
-    color-mix(in oklch, var(--card) 74%, transparent),
-    color-mix(in oklch, var(--card) 42%, transparent)
+    164deg,
+    color-mix(in oklab, var(--card) 24%, transparent),
+    color-mix(in oklab, var(--card) 10%, transparent)
   );
+  box-shadow:
+    0 0 0 0.5px var(--rb-edge),
+    inset 0 1px 1px color-mix(in oklab, var(--rb-switch-thumb) 45%, transparent),
+    inset 0 0 3px var(--rb-rim),
+    var(--rb-shadow-float);
   width: max-content;
-  max-width: calc(100% - 28px);
+  max-width: calc(100% - 24px);
   overflow-x: auto;
   scrollbar-width: none;
 }
-.room-dock > button {
-  display: grid;
-  place-items: center;
-  flex: none;
-  cursor: pointer;
-  width: 50px;
-  height: 50px;
-  border-radius: 13px;
-  background: var(--rb-fill-control);
+.room-dock[data-populated] {
+  --dock-size: clamp(44px, 7cqw, 56px);
 }
-.room-dock > button:first-child {
-  color: var(--primary-foreground);
-  background: var(--primary);
+.room-dock > button {
+  width: var(--dock-size);
+  height: var(--dock-size);
+  border: none;
+  border-radius: 26%;
+  background: transparent;
+}
+.room-dock > button svg {
+  width: 68%;
+  height: 68%;
+  color: inherit;
+  filter: drop-shadow(0 1px 1px var(--rb-hairline-strong));
+}
+.room-dock > button:hover .room-tile {
+  filter: brightness(1.07);
+  transform: translateY(-2px);
+}
+.room-dock > button:active .room-tile {
+  transform: scale(0.96);
+}
+.room-dock > button:focus-visible .room-tile {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
 }
 .room-dock .room-tile {
-  width: 50px;
+  width: var(--dock-size);
+}
+.room-dock > button .room-tile {
+  --tint: color-mix(in oklch, var(--info) 86%, var(--app-theme-accent));
+  color: var(--rb-switch-thumb);
+  background:
+    radial-gradient(
+      ellipse at 45% -30%,
+      color-mix(in oklab, var(--rb-switch-thumb) 44%, transparent),
+      transparent 73%
+    ),
+    linear-gradient(
+      170deg,
+      var(--tint),
+      color-mix(in oklch, var(--tint) 72%, var(--app-theme-accent))
+    );
+  box-shadow:
+    inset 0 1px 1px var(--rb-rim),
+    inset 0 0 0 0.5px var(--rb-hairline),
+    inset 0 -2px 3px var(--rb-hairline),
+    var(--rb-shadow-card);
+}
+.room-dock > button .room-message {
+  --tint: color-mix(in oklch, var(--app-theme-accent) 8%, var(--success));
+}
+.room-dock > button .room-add {
+  color: color-mix(in oklab, var(--tint) 91%, var(--foreground));
+  background: linear-gradient(
+    170deg,
+    var(--card) 42%,
+    color-mix(in oklab, var(--tint) 12%, var(--card))
+  );
+}
+.room-dock > button .room-drawer-icon {
+  --tint: color-mix(in oklch, var(--info) 78%, var(--app-theme-accent));
+}
+.room-drawer-icon rect:nth-child(2) {
+  opacity: 0.89;
+}
+.room-drawer-icon rect:nth-child(3) {
+  opacity: 0.74;
 }
 .room-divider {
-  height: 40px;
+  height: calc(var(--dock-size) * 0.8);
   flex: none;
-  border-left: 0.5px solid color-mix(in oklch, var(--foreground) 32%, transparent);
+  border-left: 0.5px solid var(--rb-hairline-strong);
   box-shadow: 1px 0 var(--rb-rim);
 }
 .room-window {
@@ -525,4 +674,228 @@
 .room-window :is([data-edge="ne"], [data-edge="nw"], [data-edge="se"], [data-edge="sw"]) {
   width: 17px;
   height: 17px;
+}
+
+/* System widgets belong to the desktop, not to the user's persisted grid. */
+.room-grid:empty {
+  display: none;
+}
+.room-home ~ .room-grid {
+  margin-top: 0;
+}
+.room-dock > * {
+  flex: none;
+}
+.room-dock .room-launch {
+  width: auto;
+}
+.room-library .room-tile {
+  width: min(64px, 16cqw);
+}
+.room-canvas:not([data-default-wallpaper])
+  .room-scroll
+  .room-launch
+  > span:last-child:not(.room-tile) {
+  background: var(--card);
+  padding: 1px 6px;
+  border-radius: var(--rb-radius-tag);
+}
+.room-scroll[data-home] {
+  padding-top: clamp(24px, 6.2cqh, 92px);
+}
+.room-home {
+  --side: clamp(148px, min(12.5cqw, 21cqh), 184px);
+  --space: clamp(20px, 2.4cqw, 36px);
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, var(--side)));
+  width: min(100%, calc(2 * var(--side) + var(--space)));
+  margin-inline-start: clamp(0px, 10cqw - 20px, (100% - var(--side) * 2 - var(--space)) / 2);
+  gap: var(--space);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Inter Variable", "Helvetica Neue", Arial,
+    "Apple SD Gothic Neo", "Noto Sans CJK KR", sans-serif;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.12;
+  user-select: none;
+}
+.room-paper {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  border-radius: calc(var(--side) * 0.17);
+  overflow: hidden;
+  background: var(--card);
+  box-shadow:
+    inset 0 1px 1px var(--rb-rim),
+    inset 0 0 0 0.5px var(--rb-hairline),
+    var(--rb-shadow-float);
+}
+@supports (corner-shape: squircle) {
+  .room-paper {
+    corner-shape: squircle;
+    border-radius: calc(var(--side) * 0.27);
+  }
+}
+.room-today {
+  aspect-ratio: 1;
+  padding: 5%;
+  background: linear-gradient(
+    140deg,
+    color-mix(in oklch, var(--card) 86%, var(--info)),
+    color-mix(in oklch, var(--info) 42%, var(--card))
+  );
+}
+.room-today svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  font-size: 13.2px;
+  font-weight: 550;
+  letter-spacing: -0.045em;
+  border-radius: 50%;
+  box-shadow: var(--rb-shadow-card);
+}
+.room-day {
+  font-size: 8px;
+  font-weight: 600;
+  fill: var(--primary);
+}
+@keyframes room-hand {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.room-sweep {
+  animation: room-hand 60s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .room-sweep {
+    display: none;
+  }
+}
+.room-calendar {
+  contain: size;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6.8% 6.2%;
+}
+.room-calendar strong {
+  color: var(--primary);
+  font-weight: 700;
+  font-size: clamp(13px, 1.2cqw, 16px);
+  padding-left: 0.32em;
+}
+.room-calendar div {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  align-items: center;
+  justify-items: center;
+  font-size: clamp(11px, 0.94cqw, 13px);
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+.room-calendar b {
+  font-size: 0.82em;
+  color: var(--muted-foreground);
+}
+.room-calendar span[aria-current] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-radius: 50%;
+  width: 1.44em;
+  line-height: 1.44em;
+  text-align: center;
+}
+.room-work {
+  grid-column: span 2;
+  display: flex;
+  flex-direction: column;
+  height: var(--side);
+  padding: calc(var(--side) * 0.11) calc(var(--side) * 0.125);
+  font-size: clamp(15px, 1.4cqw, 18px);
+  line-height: 1.36;
+  letter-spacing: -0.035em;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  --work-ink: var(--card);
+  --work-light: color-mix(in oklab, var(--app-theme-accent) 44%, var(--info));
+  --work-shadow: var(--foreground);
+  color: var(--work-ink);
+  background:
+    radial-gradient(
+      ellipse 94% 150% at 100% 120%,
+      color-mix(in oklab, var(--work-light) 72%, var(--work-shadow)),
+      transparent
+    ),
+    linear-gradient(
+      160deg,
+      color-mix(in oklab, var(--info) 37%, var(--work-shadow)),
+      color-mix(in oklab, var(--info) 64%, var(--work-shadow))
+    );
+}
+.dark .room-work {
+  --work-ink: var(--foreground);
+  --work-shadow: var(--background);
+}
+.room-work > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.95em;
+  font-weight: 600;
+  margin-bottom: auto;
+  line-height: 1;
+}
+.room-work strong {
+  margin-inline-start: auto;
+  font-size: 1.8em;
+  font-weight: 600;
+}
+.room-work small {
+  font-size: 0.77em;
+  opacity: 0.9;
+  margin-top: 5px;
+  font-weight: 500;
+}
+@container room (max-height:530px) {
+  .room-scroll[data-home] {
+    padding-top: 18px;
+    padding-bottom: 98px;
+  }
+  .room-home {
+    --space: 20px;
+  }
+}
+.room-canvas .room-launch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+}
+@container room (max-width:440px) {
+  .room-scroll[data-home] {
+    padding-inline: 12px;
+  }
+  .room-home {
+    --space: 14px;
+    margin-inline: auto;
+  }
+  .room-calendar {
+    padding: 6%;
+    gap: 4px;
+  }
+  .room-calendar div {
+    font-size: 10px;
+  }
+}
+@container room (max-height: 430px) and (min-width: 705px) {
+  .room-home {
+    grid-template-columns: repeat(4, minmax(0, var(--side)));
+    width: min(100%, calc(4 * var(--side) + 3 * var(--space)));
+    margin-inline: auto;
+  }
 }

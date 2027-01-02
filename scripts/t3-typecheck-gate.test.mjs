@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyDiagnostics, parseTypeScriptDiagnostics } from './t3-typecheck-gate.mjs';
+import { classifyDiagnostics, DEFAULT_PROJECTS, parseTypeScriptDiagnostics } from './t3-typecheck-gate.mjs';
 
 test('parseTypeScriptDiagnostics parses single-line and multi-line tsgo diagnostics', () => {
   const output = [
@@ -53,4 +53,25 @@ test('classifyDiagnostics respects project strictPrefixes for server vs desktop 
 
   assert.deepEqual(blocking.map((d) => d.file), ['packages/provider-pi/src/server/adapter.ts']);
   assert.deepEqual(ignoredUpstream.map((d) => d.file), ['apps/server/src/workflows/WorkflowStore.ts']);
+});
+
+test('DEFAULT_PROJECTS includes mobile with strict apps/mobile/ enforcement', () => {
+  const mobile = DEFAULT_PROJECTS.find((project) => project.name === 'mobile');
+  assert.ok(mobile, 'mobile project missing from DEFAULT_PROJECTS');
+  assert.equal(mobile.tsconfig, 'apps/mobile/tsconfig.json');
+  assert.deepEqual(mobile.strictPrefixes, ['apps/mobile/']);
+
+  const diagnostics = parseTypeScriptDiagnostics([
+    "apps/mobile/src/features/rubato-memory/SettingsRubatoMemoryRouteScreen.tsx(426,11): error TS2322: Type 'Element | null' is not assignable.",
+    "packages/client-runtime/src/connection/routes.ts(287,10): error TS2871: This expression is always nullish.",
+  ].join('\n'));
+  const { blocking, ignoredUpstream } = classifyDiagnostics(diagnostics, new Set(), mobile.strictPrefixes);
+  assert.deepEqual(
+    blocking.map((d) => d.file),
+    ['apps/mobile/src/features/rubato-memory/SettingsRubatoMemoryRouteScreen.tsx'],
+  );
+  assert.deepEqual(
+    ignoredUpstream.map((d) => d.file),
+    ['packages/client-runtime/src/connection/routes.ts'],
+  );
 });

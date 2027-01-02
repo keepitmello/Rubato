@@ -431,7 +431,7 @@ export function SettingsRubatoMemoryRouteScreen() {
                   {copy.loading}
                 </Text>
               </View>
-            ) : searchFailed || (loaded.incomplete && remoteHits === null) ? null : query.trim().length > 0 || scope !== "all" ? (
+            ) : searchFailed || (loaded.incomplete && remoteHits === null) ? undefined : query.trim().length > 0 || scope !== "all" ? (
               <EmptyState
                 variant="plain"
                 title={copy.searchEmptyTitle}

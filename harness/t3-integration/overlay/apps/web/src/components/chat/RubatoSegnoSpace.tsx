@@ -368,9 +368,15 @@ function useNow(stepMs = 30_000) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!visible) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), stepMs);
-    return () => window.clearInterval(timer);
+    // Align to wall time so the Room clock and calendar change on the minute.
+    let timer: number;
+    const tick = () => {
+      const at = Date.now();
+      setNow(at);
+      timer = window.setTimeout(tick, stepMs - (at % stepMs));
+    };
+    tick();
+    return () => window.clearTimeout(timer);
   }, [stepMs, visible]);
   return now;
 }
@@ -567,7 +573,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
       panelOverlayOpen,
     ],
   );
-  const panelVisible = layout.panelMode !== "closed";
+  const panelVisible = !inRoom && layout.panelMode !== "closed";
   const [panelVisited, setPanelVisited] = useState(false);
   useEffect(() => {
     if (panelVisible) setPanelVisited(true);
@@ -583,7 +589,9 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
   const hasTasks = Boolean(
     panel.leads.length || panel.finished.length || panel.held.length || panel.dismissed?.length,
   );
-  const hasPendingHeldHidden = panel.held.length > 0 && (!layout.showInlineTasks || inRoom);
+  const lead = leadsInOrder(panel.leads)[0];
+  const workStatus = useUiText(lead ? leadStatus(lead, now) : "");
+  const hasPendingHeldHidden = !inRoom && panel.held.length > 0 && !layout.showInlineTasks;
   useEffect(() => {
     if (!tasksOpen) return;
     const onKey = (event: KeyboardEvent) => {
@@ -604,6 +612,9 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
   const actionButtonClass = inHeader
     ? "size-8 text-muted-foreground hover:text-foreground"
     : "size-8 bg-card text-muted-foreground shadow-xs";
+  const canResetRoom = Boolean(
+    shell.layout?.shellAppId || shell.layout?.wallpaper || shell.layout?.customCss,
+  );
   const roomControls = (
     <>
       {environmentId ? (
@@ -623,101 +634,94 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
           ))}
         </div>
       ) : null}
-      <Menu>
-        <MenuTrigger
-          data-rubato-room-more=""
-          aria-label={roomOptionsLabel}
-          title={roomOptionsLabel}
-          render={
-            <Button
-              type="button"
-              size="icon"
-              variant={actionButtonVariant}
-              className={`relative ${actionButtonClass}`}
-            />
-          }
-        >
-          <EllipsisIcon aria-hidden="true" />
-          {hasPendingHeldHidden ? (
-            <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-warning-foreground" />
-          ) : null}
-        </MenuTrigger>
-        <MenuPopup align="end">
-          {hasSearch ? (
-            <MenuItem
-              data-rubato-room-menu-search=""
-              onClick={() => {
-                setView("chat");
-                searchHandlerRef.current?.();
-              }}
-            >
-              <SearchIcon aria-hidden="true" />
-              {searchConversationLabel}
-            </MenuItem>
-          ) : null}
-          {hasTasks ? (
-            <MenuItem data-rubato-room-menu-tasks="" onClick={() => setTasksOpen((open) => !open)}>
-              {panel.held.length ? (
-                <CircleAlertIcon className="text-warning-foreground" />
-              ) : (
-                <ListChecksIcon aria-hidden="true" />
-              )}
-              {manageTasksLabel}
-            </MenuItem>
-          ) : null}
-          <MenuItem
-            data-rubato-room-menu-timeline=""
-            onClick={() => {
-              setView("chat");
-              toggleTimeline();
-            }}
+      {(!inRoom || shell.layout?.canUndo || canResetRoom) && (
+        <Menu>
+          <MenuTrigger
+            data-rubato-room-more=""
+            aria-label={roomOptionsLabel}
+            title={roomOptionsLabel}
+            render={
+              <Button
+                type="button"
+                size="icon"
+                variant={actionButtonVariant}
+                className={`relative ${actionButtonClass}`}
+              />
+            }
           >
-            <PanelLeftIcon aria-hidden="true" />
-            {timelineVisible ? hideTimelineLabel : showTimelineLabel}
-          </MenuItem>
-          <MenuItem
-            data-rubato-room-menu-illustration=""
-            onClick={() => {
-              setView("chat");
-              toggleIllustration();
-            }}
-          >
-            {illustrationVisible ? (
-              <ImageOffIcon aria-hidden="true" />
-            ) : (
-              <ImageIcon aria-hidden="true" />
+            <EllipsisIcon aria-hidden="true" />
+            {hasPendingHeldHidden ? (
+              <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-warning-foreground" />
+            ) : null}
+          </MenuTrigger>
+          <MenuPopup align="end">
+            {!inRoom && hasSearch ? (
+              <MenuItem
+                data-rubato-room-menu-search=""
+                onClick={() => searchHandlerRef.current?.()}
+              >
+                <SearchIcon aria-hidden="true" />
+                {searchConversationLabel}
+              </MenuItem>
+            ) : null}
+            {!inRoom && hasTasks ? (
+              <MenuItem data-rubato-room-menu-tasks="" onClick={() => setTasksOpen((open) => !open)}>
+                {panel.held.length ? (
+                  <CircleAlertIcon className="text-warning-foreground" />
+                ) : (
+                  <ListChecksIcon aria-hidden="true" />
+                )}
+                {manageTasksLabel}
+              </MenuItem>
+            ) : null}
+            {!inRoom && (
+              <MenuItem data-rubato-room-menu-timeline="" onClick={toggleTimeline}>
+                <PanelLeftIcon aria-hidden="true" />
+                {timelineVisible ? hideTimelineLabel : showTimelineLabel}
+              </MenuItem>
             )}
-            {illustrationVisible ? hideIllustrationLabel : showIllustrationLabel}
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem
-            data-rubato-segno-panel-open={layout.panelMode === "closed" ? "" : undefined}
-            data-rubato-segno-panel-toggle=""
-            onClick={layout.panelMode === "closed" ? openRecordsPanel : closeRecordsPanel}
-          >
-            <NotebookTextIcon aria-hidden="true" />
-            {layout.panelMode === "closed" ? showRecordsLabel : hideRecordsLabel}
-          </MenuItem>
-          {shell.layout?.canUndo && (
-            <MenuItem
-              data-room-undo=""
-              disabled={shell.busy}
-              onClick={() => void shell.change("undo_shell", {})}
-            >
-              {t("undo")}
-            </MenuItem>
-          )}
-          {(shell.layout?.shellAppId || shell.layout?.wallpaper || shell.layout?.customCss) && (
-            <MenuItem
-              data-room-reset=""
-              disabled={shell.busy}
-              onClick={() => void shell.change("undo_shell", { reset: true })}
-            >
-              {t("reset")}
-            </MenuItem>
-          )}
-        </MenuPopup>
-      </Menu>
+            {!inRoom && (
+              <>
+                <MenuItem data-rubato-room-menu-illustration="" onClick={toggleIllustration}>
+                  {illustrationVisible ? (
+                    <ImageOffIcon aria-hidden="true" />
+                  ) : (
+                    <ImageIcon aria-hidden="true" />
+                  )}
+                  {illustrationVisible ? hideIllustrationLabel : showIllustrationLabel}
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem
+                  data-rubato-segno-panel-open={layout.panelMode === "closed" ? "" : undefined}
+                  data-rubato-segno-panel-toggle=""
+                  onClick={layout.panelMode === "closed" ? openRecordsPanel : closeRecordsPanel}
+                >
+                  <NotebookTextIcon aria-hidden="true" />
+                  {layout.panelMode === "closed" ? showRecordsLabel : hideRecordsLabel}
+                </MenuItem>
+              </>
+            )}
+            {shell.layout?.canUndo && (
+              <MenuItem
+                data-room-undo=""
+                disabled={shell.busy}
+                onClick={() => void shell.change("undo_shell", {})}
+              >
+                {t("undo")}
+              </MenuItem>
+            )}
+            {canResetRoom && (
+              <MenuItem
+                data-room-reset=""
+                disabled={shell.busy}
+                onClick={() => void shell.change("undo_shell", { reset: true })}
+              >
+                {t("reset")}
+              </MenuItem>
+            )}
+          </MenuPopup>
+        </Menu>
+      )}
     </>
   );
   const spaceStyle = hasMeasured
@@ -782,6 +786,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
                               </span>
                             )}
                             <span className="flex w-full items-center gap-2">
+                              {!portalApps.length && <LayoutGridIcon aria-hidden size={19} />}
                               <span className="mr-auto truncate" translate="no">
                                 {t("portal").replace("{name}", identity.title)}
                               </span>
@@ -823,6 +828,13 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
                     >
                       <RoomDesktop
                         room={roomRef}
+                        home={{
+                          now,
+                          count: known ? panel.held.length + panel.leads.length : null,
+                          work: !known ? t("loading") : panel.held[0]?.text || lead?.title || lead?.summary ||
+                            (lead ? projectOf(lead.cwd) ?? t("tasks") : t("noWork")),
+                          detail: panel.held.length ? t("approval") : workStatus,
+                        }}
                         shell={shell}
                         windows={windows}
                         setWindows={setWindows}
@@ -840,7 +852,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
                       {t("updateFailed")}
                     </p>
                   )}
-                  {tasksOpen && hasTasks ? (
+                  {!inRoom && tasksOpen && hasTasks ? (
                     <>
                       <div
                         className="absolute inset-0 z-24 [-webkit-app-region:no-drag]"

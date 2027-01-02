@@ -2,6 +2,7 @@ import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { rubatoCompanion } from "../../state/rubatoCompanion";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { Activity, type ReactNode } from "react";
 import "~/index.css";
@@ -685,3 +686,117 @@ it("keeps Room widgets, app windows, and a recoverable custom shell independent 
   await page.viewport(960, 540);
   await expect.poll(() => one(".room-dock")!.getBoundingClientRect().bottom).toBeLessThan(540);
 }, 40000);
+
+it("keeps the starter widgets inside Room and creates a draft with zero mini apps", async () => {
+  const root = document.documentElement;
+  const ref = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("segno-thread"));
+  const draft = useComposerDraftStore.getState();
+  draft.setPrompt(ref, "메모");
+  tools.mockImplementation(() => ({ apps: [] }));
+  localStorage.setItem("rubato:segno-panel", "closed");
+  await setUiLanguage("ko");
+  onTestFinished(async () => {
+    tools.mockReset();
+    draft.setPrompt(ref, "");
+    localStorage.clear();
+    root.classList.remove("dark");
+    applyThemePalette("ocean", "light");
+    await setUiLanguage("en");
+  });
+  await page.viewport(1280, 800);
+  await using screen = await render(<MockRoomShell>{null}</MockRoomShell>, { locale: "ko" });
+  const one = (selector: string) => screen.container.querySelector<HTMLElement>(selector);
+  const click = async (selector: string) => {
+    await expect.poll(() => one(selector)).toBeTruthy();
+    await page.elementLocator(one(selector)!).click();
+  };
+  const capture = async (name: string, theme: "ocean" | "nocturne" | "dusk", mode: "light" | "dark") => {
+    if (!captureScreenshots) return;
+    root.classList.toggle("dark", mode === "dark");
+    applyThemePalette(theme, mode);
+    await document.fonts.ready;
+    await new Promise((resolve) => setTimeout(resolve, 420));
+    await page.screenshot({ path: `starter-${name}-${mode}-ko.png` });
+  };
+  await expect.poll(() => one(".room-portal")).toBeTruthy();
+  await capture("portal", "ocean", "light");
+  await click(".room-portal");
+  const canvas = one(".room-canvas")!;
+  expect(canvas.hasAttribute("data-default-wallpaper")).toBe(true);
+  expect(canvas.scrollWidth).toBe(canvas.clientWidth);
+  expect(canvas.scrollHeight).toBe(canvas.clientHeight);
+  expect(canvas.querySelector("[data-launch], iframe")).toBeNull();
+  expect(canvas.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
+  expect(one(".room-today img")).toBeNull();
+  expect(one(".room-today")?.textContent).toBe(one(".room-today time")?.textContent);
+  expect(one(".room-today time")?.textContent).toMatch(/^\d{2}:\d{2}/);
+  expect(getComputedStyle(one(".room-today time")!).fontVariantNumeric).toContain("tabular-nums");
+  expect(one('.room-calendar [aria-current="date"]')?.textContent).toBe(String(new Date().getDate()));
+  await expect.poll(() => one(".room-work")?.textContent).toContain("컴패니언 방 반응형 레이아웃 정리");
+  expect(one(".room-work strong")?.textContent).toBe("1");
+  const clock = one(".room-today")!.getBoundingClientRect();
+  const month = one(".room-calendar")!.getBoundingClientRect();
+  const tasks = one(".room-work")!.getBoundingClientRect();
+  expect(clock.height).toBeCloseTo(clock.width, 0);
+  expect(month.bottom).toBeCloseTo(clock.bottom, 0);
+  expect(tasks.top).toBeGreaterThan(clock.bottom);
+  expect(tasks.left).toBeCloseTo(clock.left, 0);
+  expect(tasks.right).toBeCloseTo(month.right, 0);
+  expect(tasks.right).toBeLessThan(canvas.getBoundingClientRect().left + canvas.offsetWidth / 2);
+  expect(canvas.querySelectorAll(".room-dock button")).toHaveLength(3);
+  const tiles = canvas.querySelectorAll<HTMLElement>(".room-dock button .room-tile");
+  expect(tiles).toHaveLength(3);
+  for (const tile of tiles) {
+    expect(tile.offsetWidth).toBeGreaterThanOrEqual(60);
+    expect(tile.offsetHeight).toBe(tile.offsetWidth);
+    expect(getComputedStyle(tile).backgroundImage).not.toBe("none");
+  }
+  expect(canvas.querySelector(".room-home button, .room-home a, .room-divider")).toBeNull();
+  await capture("room", "ocean", "light");
+  await capture("room", "nocturne", "dark");
+  await click(".room-work");
+  await click(".room-today");
+  expect(one('[data-room-view="room"]')?.getAttribute("aria-pressed")).toBe("true");
+  expect(one("[data-rubato-segno-panel-popover], [data-rubato-segno-side-panel]")).toBeNull();
+  expect(one("[data-rubato-room-more]")).toBeNull();
+  await page.viewport(960, 540);
+  await capture("short", "ocean", "light");
+  expect(one(".room-home")!.getBoundingClientRect().bottom).toBeLessThan(one(".room-dock")!.getBoundingClientRect().top);
+  await page.viewport(520, 680);
+  await capture("narrow", "dusk", "dark");
+  expect(one(".room-work")!.getBoundingClientRect().bottom).toBeLessThan(one(".room-dock")!.getBoundingClientRect().top);
+  await click("[data-room-drawer]");
+  expect(one(".room-library")?.textContent).toContain("아직 설치한 미니앱이 없습니다.");
+  await click("[data-room-create]");
+  await expect.poll(() => one('[data-room-view="chat"]')?.getAttribute("aria-pressed")).toBe("true");
+  expect(useComposerDraftStore.getState().getComposerDraft(ref)?.prompt).toMatch(/^메모\n\n.*미니앱/);
+}, 20_000);
+
+it("keeps the starter usable without a task history or character illustration", async () => {
+  const panel = vi.spyOn(rubatoCompanion, "panel").mockResolvedValue({ leads: [], held: [], finished: [] });
+  localStorage.setItem("rubato:companion-room-illustration", "hidden");
+  localStorage.setItem("rubato:segno-panel", "open");
+  await setUiLanguage("ko");
+  onTestFinished(async () => {
+    panel.mockRestore();
+    localStorage.clear();
+    await setUiLanguage("en");
+  });
+  await page.viewport(1280, 800);
+  await using screen = await render(<MockRoomShell>{null}</MockRoomShell>, { locale: "ko" });
+  const one = (selector: string) => screen.container.querySelector<HTMLElement>(selector);
+  const recordsWidth = () => one("[data-rubato-segno-side-panel]")?.getBoundingClientRect().width ?? 0;
+  await expect.poll(recordsWidth).toBeGreaterThan(0);
+  await page.elementLocator(one('[data-room-view="room"]')!).click();
+  await expect.poll(recordsWidth).toBe(0);
+  await expect.poll(() => one(".room-work strong")?.textContent).toBe("0");
+  expect(one(".room-today img")).toBeNull();
+  if (captureScreenshots) {
+    await document.fonts.ready;
+    await new Promise((resolve) => setTimeout(resolve, 420));
+    await page.screenshot({ path: "starter-idle-light-ko.png" });
+  }
+  await page.elementLocator(one("[data-room-chat]")!).click();
+  await expect.poll(() => one('[data-room-view="chat"]')?.getAttribute("aria-pressed")).toBe("true");
+  await expect.poll(recordsWidth).toBeGreaterThan(0);
+});
