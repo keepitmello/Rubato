@@ -50,7 +50,7 @@ const STUCK_GATE_PATTERNS = [
   /Could not read settings/i,
 ];
 const ERROR_REPORT_STACK_RE = /(?:Error report|오류 보고서)[\s\S]{0,400}\b(?:TypeError|ReferenceError|RangeError|SyntaxError):/i;
-const FATAL_CONSOLE_ERROR_RE = /\b(?:Uncaught|TypeError:|ReferenceError:|RangeError:|SyntaxError:|The above error occurred in)\b/;
+const FATAL_CONSOLE_ERROR_RE = /\b(?:Uncaught\b|(?:Type|Reference|Range|Syntax)Error:|The above error occurred in\b)/;
 
 export function detectCrashSignals({
   bootErrorVisible = false,
