@@ -34,7 +34,8 @@ test('the lead agent comes from the canonical lead prompt and inherits the insta
   const text = await renderLeadAgent();
   assert.match(text, new RegExp(`^---\\nname: ${LEAD_AGENT}\\n[\\s\\S]*?mainAgent: true\\n[\\s\\S]*?\\n---\\n\\n`));
   assert.ok(text.includes('tools:\n  - read_file\n'));
-  assert.ok(text.includes('videos (both frames and audio tracks) without external tools'));
+  assert.ok(text.includes('videos (both frames and audio tracks)'));
+  assert.ok(text.includes('media_plan') && text.includes('prepareVideo'));
   const frontmatter = text.split('---\n')[1];
   assert.match(frontmatter, /^inheritMcp: true$/m);
   assert.match(frontmatter, /^mcpServers:\n  - name: rubato-tools$/m);

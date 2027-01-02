@@ -57,6 +57,14 @@ export const VIDEO_AUDIO_BITRATE = "32k";
  * below request-budget.mjs's warning/stop lines. Request admission never trims old clips.
  */
 export const MEDIA_BYTE_LIMIT = 12 * 1024 * 1024;
+/**
+ * Safe raw byte ceiling for one native AGY read_file video read.
+ * AGY inlines the entire raw file bytes (~4/3x base64) per request regardless of VideoOptions
+ * and silently omits media when MaxRequestInlineWireBytes is exceeded.
+ */
+export const NATIVE_VIDEO_INLINE_BYTE_LIMIT = 30 * 1024 * 1024;
+/** Target raw byte size when cutting lossless MP4/WebM segments for native read_file. */
+export const NATIVE_VIDEO_CLIP_TARGET_BYTES = 20 * 1024 * 1024;
 
 export const VIDEO_MIME_TYPE = "video/mp4";
 export const AUDIO_MIME_TYPE = "audio/mp3";
@@ -261,6 +269,23 @@ export function encodeArgs({ input, output, kind, start, duration, wavCodec }) {
 	return args;
 }
 
+/** ffmpeg arguments that cut [start, start+duration) without re-encoding for native read_file. */
+export function losslessVideoArgs({ input, output, start, duration, webm = false }) {
+	const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"];
+	if (start > 0) args.push("-ss", String(start));
+	args.push(
+		"-i", input,
+		"-t", String(duration),
+		"-map", "0:v:0",
+		"-map", "0:a:0?",
+		"-c", "copy",
+		"-avoid_negative_ts", "make_zero",
+	);
+	if (!webm) args.push("-movflags", "+faststart");
+	args.push(output);
+	return args;
+}
+
 function execCommand(command, args, signal) {
 	return new Promise((resolve, reject) => {
 		execFile(command, args, { signal, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
@@ -340,9 +365,10 @@ function text(value) {
  * Otherwise returns `{ content }` for the tool result. `offset` and `limit` are seconds.
  */
 export async function readMediaFile(path, model, { offset, limit, fps: requestedFps, resolution, layers, audioFormat,
-	estimateOnly, ctx, signal, exec = run, budget } = {}) {
+	estimateOnly, prepareVideo, ctx, signal, exec = run, budget } = {}) {
 	const sourceKind = mediaKind(path);
 	if (estimateOnly && sourceKind !== "audio" && sourceKind !== "video") throw new Error("Estimates require a video or audio file.");
+	if (prepareVideo && sourceKind !== "video") throw new Error("prepareVideo requires a video file.");
 	const kind = sourceKind === "video" && layers === "audio" ? "audio" : sourceKind;
 	if (!kind) return undefined;
 	const name = basename(path);
@@ -375,7 +401,10 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 	}
 
 	const native = usesNativeFileRead(ctx);
-	const clips = native && !estimateOnly && layers === "audio" && audioFormat && ctx.sessionManager[Symbol.for("rubato.agy.audioClips")];
+	const clipSet = native && !estimateOnly ? ctx.sessionManager?.[Symbol.for("rubato.agy.audioClips")] : undefined;
+	const audioClips = Boolean(clipSet && layers === "audio" && audioFormat);
+	const videoClips = Boolean(clipSet && prepareVideo && sourceKind === "video");
+	const clips = audioClips || videoClips ? clipSet : undefined;
 	if (native && !estimateOnly && !clips) throw new Error("Open the original media with read_file outside the cell: " + path);
 	if (resolution && !["low", "standard", "high", "source"].includes(resolution)) throw new Error("Unknown resolution.");
 	if (layers && !["audio", "frames", "both"].includes(layers)) throw new Error("Unknown layers.");
@@ -419,8 +448,14 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 	const start = Math.max(0, Number(offset) || 0);
 	const precise = wantWav || (kind === "audio" && !isWholeFile) || useFrameVideo || start % 1 !== 0 || (limit != null && limit % 1 !== 0);
 	if (start >= duration) throw new Error(`Offset ${start}s is beyond the end of ${name} (${formatTime(duration, { precise })})`);
+	const fileBytes = (await stat(path).catch(() => null))?.size;
+	const oversizedNativeVideo = Boolean(native && sourceKind === "video" && Number.isFinite(fileBytes) && fileBytes > NATIVE_VIDEO_INLINE_BYTE_LIMIT);
+	const safeNativeVideoSeconds = oversizedNativeVideo && Number.isFinite(duration) && duration > 0
+		? Math.max(5, Math.floor((duration * NATIVE_VIDEO_CLIP_TARGET_BYTES) / fileBytes))
+		: undefined;
 	const defaultLength = useFrameVideo ? ASTRA_VIDEO_DEFAULT_WINDOW :
-		native ? (sourceKind === "video" ? 30 : 300) : Infinity;
+		videoClips ? (safeNativeVideoSeconds ?? Math.min(duration ?? 60, 60)) :
+		native ? (sourceKind === "video" ? (safeNativeVideoSeconds ?? 30) : 300) : Infinity;
 	const length = Math.min((duration ?? 0) - start, limit ?? defaultLength);
 	const fps = kind === "audio" ? 0 : explicitFps ?? (useFrameVideo ? frameVideoFps(length, sourceFps) : MEDIA_FPS);
 	const nativeFps = Boolean(sourceFps && fps >= sourceFps - 0.0005);
@@ -446,10 +481,26 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 		const sound = audio ? `${audio.codec_name}, ${audio.channels}ch ${audio.sample_rate}Hz` : "no audio";
 		const lines = [`${name}: ${duration}s ${source} ${sound}. Requested ${start}–${start + length}s.`, plan.describe()];
 		if (native && sourceKind === "video") {
-			const VideoOptions = { StartTime: Math.round(start * 1000), EndTime: Math.round((start + length) * 1000),
-				...(fps ? { FPS: effectiveFps, MediaResolution: quality } : {}),
-				ContentLayers: [...(fps ? ["frames"] : []), ...(hasAudio ? ["audio"] : [])] };
-			lines.push(`read_file ${JSON.stringify({ Path: path, VideoOptions })}`);
+			if (oversizedNativeVideo) {
+				const suggestedLimit = Math.min(length, safeNativeVideoSeconds ?? length);
+				lines.push(
+					`${name} is ${formatMegabytes(fileBytes)} (over the ~${formatMegabytes(NATIVE_VIDEO_INLINE_BYTE_LIMIT)} native inline limit; read_file sends the full file bytes regardless of VideoOptions, so larger files can be silently omitted).`,
+					`Cut a lossless segment (~${formatMegabytes(NATIVE_VIDEO_CLIP_TARGET_BYTES)}) and open it natively with read_file: media_plan ${JSON.stringify({
+						path,
+						offset: start,
+						limit: suggestedLimit,
+						...(explicitFps ? { fps: effectiveFps } : {}),
+						...(resolution ? { resolution } : {}),
+						...(layers ? { layers } : {}),
+						prepareVideo: true,
+					})}`,
+				);
+			} else {
+				const VideoOptions = { StartTime: Math.round(start * 1000), EndTime: Math.round((start + length) * 1000),
+					...(fps ? { FPS: effectiveFps, MediaResolution: quality } : {}),
+					ContentLayers: [...(fps ? ["frames"] : []), ...(hasAudio ? ["audio"] : [])] };
+				lines.push(`read_file ${JSON.stringify({ Path: path, VideoOptions })}`);
+			}
 		} else if (hasAudio && !native) {
 			const audioBytes = isWholeFile && passthroughMime ? (await stat(path)).size : audioRate * length;
 			lines.push(`${wavCodec ? "WAV" : "Compressed"} audio ~${formatMegabytes(audioBytes)} before base64${kind === "video" ? "; picture bytes depend on content" : ""}.`);
@@ -459,7 +510,9 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 	const noSpace = () => ({ content: [text(`No page fits at the selected quality (${formatMegabytes(plan.bytes)} page space). ${plan.describe()}`)] });
 	if (plan.bytes <= WAV_HEADER_RESERVE || (useFrameVideo && plan.frameLimit < 1)) return noSpace();
 	const audioWindow = audioRate ? Math.floor((plan.bytes - WAV_HEADER_RESERVE) / audioRate * 1000) / 1000 : Infinity;
-	let end = Math.min(duration, start + length, start + audioWindow, kind === "audio" ? start + plan.audioSeconds : Infinity);
+	let end = videoClips
+		? Math.min(duration, start + length)
+		: Math.min(duration, start + length, start + audioWindow, kind === "audio" ? start + plan.audioSeconds : Infinity);
 	if (end <= start) return noSpace();
 
 	if (useFrameVideo) {
@@ -532,6 +585,48 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 	}
 	if (clips) clips.add(cleanup);
 	try {
+		if (videoClips) {
+			const isWebm = extension === ".webm";
+			let output = join(directory, isWebm ? "clip.webm" : "clip.mp4");
+			let lossless = true;
+			try {
+				await exec("ffmpeg", losslessVideoArgs({ input: path, output, start, duration: end - start, webm: isWebm }), signal);
+			} catch (error) {
+				if (error?.code === "ENOENT") return missingFfmpegResult(kind, { native, error });
+				// Fall back to MP4 transcode if stream copy is rejected by the container/codec pair.
+				lossless = false;
+				output = join(directory, "clip.mp4");
+				try {
+					await exec("ffmpeg", encodeArgs({ input: path, output, kind: "video", start, duration: end - start }), signal);
+				} catch (fallbackError) {
+					if (fallbackError?.code === "ENOENT") return missingFfmpegResult(kind, { native, error: fallbackError });
+					throw new Error(`ffmpeg could not prepare video clip from ${name}: ${String(fallbackError?.stderr || fallbackError?.message).trim()}`);
+				}
+			}
+			const clipBytes = (await stat(output)).size;
+			const clipDuration = end - start;
+			if (clipBytes > NATIVE_VIDEO_INLINE_BYTE_LIMIT) {
+				const fits = Math.max(1, Math.floor((clipDuration * NATIVE_VIDEO_CLIP_TARGET_BYTES) / clipBytes));
+				return {
+					content: [text(`${name} ${start}–${end}s produced a ${formatMegabytes(clipBytes)} clip, over the ~${formatMegabytes(NATIVE_VIDEO_INLINE_BYTE_LIMIT)} native inline limit. Cut a shorter segment: offset=${start} limit=${fits}.`)],
+				};
+			}
+			const next = end < duration ? ` More follows at offset=${Number(end.toFixed(6))}.` : "";
+			const VideoOptions = {
+				StartTime: 0,
+				EndTime: Math.round(clipDuration * 1000),
+				...(fps ? { FPS: effectiveFps, MediaResolution: quality } : {}),
+				ContentLayers: [...(fps ? ["frames"] : []), ...(hasAudio ? ["audio"] : [])],
+			};
+			const modeLabel = lossless ? `lossless ${isWebm ? "WebM" : "MP4"}` : "MP4";
+			return {
+				content: [text(
+					`${name} ${start}–${end}s (${formatMegabytes(clipBytes)} ${modeLabel} clip for this turn; clip 0s = original ${formatTime(start, { precise: true })}).${next}\n` +
+					`${plan.describe(0, clipDuration)}\n` +
+					`read_file ${JSON.stringify({ Path: output, VideoOptions })}`,
+				)],
+			};
+		}
 		const output = join(directory, wavCodec ? "clip.wav" : kind === "audio" ? "clip.mp3" : "clip.mp4");
 		try {
 			await exec("ffmpeg", encodeArgs({ input: path, output, kind, start, duration: end - start, wavCodec }), signal);

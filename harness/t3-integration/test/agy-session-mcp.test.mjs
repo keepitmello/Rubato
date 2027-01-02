@@ -100,10 +100,13 @@ test('native media planning can only probe through the authorized read, never re
   assert.deepEqual(calls, [['read', { path: 'sample.mp4', fps: 60, estimateOnly: true }]]);
   await mcp.call('media_plan', { path: 'sample.mp4', offset: 1, prepareAudio: 'wav' });
   assert.deepEqual(calls[1], ['read', { path: 'sample.mp4', offset: 1, layers: 'audio', audioFormat: 'wav' }]);
+  await mcp.call('media_plan', { path: 'sample.mp4', offset: 10, limit: 60, fps: 1, resolution: 'high', prepareVideo: true });
+  assert.deepEqual(calls[2], ['read', { path: 'sample.mp4', offset: 10, limit: 60, fps: 1, resolution: 'high', prepareVideo: true }]);
+  assert.equal(mcp.list()[0].inputSchema.properties.prepareVideo.type, 'boolean');
   assert.equal((await mcp.call('call_tool', { name: 'read' })).isError, true);
   tools.length = 0;
   assert.equal((await mcp.call('media_plan', { path: 'sample.mp4' })).isError, true);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
 });
 
 test('MCP serves the bound session only, including authority changes after tools/list', async () => {

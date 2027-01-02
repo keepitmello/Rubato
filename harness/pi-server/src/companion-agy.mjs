@@ -1008,7 +1008,7 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
   nativeRead = voiceFront ? false : Boolean(nativeRead);
   const description = voiceFront ? 'Rubato companion voice call' : isSession ? 'Rubato lead' : 'Rubato companion';
   const nativeReadNote = nativeRead
-    ? ' Use the native `read_file` tool directly to read files and media — it natively reads images, PDFs, audio files, and videos (both frames and audio tracks) without external tools.'
+    ? ' Use the native `read_file` tool directly to read files and media — it natively reads images, PDFs, audio files, and videos (both frames and audio tracks). Read large media one at a time; for videos over ~30 MB or if media is omitted, use `media_plan` (`prepareVideo`) to cut lossless clips for native `read_file`.'
     : '';
   const preamble = voiceFront
     ? `Use only the live voice-call tools on the scoped MCP server \`${mcpName}\`: ` +

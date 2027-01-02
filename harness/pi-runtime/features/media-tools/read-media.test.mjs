@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -18,6 +18,7 @@ import {
 	MAX_REQUEST_VIDEOS,
 	MEDIA_BYTE_LIMIT,
 	MEDIA_SHORT_SIDE,
+	NATIVE_VIDEO_INLINE_BYTE_LIMIT,
 	VIDEO_MIME_TYPE,
 	VIDEO_OMITTED_TEXT,
 	watchesVideoViaFrames,
@@ -25,6 +26,7 @@ import {
 	hearsAudio,
 	installVideoLimit,
 	limitRequestVideos,
+	losslessVideoArgs,
 	mediaKind,
 	readMediaFile,
 	supportsMediaKind,
@@ -564,6 +566,35 @@ test("staged read sends video to Gemini as a high-resolution user turn after the
 		assert.ok(Math.abs(Number(probe.format.duration) - 0.5) < 0.08);
 	}
 	assert.equal(transient.size, 2);
+	const videoClip = await read.execute("video-clip", { path: "clip.MOV", offset: 0.25, limit: 0.75, fps: 2,
+		resolution: "high", prepareVideo: true }, undefined, undefined, native);
+	assert.equal(videoClip.content.length, 1);
+	assert.match(videoClip.content[0].text, /lossless MP4 clip for this turn; clip 0s = original 0:00\.250/);
+	assert.match(videoClip.content[0].text, /More follows at offset=1\./);
+	const clipCall = JSON.parse(videoClip.content[0].text.split("read_file ")[1]);
+	assert.equal(clipCall.VideoOptions.StartTime, 0);
+	assert.equal(clipCall.VideoOptions.EndTime, 750);
+	assert.equal(clipCall.VideoOptions.FPS, 2);
+	assert.equal(clipCall.VideoOptions.MediaResolution, "high");
+	const clipProbe = ffprobe(clipCall.Path);
+	assert.equal(clipProbe.streams.some(s => s.codec_type === "video" && s.codec_name === "h264"), true);
+	assert.equal(transient.size, 3);
+	const clipArgs = losslessVideoArgs({ input: "in.mp4", output: "out.mp4", start: 60, duration: 90 });
+	assert.ok(clipArgs.includes("-c") && clipArgs.includes("copy") && clipArgs.includes("-movflags"));
+	const bigPath = join(dir, "big.mp4");
+	writeFileSync(bigPath, "");
+	truncateSync(bigPath, NATIVE_VIDEO_INLINE_BYTE_LIMIT + 10 * 1024 * 1024);
+	const bigProbe = JSON.stringify({
+		format: { duration: "200.0" },
+		streams: [{ codec_type: "video", width: 720, height: 1280, avg_frame_rate: "30/1" }, { codec_type: "audio", codec_name: "aac", channels: 2, sample_rate: "44100" }],
+	});
+	const bigPlan = await readMediaFile(bigPath, gemini("rubato-ordinary-acp", "gemini-4-neon"),
+		{ estimateOnly: true, ctx: native, exec: async () => bigProbe });
+	assert.match(bigPlan.content[0].text, /over the ~30\.0MB native inline limit/);
+	assert.match(bigPlan.content[0].text, /"prepareVideo":true/);
+	assert.doesNotMatch(bigPlan.content[0].text, /read_file \{"Path":/);
+	await assert.rejects(readMediaFile("sound.mp3", gemini("rubato-ordinary-acp", "gemini-4-neon"),
+		{ prepareVideo: true, ctx: native }), /prepareVideo requires a video file/);
 	writeFileSync(join(dir, "source.ts"), "export const tag = 'batch';");
 	await assert.rejects(read.execute("plan", { path: "source.ts", estimateOnly: true }, undefined, undefined, native), /video or audio/);
 	assert.match((await read.execute("cell", { path: "source.ts" }, undefined, undefined, native)).content[0].text, /batch/);

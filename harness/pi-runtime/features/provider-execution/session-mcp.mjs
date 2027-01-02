@@ -72,12 +72,14 @@ export function listSessionMcpTools(session, { nativeRead = false } = {}) {
   if (fields?.estimateOnly && callable.has('read')) {
     projected.push({
       name: 'media_plan', [MEDIA_PLAN]: true,
-      description: 'Optional video/audio metadata, token estimate and remaining window for read_file. ' +
-        'Returns text, including native VideoOptions in milliseconds. read_file opens video (frames and audio) and audio directly without a plan or external tools.',
+      description: 'Video/audio metadata, token estimate, and temporary clip preparation for native read_file. ' +
+        'read_file opens audio and videos up to ~30 MB directly without a plan. ' +
+        'Because AGY inlines the full raw file bytes per request regardless of VideoOptions, a single video over ~30 MB or multiple large media files read in parallel can exceed the request wire budget and be silently omitted: read large media one at a time, and use prepareVideo to cut lossless MP4/WebM segments for native read_file.',
       parameters: { type: 'object', required: ['path'], additionalProperties: false, properties: {
         path: fields.path, offset: fields.offset, limit: fields.limit, fps: fields.fps, layers: fields.layers,
         resolution: { type: 'string', enum: ['low', 'high'], description: 'Native video MediaResolution' },
         prepareAudio: { type: 'string', enum: ['mp3', 'wav'], description: 'Instead of an estimate alone, prepare a temporary MP3 or PCM WAV of this interval for read_file. Audio only; expires after this turn.' },
+        prepareVideo: { type: 'boolean', description: 'Instead of an estimate alone, cut a lossless temporary MP4/WebM segment (under ~30 MB) of this interval for native read_file. Video only; expires after this turn.' },
       } },
     });
   }
@@ -127,10 +129,12 @@ export function createSessionMcpTools({ listTools, listDirectTools, executeTool,
       // Never re-expose the underlying tool via call_tool.
       let result;
       if (selected[MEDIA_PLAN]) {
-        const { path, offset, limit, fps, layers, resolution, prepareAudio } = args;
+        const { path, offset, limit, fps, layers, resolution, prepareAudio, prepareVideo } = args;
         const interval = { path, ...(offset != null && { offset }), ...(limit != null && { limit }) };
         const view = prepareAudio === 'wav' || prepareAudio === 'mp3'
           ? { layers: 'audio', audioFormat: prepareAudio }
+          : prepareVideo === true
+            ? { ...(fps != null && { fps }), ...(layers && { layers }), ...(resolution && { resolution }), prepareVideo: true }
           : { ...(fps != null && { fps }), ...(layers && { layers }), ...(resolution && { resolution }), estimateOnly: true };
         result = await executeTool('read', { ...interval, ...view }, execution);
       } else {

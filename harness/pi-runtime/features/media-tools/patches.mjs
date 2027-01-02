@@ -483,7 +483,7 @@ export function patchReadMedia(source) {
 	next = replaceOnce(
 		next,
 		"        async execute(_toolCallId, { path, offset, limit }, signal, _onUpdate, ctx) {",
-		"        async execute(_toolCallId, { path, offset, limit, fps, resolution, layers, audioFormat, estimateOnly }, signal, _onUpdate, ctx) {",
+		"        async execute(_toolCallId, { path, offset, limit, fps, resolution, layers, audioFormat, estimateOnly, prepareVideo }, signal, _onUpdate, ctx) {",
 		"read-media-execute-args",
 	);
 	return replaceOnce(
@@ -493,11 +493,11 @@ export function patchReadMedia(source) {
                             if (usesNativeFileRead(ctx))
                                 throw new Error("This cell reads text only. Open the original media with read_file outside the cell: " + absolutePath);
                         };
-                        if ((estimateOnly || audioFormat) && (ops !== defaultReadOperations || !["video", "audio"].includes(mediaKind(absolutePath))))
+                        if ((estimateOnly || audioFormat || prepareVideo) && (ops !== defaultReadOperations || !["video", "audio"].includes(mediaKind(absolutePath))))
                             throw new Error("Media options require a local video or audio file.");
                         if (mediaKind(absolutePath) === "pdf") requireNative();
                         const media = ops === defaultReadOperations
-                            ? await readMediaFile(absolutePath, ctx?.model, { offset, limit, fps, resolution, layers, audioFormat, estimateOnly, ctx, signal })
+                            ? await readMediaFile(absolutePath, ctx?.model, { offset, limit, fps, resolution, layers, audioFormat, estimateOnly, prepareVideo, ctx, signal })
                             : undefined;
                         if (aborted)
                             return;
