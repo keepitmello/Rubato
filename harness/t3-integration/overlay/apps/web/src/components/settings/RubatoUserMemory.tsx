@@ -636,6 +636,7 @@ function RememberedItem({
   const [why, setWhy] = useState(false);
   const [mode, setMode] = useState<"idle" | "correct" | "forget">("idle");
   const [draft, setDraft] = useState("");
+  const draftRevision = useRef(0);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const basis = itemBasis(item);
   const rule = item.rule;
@@ -646,7 +647,8 @@ function RememberedItem({
   }, [mode]);
 
   const submit = async (request: string) => {
-    if (await onSend(request)) {
+    const revision = draftRevision.current;
+    if (await onSend(request) && revision === draftRevision.current) {
       setMode("idle");
       setDraft("");
     }
@@ -742,7 +744,10 @@ function RememberedItem({
             aria-label={uiText("What should it remember instead?")}
             rows={2}
             value={draft}
-            onChange={(event) => setDraft(event.currentTarget.value)}
+            onChange={(event) => {
+              draftRevision.current++;
+              setDraft(event.currentTarget.value);
+            }}
             onKeyDown={(event) => {
               if (!event.nativeEvent.isComposing && event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                 event.preventDefault();
