@@ -20,6 +20,10 @@ import {
 export const DISPATCH_SKILL = "dispatching";
 export const MODEL_GUIDE_SKILL = "model-guide";
 export const ALLOCATION_NOTE_TOOL = "agent_allocation_note";
+export const SHORT_SEND = 200;
+export const PRESCRIPTIVE_LONG_BRIEF = 2500;
+export const PRESCRIPTIVE_CODE_PATHS = 3;
+const BRIEF_NUDGE_TOOLS = new Set(["Agent", "AgentSend", "team_create", "session_create", "peer_delegate"]);
 const SYNC_SKILL_READS = Symbol.for("rubato.agy.syncSkillReads");
 const NATIVE_SKILL_READ = Symbol.for("rubato.agy.skillRead");
 
@@ -39,10 +43,69 @@ export const WORKER_MODEL_GUIDE_BLOCK =
 export const WORKER_MODEL_GUIDE_REFRESH_BLOCK =
   `Settings › Models › Agent allocation changed since you last read Skill(${MODEL_GUIDE_SKILL}). ` +
   `Re-read ~/.agents/skills/${MODEL_GUIDE_SKILL}/SKILL.md for the current allocation, then retry.`;
+export const LEAD_PRESCRIPTION_BLOCK =
+  "Your brief packs code line numbers or heavy file/implementation details. Diagnosis, design, and method belong to the worker—" +
+  "trim to goal, real bar, boundaries, and observed facts (including verified failures), then retry. " +
+  "If those exact coordinates are genuinely required, resend unchanged to proceed.";
 
 const GATED_SPAWN_TOOLS = new Set(["Agent", "team_create", "session_create", "peer_delegate"]);
 const WORKER_GUIDE_ONLY_TOOLS = new Set(["browser_agent", "computer_use"]);
 const SHELL_READER = /^\s*(?:cat|head|tail|less|more|nl|bat|sed\s+-n|rg|grep|type|get-content)\b[^|;&<>\r\n]*/i;
+const CODE_EXT = "(?:[cm]?[jt]sx?|py|go|rs|java|kt|rb|php|sh|sql|css|html)";
+const LINE_REF_RE = new RegExp(`(?:\\b[\\w.-]+\\.${CODE_EXT}:[0-9]+(?:\\s*[-–~]\\s*[0-9]+)?\\b|\\bL[0-9]{2,5}\\s*[-–~]\\s*L?[0-9]{2,5}\\b)`);
+const CODE_PATH_RE = new RegExp(`\\b[\\w./-]+\\.${CODE_EXT}\\b`, "g");
+
+/**
+ * Detect briefs that likely prescribe code-level fixes instead of handing over goal, boundaries, and facts:
+ * - explicit code line-number references (`public.ts:79-87`, `L2977~L3012`), or
+ * - long briefs (>= 2,500 chars) packed with 3+ distinct code file paths.
+ */
+export function prescriptiveBriefSignal(text) {
+  const trimmed = String(text ?? "").trim();
+  if (trimmed.length < SHORT_SEND) return null;
+  if (LINE_REF_RE.test(trimmed)) return "line-ref";
+  if (trimmed.length >= PRESCRIPTIVE_LONG_BRIEF) {
+    const paths = new Set(trimmed.match(CODE_PATH_RE) ?? []);
+    if (paths.size >= PRESCRIPTIVE_CODE_PATHS) return "heavy-code-brief";
+  }
+  return null;
+}
+
+function parseInlineTeamSpec(raw) {
+  if (!raw) return null;
+  if (typeof raw === "object") return raw;
+  if (typeof raw === "string") {
+    try { return JSON.parse(raw); } catch { return null; }
+  }
+  return null;
+}
+
+export function extractDelegationBriefs(event) {
+  const name = event?.toolName;
+  if (name === "Agent") return [String(event.input?.prompt ?? "")];
+  if (name === "AgentSend") return [String(event.input?.message ?? event.input?.prompt ?? event.input?.text ?? "")];
+  if (name === "team_create") {
+    const spec = parseInlineTeamSpec(event.input?.inline_spec);
+    const members = Array.isArray(spec?.members) ? spec.members : [];
+    return members.map((m) => String(m?.prompt ?? ""));
+  }
+  if (name === "session_create") return [String(event.input?.text ?? event.input?.task ?? event.input?.prompt ?? "")];
+  if (name === "peer_delegate") return [String(event.input?.task ?? "")];
+  return [];
+}
+
+function delegationBriefTargetKey(event) {
+  const name = event?.toolName ?? "";
+  if (name === "Agent") return `Agent:${String(event.input?.summary ?? "").trim()}`;
+  if (name === "AgentSend") return `AgentSend:${String(event.input?.agentId ?? "").trim()}`;
+  if (name === "team_create") {
+    const spec = parseInlineTeamSpec(event.input?.inline_spec);
+    return `team_create:${String(spec?.name ?? event.input?.team_name ?? "").trim()}`;
+  }
+  if (name === "session_create") return `session_create:${String(event.input?.cwd ?? "").trim()}`;
+  if (name === "peer_delegate") return `peer_delegate:${String(event.input?.environmentId ?? "").trim()}:${String(event.input?.projectId ?? "").trim()}`;
+  return name;
+}
 
 const NOTE_KEYWORDS = Object.freeze([
   "model", "allocation", "note", "preference", "memory", "model-guide", "effort", "seat", "standing", "rule",
@@ -208,6 +271,7 @@ export function installModelGuideRuntime(pi, { env = process.env, platform = pro
   let windowBoundary;
   let remoteGeneration;
   const reading = new Map(); // toolCallId -> Set<"dispatching" | "model-guide">
+  const nudgedBriefs = new Set();
   let nativeManager;
 
   // ACP reads don't go through Pi's tool_result. Bind only to the active session;
@@ -246,6 +310,7 @@ export function installModelGuideRuntime(pi, { env = process.env, platform = pro
     readDispatching = false;
     readModelGuideStamp = null;
     reading.clear();
+    nudgedBriefs.clear();
     windowBoundary = undefined;
     remoteGeneration = undefined;
   };
@@ -256,6 +321,7 @@ export function installModelGuideRuntime(pi, { env = process.env, platform = pro
     readDispatching = win.dispatching;
     readModelGuideStamp = win.modelGuideStamp;
     reading.clear();
+    nudgedBriefs.clear();
     windowBoundary = win.boundary;
   };
 
@@ -264,6 +330,7 @@ export function installModelGuideRuntime(pi, { env = process.env, platform = pro
   }
   pi.on("agent_start", (_event, ctx) => {
     reading.clear();
+    nudgedBriefs.clear();
     if (!ctx?.sessionManager?.[SYNC_SKILL_READS]) syncWindow(ctx);
     unbindNativeRead();
     if (ctx?.sessionManager) {
@@ -272,6 +339,18 @@ export function installModelGuideRuntime(pi, { env = process.env, platform = pro
     }
   });
   pi.on("agent_end", unbindNativeRead);
+
+  const checkPrescriptiveBrief = (event) => {
+    if (injectionOnly || !BRIEF_NUDGE_TOOLS.has(event?.toolName)) return undefined;
+    // Companion sessions already enforce prescriptive-brief checks on session_create/peer_delegate via dispatch-reminder.
+    if (companion && (event.toolName === "session_create" || event.toolName === "peer_delegate")) return undefined;
+    const key = delegationBriefTargetKey(event);
+    if (!nudgedBriefs.has(key) && extractDelegationBriefs(event).some((text) => prescriptiveBriefSignal(text))) {
+      nudgedBriefs.add(key);
+      return { block: true, reason: LEAD_PRESCRIPTION_BLOCK };
+    }
+    return undefined;
+  };
 
   pi.on("tool_call", async (event, ctx) => {
     const sync = ctx?.sessionManager?.[SYNC_SKILL_READS];
@@ -299,6 +378,7 @@ export function installModelGuideRuntime(pi, { env = process.env, platform = pro
         readDispatching = false;
         readModelGuideStamp = null;
         reading.clear();
+        nudgedBriefs.clear();
         remoteGeneration = generation;
       }
     }
@@ -312,7 +392,10 @@ export function installModelGuideRuntime(pi, { env = process.env, platform = pro
       }
       if (guideMissing) return { block: true, reason: worker ? WORKER_MODEL_GUIDE_BLOCK : MODEL_GUIDE_ONLY_BLOCK };
       if (guideStale) return { block: true, reason: worker ? WORKER_MODEL_GUIDE_REFRESH_BLOCK : MODEL_GUIDE_REFRESH_BLOCK };
-      return undefined;
+      return spawn ? checkPrescriptiveBrief(event) : undefined;
+    }
+    if (!injectionOnly && event?.toolName === "AgentSend") {
+      return checkPrescriptiveBrief(event);
     }
     const skills = openedCoreSkills(event);
     if (skills.size > 0) reading.set(event.toolCallId, skills);

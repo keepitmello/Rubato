@@ -1218,3 +1218,72 @@ test("headless relay never demands the caller's model allocation from a native o
     assert.equal(await call({ toolName: "computer_use", input: {} }, { sessionManager }), undefined);
   }
 });
+
+test("lead prescriptive brief guard nudges once on Agent, AgentSend, team_create, and peer_delegate across native and ACP, while skipping companion session_create/peer_delegate", async (t) => {
+  const { LEAD_PRESCRIPTION_BLOCK, PRESCRIPTIVE_LONG_BRIEF } = await import("./model-guide-runtime.mjs");
+  const { allocationConfigStamp } = await import("./agent-allocation.mjs");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "lead-presc-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const configPath = join(dir, "allocation.json");
+
+  const lineRefPrompt = "Fix the regression in src/room/CompanionRoomScreen.tsx:142-188 by updating the header layout and ensuring tests pass cleanly without touching unrelated files. ".repeat(2);
+  const heavyCodePrompt = ("Implement mobile capture using a.ts, b.tsx, and c.mjs with exact structure. " + "x".repeat(PRESCRIPTIVE_LONG_BRIEF));
+  const cleanPrompt = "Rebuild the mobile Room starter OS so zero-app rooms show a real starter OS with light/dark visual checks. Leave structure and implementation choices open.";
+
+  for (const acp of [false, true]) {
+    const handlers = {};
+    installModelGuideRuntime({ on: (name, fn) => (handlers[name] ??= []).push(fn), registerTool() {} }, {
+      env: desktopEnv(dir), configPath,
+    });
+    const stamp = allocationConfigStamp({ configPath });
+    const sessionManager = acp
+      ? { [Symbol.for("rubato.agy.syncSkillReads")]: async () => ({ dispatching: true, modelGuideStamp: stamp, windowGeneration: 0 }) }
+      : {};
+    const call = (toolName, input) => handlers.tool_call[0]({ toolCallId: "t1", toolName, input }, { sessionManager });
+    if (!acp) {
+      await call("read", { path: "~/.agents/skills/dispatching/SKILL.md" });
+      handlers.tool_result[0]({ toolCallId: "t1", toolName: "read", isError: false, content: [{ type: "text", text: "ok" }] });
+      await call("read", { path: "~/.agents/skills/model-guide/SKILL.md" });
+      handlers.tool_result[0]({ toolCallId: "t1", toolName: "read", isError: false, content: [{ type: "text", text: "ok" }] });
+    }
+
+    // Clean Agent brief passes immediately.
+    assert.equal(await call("Agent", { summary: "Clean task", prompt: cleanPrompt }), undefined);
+
+    // Prescriptive Agent brief blocks once, then passes on retry for the same summary.
+    assert.deepEqual(await call("Agent", { summary: "Room fix", prompt: lineRefPrompt }), { block: true, reason: LEAD_PRESCRIPTION_BLOCK });
+    assert.equal(await call("Agent", { summary: "Room fix", prompt: lineRefPrompt }), undefined);
+
+    // AgentSend blocks once on prescriptive follow-up, ignores short operational messages.
+    assert.equal(await call("AgentSend", { agentId: "st_1", message: "Please also check dark mode." }), undefined);
+    assert.deepEqual(await call("AgentSend", { agentId: "st_1", message: heavyCodePrompt }), { block: true, reason: LEAD_PRESCRIPTION_BLOCK });
+    assert.equal(await call("AgentSend", { agentId: "st_1", message: heavyCodePrompt }), undefined);
+
+    // team_create inspects member prompts (both object and JSON string inline_spec).
+    const spec = { name: "ui-team", members: [{ name: "m1", kind: "owner", prompt: cleanPrompt }, { name: "m2", kind: "owner", prompt: lineRefPrompt }] };
+    assert.deepEqual(await call("team_create", { inline_spec: JSON.stringify(spec) }), { block: true, reason: LEAD_PRESCRIPTION_BLOCK });
+    assert.equal(await call("team_create", { inline_spec: spec }), undefined);
+
+    // peer_delegate blocks once for ordinary leads.
+    assert.deepEqual(await call("peer_delegate", { environmentId: "e1", projectId: "p1", task: lineRefPrompt }), { block: true, reason: LEAD_PRESCRIPTION_BLOCK });
+    assert.equal(await call("peer_delegate", { environmentId: "e1", projectId: "p1", task: lineRefPrompt }), undefined);
+  }
+
+  // Companion sessions delegate session_create/peer_delegate prescription checks to dispatch-reminder (no double nudge).
+  const compHandlers = {};
+  installModelGuideRuntime({ on: (name, fn) => (compHandlers[name] ??= []).push(fn), registerTool() {} }, {
+    companion: true, env: desktopEnv(dir), configPath,
+  });
+  await compHandlers.tool_call[0]({ toolCallId: "r1", toolName: "read", input: { path: "~/.agents/skills/dispatching/SKILL.md" } }, {});
+  compHandlers.tool_result[0]({ toolCallId: "r1", toolName: "read", isError: false, content: [{ type: "text", text: "ok" }] });
+  await compHandlers.tool_call[0]({ toolCallId: "r2", toolName: "read", input: { path: "~/.agents/skills/model-guide/SKILL.md" } }, {});
+  compHandlers.tool_result[0]({ toolCallId: "r2", toolName: "read", isError: false, content: [{ type: "text", text: "ok" }] });
+  assert.equal(await compHandlers.tool_call[0]({ toolCallId: "c1", toolName: "peer_delegate", input: { environmentId: "e1", projectId: "p1", task: lineRefPrompt } }, {}), undefined);
+  assert.deepEqual(
+    await compHandlers.tool_call[0]({ toolCallId: "c2", toolName: "Agent", input: { summary: "Direct sub", prompt: lineRefPrompt } }, {}),
+    { block: true, reason: LEAD_PRESCRIPTION_BLOCK },
+  );
+});

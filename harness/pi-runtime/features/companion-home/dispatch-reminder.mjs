@@ -30,14 +30,22 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { companionHomeFor } from "./home.mjs";
 import { allocationConfigStamp } from "../session-link/agent-allocation.mjs";
-import { activeSkillReads, currentSkillWindow, evalReadSkill, MODEL_GUIDE_REFRESH_BLOCK, opensSkillCall } from "../session-link/model-guide-runtime.mjs";
+import {
+  activeSkillReads,
+  currentSkillWindow,
+  evalReadSkill,
+  MODEL_GUIDE_REFRESH_BLOCK,
+  opensSkillCall,
+  PRESCRIPTIVE_CODE_PATHS,
+  PRESCRIPTIVE_LONG_BRIEF,
+  prescriptiveBriefSignal,
+  SHORT_SEND,
+} from "../session-link/model-guide-runtime.mjs";
 
 export const DISPATCH_SKILL = "dispatching";
 export const MODEL_SKILL = "model-guide";
 const SKILLS = [DISPATCH_SKILL, MODEL_SKILL];
-export const SHORT_SEND = 200;
-export const PRESCRIPTIVE_LONG_BRIEF = 2500;
-export const PRESCRIPTIVE_CODE_PATHS = 3;
+export { SHORT_SEND, PRESCRIPTIVE_LONG_BRIEF, PRESCRIPTIVE_CODE_PATHS, prescriptiveBriefSignal };
 export const DISPATCH_BLOCK = `일을 넘기기 전에 skill(${DISPATCH_SKILL})(~/.agents/skills/${DISPATCH_SKILL}/SKILL.md)로 브리프를 쓰고 ` +
   `skill(${MODEL_SKILL})(~/.agents/skills/${MODEL_SKILL}/SKILL.md)로 모델을 고른 뒤 다시 보내.`;
 export const SEND_DISPATCH_BLOCK = `일을 넘기기 전에 skill(${DISPATCH_SKILL})(~/.agents/skills/${DISPATCH_SKILL}/SKILL.md)로 브리프를 쓴 뒤 다시 보내.`;
@@ -51,9 +59,6 @@ export const HOLDER_WINDOW_MS = 48 * 60 * 60 * 1000;
 const HOLDER_ROWS = 6;
 const STATE_WORD = { running: "작업 중", asked: "나한테 물음", queued: "대기" };
 const ACTIVE_STATUS = new Set(["starting", "running", "waiting"]);
-const CODE_EXT = "(?:[cm]?[jt]sx?|py|go|rs|java|kt|rb|php|sh|sql|css|html)";
-const LINE_REF_RE = new RegExp(`(?:\\b[\\w.-]+\\.${CODE_EXT}:[0-9]+(?:\\s*[-–~]\\s*[0-9]+)?\\b|\\bL[0-9]{2,5}\\s*[-–~]\\s*L?[0-9]{2,5}\\b)`);
-const CODE_PATH_RE = new RegExp(`\\b[\\w./-]+\\.${CODE_EXT}\\b`, "g");
 
 function clock(at) {
   if (!Number.isFinite(at)) return "";
@@ -141,22 +146,6 @@ export function sendsBrief(event) {
     return briefText(event).trim().length >= SHORT_SEND;
   }
   return false;
-}
-
-/**
- * Detect briefs that likely prescribe code-level fixes instead of handing over goal, boundaries, and facts:
- * - explicit code line-number references (`public.ts:79-87`, `L2977~L3012`), or
- * - long briefs (>= 2,500 chars) packed with 3+ distinct code file paths.
- */
-export function prescriptiveBriefSignal(text) {
-  const trimmed = String(text ?? "").trim();
-  if (trimmed.length < SHORT_SEND) return null;
-  if (LINE_REF_RE.test(trimmed)) return "line-ref";
-  if (trimmed.length >= PRESCRIPTIVE_LONG_BRIEF) {
-    const paths = new Set(trimmed.match(CODE_PATH_RE) ?? []);
-    if (paths.size >= PRESCRIPTIVE_CODE_PATHS) return "heavy-code-brief";
-  }
-  return null;
 }
 
 function briefTargetKey(event, cwd) {
