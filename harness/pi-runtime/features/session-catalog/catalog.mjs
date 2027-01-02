@@ -99,6 +99,15 @@ async function loadItems(items, read, onProgress, progressOffset, progressTotal,
   return results.filter(Boolean);
 }
 
+// One picker scope owns this order until refresh or close. Only path metadata survives
+// across pages; each page still uses its own live file reader and abort signal.
+export class SessionCatalogOrder {
+  #candidates;
+  discover(options) {
+    return this.#candidates ??= discoverCandidates(options);
+  }
+}
+
 /**
  * Discover all candidate headers/stat metadata, then parse only the requested
  * page. A non-empty search deliberately scans candidates because message text
@@ -113,17 +122,19 @@ export async function createSessionCatalogPager({
   buildInfo,
   onProgress,
   signal,
+  order,
 }) {
   if (typeof readHeader !== "function" || typeof buildInfo !== "function") {
     throw new TypeError("session catalog requires header and info readers");
   }
-  const candidates = await discoverCandidates({ root, includeSubdirectories, skipArchiveDirectories, readHeader, acceptHeader, signal });
+  const options = { root, includeSubdirectories, skipArchiveDirectories, readHeader, acceptHeader, signal };
+  const candidates = await (order instanceof SessionCatalogOrder ? order.discover(options) : discoverCandidates(options));
   const read = (candidate) => buildInfo(candidate.path, signal);
   return (page = {}) => readCatalogPage(candidates, read, onProgress, signal, page);
 }
 
 export async function listSessionCatalogPage(options) {
-  const readPage = await createSessionCatalogPager(options);
+  const readPage = await createSessionCatalogPager({ ...options, order: options.page?.order });
   return readPage(options.page);
 }
 

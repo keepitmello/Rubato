@@ -1,3 +1,5 @@
+import { SessionCatalogOrder } from "../session-catalog/catalog.mjs";
+
 export const SESSION_PICKER_PAGE_SIZE = 12;
 export const SESSION_PICKER_SCAN_PAGE_SIZE = 200;
 
@@ -46,6 +48,7 @@ export class SessionPickerPager {
   constructor({ pageSize = SESSION_PICKER_PAGE_SIZE, scanPageSize = SESSION_PICKER_SCAN_PAGE_SIZE } = {}) {
     this.pageSize = pageSize;
     this.scanPageSize = scanPageSize;
+    this.order = new SessionCatalogOrder();
     this.offset = 0;
     this.total = 0;
     this.hasMore = false;
@@ -55,6 +58,7 @@ export class SessionPickerPager {
 
   reset() {
     this.generation += 1;
+    this.order = new SessionCatalogOrder();
     this.offset = 0;
     this.total = 0;
     this.hasMore = false;
@@ -74,6 +78,9 @@ export class SessionPickerPager {
 
   request({ remaining = false } = {}) {
     return {
+      // A reply in another terminal can move an older file ahead of this offset.
+      // Freeze only the file order for this scope and refresh, never the transcript bodies.
+      order: this.order,
       offset: this.offset,
       limit: remaining ? this.scanPageSize : this.pageSize,
     };

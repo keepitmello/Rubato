@@ -253,12 +253,13 @@ test("actual selector renders newest first, pages near the tail, searches all pa
   assert.match(firstFrame, /picker-message-035/);
   assert.match(firstFrame, /\(1\/12\)/);
   assert.doesNotMatch(firstFrame, /picker-message-023/);
-  assert.deepEqual(currentCalls[0], { offset: 0, limit: 12 });
+  const { order, ...firstBounds } = currentCalls[0];
+  assert.deepEqual(firstBounds, { offset: 0, limit: 12 });
 
   for (let index = 0; index < 9; index += 1) list.handleInput("\x1b[B");
   await waitFor(() => currentCalls.some((page) => page?.offset === 12), "second page request");
   await waitFor(() => visible(selector).includes("picker-message-023"), "second rendered page");
-  assert.deepEqual(currentCalls.find((page) => page?.offset === 12), { offset: 12, limit: 12 });
+  assert.deepEqual(currentCalls.find((page) => page?.offset === 12), { offset: 12, limit: 12, order });
   list.handleInput("\r");
   assert.equal(selectedPath, records[26].path, "page append preserves the selected path across tree reordering");
   selectedPath = undefined;
@@ -342,6 +343,40 @@ test("the named-only filter includes named conversations beyond the first page",
     assert.equal(selected, old.path);
   } finally {
     selector.disposePaging();
+  }
+});
+
+test("a conversation that receives a turn while /resume is open stays searchable", async (t) => {
+  for (const scope of ["current", "all"]) {
+    await t.test(scope, async () => {
+      const cwd = join(scratch, `moving-project-${scope}`);
+      const dir = join(scratch, `moving-sessions-${scope}`);
+      mkdirSync(cwd, { recursive: true });
+      const old = createSessions(dir, cwd)[2];
+      let selected;
+      const selector = new SessionSelectorComponent(
+        (progress, page, signal) => SessionManager.listPage(cwd, dir, progress, page, signal),
+        (progress, page, signal) => SessionManager.listAllPage(dir, progress, page, signal),
+        path => { selected = path; }, () => {}, () => {}, () => {},
+      );
+      try {
+        await waitFor(() => visible(selector).includes("picker-message-035"), "initial page");
+        if (scope === "all") {
+          selector.handleInput("\t");
+          await waitFor(() => visible(selector).includes("picker-message-035") && !selector.allLoad, "all folders");
+        }
+        assert.equal(selector.scope, scope);
+        // Another terminal writes to an older file after the picker has read its first page.
+        const session = SessionManager.open(old.path);
+        session.appendMessage({ role: "user", content: [{ type: "text", text: "release followup" }], timestamp: Date.now() });
+        for (const char of "release followup") selector.handleInput(char);
+        await waitFor(() => !selector.currentLoad && !selector.allLoad, "remaining pages");
+        selector.handleInput("\r");
+        assert.equal(selected, old.path, "Enter should open the conversation containing the new turn");
+      } finally {
+        selector.disposePaging();
+      }
+    });
   }
 });
 
