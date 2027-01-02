@@ -119,6 +119,32 @@ it("retains a failed question, then shows the answer and last update", async () 
   expect(field.value).toBe("");
   expect(host.textContent).toContain("A short answer.");
 });
+it("keeps an unsent correction when asking why a memory was saved", async () => {
+  await mount();
+  const row = bySelector<HTMLElement>(`[data-memory-path="${path}"]`);
+  const click = async (label: string) => {
+    const button = Array.from(row.querySelectorAll("button")).find((item) => item.textContent?.trim() === label);
+    if (!button) throw new Error(`Missing button: ${label}`);
+    await act(async () => button.click());
+  };
+  await clickSelector("button", row);
+  await click("Correct");
+  const draft = "Keep technical answers detailed.";
+  await type(bySelector<HTMLTextAreaElement>("textarea", row), draft);
+  await click("Why?");
+  const why = "Why do you remember this? What did I say?";
+  const focus = { path, text: fact.text };
+  const ask = { id: "why", text: why, focus, createdAt: new Date().toISOString() };
+  api.userAsk.mockResolvedValue(ask);
+  api.userView.mockResolvedValue({ ...view("off"), asks: [{ ...ask, state: "done", result: { reply: "From an earlier chat.", changes: [] } }] });
+  await click("Ask Rubato to explain");
+  expect(api.userAsk.mock.calls).toEqual([[env, why, focus]]);
+  expect(row.textContent).toContain("From an earlier chat.");
+  expect(row.querySelector("textarea")?.value).toBe(draft);
+  await click("Send correction");
+  expect(api.userAsk).toHaveBeenNthCalledWith(2, env, draft, focus);
+  expect(row.querySelector("textarea")).toBeNull();
+});
 async function openPage() {
   await act(async () => root.render(<CompanionNote environmentId={env} companionId={address.companionId} page={page}
     shared={[]} refresh={vi.fn()} onDeleted={vi.fn()}>{page.text}</CompanionNote>));

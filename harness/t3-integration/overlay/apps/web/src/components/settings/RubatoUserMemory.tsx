@@ -723,7 +723,7 @@ function RememberedItem({
           {item.scope.length > 0 ? (
             <p className="text-xs text-muted-foreground">{`Only applies: ${item.scope.join("; ")}`}</p>
           ) : null}
-          <Button size="xs" variant="outline" disabled={busy} onClick={() => void submit(uiText(presetRequest("why")))}>
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => void onSend(uiText(presetRequest("why")))}>
             <MessageCircleQuestionIcon className="size-3" />
             Ask Rubato to explain
           </Button>
