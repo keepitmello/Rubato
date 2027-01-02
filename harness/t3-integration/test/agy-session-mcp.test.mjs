@@ -1061,7 +1061,7 @@ test('AGY in-memory session (empty branch) enforces model-guide injection, pre-r
   const quotaBlock = quotaMatch[1].trim();
   assert.ok(quotaBlock.length > 0);
   assert.equal(injected.content[0].text.includes(quotaBlock), false, 'considerQuota defaults to false');
-  assert.match(injected.content[0].text, /Quota-aware selection is off in Settings › Models/);
+  assert.doesNotMatch(injected.content[0].text, /Quota checks|Recent quota:/);
   assert.equal(await callHook({ toolName: 'Agent', toolCallId: 'a2', input: {} }), undefined);
 
   // Saving a note via deferred tool updates config and triggers model-guide-only refresh on next spawn.

@@ -381,11 +381,11 @@ test("formatAllocation renders unordered pools, rules/notes, and optional recent
     `- 영상, 디자인, in any seat: ${OPUS} (high)`,
     "- Only with the user's approval: anthropic/claude-fable-5-2, xai/grok-4.7",
     "- Note: Gemini Task has its own quota.",
-    "Model pools:",
+    "Model pools (unordered):",
     `- Team owner: ${OPUS} (high), ${NEON} (medium), ${OPUS_SUB} (high)`,
     `- Team verifier: ${OPUS} (high), ${NEON} (medium), ${OPUS_SUB} (high); never ${ASTRA}, ${SOL}`,
     "- Recent quota: Claude 40% | Neon 85% | Recommend: Neon > Claude",
-    "Each pool is unordered. If a rule or note above matches, pass its explicit model/effort. Otherwise, omit model when any model in the chosen pool fits (tier defaults to 'standard') so Rubato picks by quota headroom (or run `rubato auth usage` if no recent quota is shown) and fails over on exhaustion. If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override.",
+    "Quota checks are on. Run `rubato auth usage` if no recent quota is shown.",
   ].join("\n"));
   assert.match(formatAllocation(defaultAllocation(new Set()), ["leadMain"]), /- Lead deep: no model set \(use the default model\)/);
 
@@ -667,7 +667,7 @@ test("considerQuota: false omits quota prose/line, ignores 0% pools, rotates can
   });
   assert.doesNotMatch(rendered, /Recent quota:/);
   assert.equal(rendered.includes(quotaBlock), false);
-  assert.match(rendered, /Quota-aware selection is off in Settings › Models/);
+  assert.doesNotMatch(rendered, /Quota checks/);
 
   // Exhausted pools are ignored and candidate chain rotates evenly across Neon and Astra.
   const neonAheadPools = [{ label: "Neon", tier: 0, score: 80, out: false }];
