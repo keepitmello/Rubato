@@ -145,6 +145,32 @@ it("keeps an unsent correction when asking why a memory was saved", async () => 
   expect(api.userAsk).toHaveBeenNthCalledWith(2, env, draft, focus);
   expect(row.querySelector("textarea")).toBeNull();
 });
+it("preserves edits made after sending a correction", async () => {
+  await mount();
+  const row = bySelector<HTMLElement>(`[data-memory-path="${path}"]`);
+  await clickSelector("button", row);
+  const correct = Array.from(row.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Correct")!;
+  await act(async () => correct.click());
+  const field = bySelector<HTMLTextAreaElement>("textarea", row);
+  const first = "Give detailed answers.";
+  const revised = "Give detailed answers for code reviews.";
+  await type(field, first);
+  const focus = { path, text: fact.text };
+  const ask = { id: "edit", text: first, focus, createdAt: new Date().toISOString() };
+  let accept!: (value: typeof ask) => void;
+  api.userAsk.mockReturnValueOnce(new Promise<typeof ask>((resolve) => { accept = resolve; }));
+  api.userView.mockResolvedValue({ ...view("off"), asks: [{ ...ask, state: "done", result: { reply: "Updated.", changes: [] } }] });
+  await clickSelector('button[type="submit"]', row);
+  expect(api.userAsk.mock.calls).toEqual([[env, first, focus]]);
+  await type(field, revised);
+  await act(async () => accept(ask));
+  expect(row.querySelector("textarea")?.value).toBe(revised);
+  expect(api.userAsk).toHaveBeenCalledTimes(1);
+  api.userAsk.mockResolvedValueOnce({ ...ask, id: "next", text: revised });
+  await clickSelector('button[type="submit"]', row);
+  expect(api.userAsk).toHaveBeenNthCalledWith(2, env, revised, focus);
+  expect(row.querySelector("textarea")).toBeNull();
+});
 async function openPage() {
   await act(async () => root.render(<CompanionNote environmentId={env} companionId={address.companionId} page={page}
     shared={[]} refresh={vi.fn()} onDeleted={vi.fn()}>{page.text}</CompanionNote>));
