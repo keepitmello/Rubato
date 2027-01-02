@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { themeColorContrastRatio } from "@t3tools/shared/mobileTheme";
-import { parseColor, roomBubbleColors, rubatoFaintInk, SENT_CONTRAST, SENT_FOREGROUND, sentBubbleColor, toOklch, whiteContrast } from "./roomColors";
+import { parseColor, roomBubbleColors, roomChatAccent, rubatoFaintInk, SENT_CONTRAST, SENT_FOREGROUND, sentBubbleColor, toOklch, whiteContrast } from "./roomColors";
 
 const linear = (hex: string) =>
   parseColor(hex)!.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -25,6 +25,20 @@ describe("companion chat colors", () => {
     const partial = roomBubbleColors(defaults, { sentBubble: custom.sentBubble, receivedBubble: custom.receivedBubble });
     expect(themeColorContrastRatio(partial.sent, partial.sentText)).toBeGreaterThanOrEqual(SENT_CONTRAST);
     expect(themeColorContrastRatio(partial.received, partial.receivedText)).toBeGreaterThanOrEqual(SENT_CONTRAST);
+  });
+
+  it("uses the accent for send and as the sent fill unless the bubble has its own color", () => {
+    const accent = "#eadbff";
+    const bubble = roomBubbleColors(defaults, { accent });
+    expect(bubble.sent).toBe(accent);
+    expect(bubble.received).toBe(defaults.received);
+    expect(themeColorContrastRatio(bubble.sent, bubble.sentText)).toBeGreaterThanOrEqual(SENT_CONTRAST);
+    const custom = { accent, sentBubble: "#271144", sentBubbleText: "#eeeeee" };
+    expect(roomBubbleColors(defaults, custom)).toMatchObject({ sent: custom.sentBubble, sentText: custom.sentBubbleText });
+    const colors = roomChatAccent(custom.accent, SENT_FOREGROUND)!;
+    expect(colors.sendColor).toBe(accent);
+    expect(themeColorContrastRatio(colors.tint, SENT_FOREGROUND)).toBeGreaterThanOrEqual(SENT_CONTRAST);
+    expect(roomChatAccent("var(--desktop-only)", SENT_FOREGROUND)).toBeUndefined();
   });
 });
 

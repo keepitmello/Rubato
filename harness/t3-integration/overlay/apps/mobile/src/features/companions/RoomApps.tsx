@@ -295,6 +295,19 @@ export const useAppsCopy = (): Copy => {
   return useCallback((key: CopyKey) => (ko ? KO[key] : EN[key]), [ko]);
 };
 
+export function roomHomeActions(
+  layout: CompanionRoomState | undefined,
+  copy: Copy,
+  undo: (reset: boolean) => void,
+) {
+  const actions = [];
+  if (layout?.canUndo) actions.push({ id: "undo", title: copy("undo"), run: () => undo(false) });
+  if (layout?.shellAppId || layout?.wallpaper || layout?.customCss || layout?.portal || layout?.chatTheme) {
+    actions.push({ id: "reset", title: copy("reset"), run: () => undo(true) });
+  }
+  return actions;
+}
+
 const MAX_BRIDGE_BYTES = 10 * 1024 * 1024;
 const BLOCKED_SCHEMES = new Set(["javascript:", "vbscript:", "file:"]);
 function isLocalApp(app: CompanionApp): boolean {
@@ -407,18 +420,37 @@ function nativeWallpaper(value: string | null | undefined, palette: RoomPalette)
   return parseRoomWallpaper(resolved);
 }
 
+// The server signs assets per companion home, not per path. With no signed artwork yet,
+// wait for Save to return the first URL instead of loading an unauthorized preview.
+function roomAssetPreview({ layout, companionId, baseUrl }: RoomShell, path: string, saved?: string | null) {
+  if (saved) return resolveMobileAssetUrl(baseUrl, saved);
+  const prefix = roomWallpaperAssetPath(companionId, "");
+  for (const url of [
+    layout?.wallpaperUrl,
+    layout?.portal?.backgroundUrl,
+    layout?.portal?.iconUrl,
+    layout?.chatTheme?.wallpaperUrl,
+  ]) {
+    if (!url?.startsWith(prefix)) continue;
+    const token = new URLSearchParams(url.slice(url.indexOf("?"))).get("__rubato_media");
+    if (token) {
+      const asset = roomWallpaperAssetPath(companionId, path);
+      return resolveMobileAssetUrl(baseUrl, `${asset}&__rubato_media=${encodeURIComponent(token)}`);
+    }
+  }
+  return undefined;
+}
+
 function RoomWallpaperLayer({
   palette,
   wallpaper,
   wallpaperUrl,
-  baseUrl,
-  companionId,
+  shell,
 }: {
   readonly palette: RoomPalette;
   readonly wallpaper: string | null | undefined;
   readonly wallpaperUrl?: string | null;
-  readonly baseUrl: string | null;
-  readonly companionId: string;
+  readonly shell: RoomShell;
 }) {
   const [failedUri, setFailedUri] = useState<string>();
   const gradientId = `room-wall-${useId().replace(/\W/g, "")}`;
@@ -427,10 +459,7 @@ function RoomWallpaperLayer({
   if (parsed.kind === "asset" || parsed.kind === "url") {
     const uri =
       parsed.kind === "asset"
-        ? resolveMobileAssetUrl(
-            baseUrl,
-            wallpaperUrl ?? roomWallpaperAssetPath(companionId, parsed.path),
-          )
+        ? roomAssetPreview(shell, parsed.path, wallpaperUrl)
         : parsed.url;
     if (!uri || failedUri === uri) return <RoomBackdrop palette={palette} />;
     return (
@@ -2258,12 +2287,7 @@ function BackgroundPicker({
             onPress={() => set(wallpaper)}
           >
             <View className="h-20 items-center justify-center overflow-hidden rounded-2xl">
-              <RoomWallpaperLayer
-                palette={palette}
-                wallpaper={wallpaper}
-                baseUrl={shell.baseUrl}
-                companionId={shell.companionId}
-              />
+              <RoomWallpaperLayer palette={palette} wallpaper={wallpaper} shell={shell} />
               {(value || null) === wallpaper && (
                 <View className="size-7 items-center justify-center rounded-full bg-sheet-solid">
                   <SymbolView name="checkmark" size={15} tintColor={palette.ink} weight="bold" />
@@ -2306,8 +2330,12 @@ function RoomCustomization({
   const iconUrl =
     icon?.kind === "url"
       ? icon.url
-      : icon?.kind === "asset" && portal?.icon === editor.base?.portal?.icon
-        ? resolveMobileAssetUrl(shell.baseUrl, editor.base?.portal?.iconUrl)
+      : icon?.kind === "asset"
+        ? roomAssetPreview(
+            shell,
+            icon.path,
+            portal?.icon === shell.layout?.portal?.icon ? shell.layout?.portal?.iconUrl : null,
+          )
         : undefined;
   const iconOptions = [
     ["home", t("homeIcon")],
@@ -2360,12 +2388,11 @@ function RoomCustomization({
         {!!portal?.background && (
           <RoomWallpaperLayer
             palette={palette}
-            baseUrl={shell.baseUrl}
-            companionId={shell.companionId}
+            shell={shell}
             wallpaper={portal.background}
             wallpaperUrl={
-              portal.background === editor.base?.portal?.background
-                ? editor.base?.portal?.backgroundUrl
+              portal.background === shell.layout?.portal?.background
+                ? shell.layout?.portal?.backgroundUrl
                 : null
             }
           />
@@ -3088,8 +3115,7 @@ export function RoomAppsGrid({
           palette={palette}
           wallpaper={editor.background}
           wallpaperUrl={editor.background === layout?.wallpaper ? layout?.wallpaperUrl : null}
-          baseUrl={shell.baseUrl}
-          companionId={shell.companionId}
+          shell={shell}
         />
         {editing && (
           <View

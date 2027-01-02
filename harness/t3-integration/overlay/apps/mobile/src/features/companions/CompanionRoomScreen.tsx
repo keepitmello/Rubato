@@ -10,6 +10,7 @@ import { prefetchColdCacheState } from "../rubato-cache/beforeSend";
 import { CommonActions, useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
 import { MenuView } from "@react-native-menu/menu";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { themeColorWithContrast } from "@t3tools/shared/mobileTheme";
 import { BlurView } from "expo-blur";
 import { Image } from "expo-image";
 import IconSearch from "@tabler/icons-react-native/IconSearch";
@@ -59,7 +60,7 @@ import { RoomLaunchCard, useOpenRoomLead } from "./RoomLaunchCard";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
 import { RoomReadReceipt, useDeliveryCopy, useRoomSources } from "./roomDelivery";
 import { appLaunchId, type CompanionApp, type CompanionAppOpenParams, type CompanionChatTheme, type CompanionRoomPortal } from "@t3tools/shared/rubatoCompanionApps";
-import { AppLaunchCard, resolveMobileAssetUrl, RoomAppsGrid, RoomAppViewer, useAppsCopy, useRoomApps } from "./RoomApps";
+import { AppLaunchCard, resolveMobileAssetUrl, RoomAppsGrid, RoomAppViewer, roomHomeActions, useAppsCopy, useRoomApps } from "./RoomApps";
 import { openSessionActivity } from "./sessionActivityNavigation";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { buildThreadFeed, createThreadFeedCache } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -112,7 +113,7 @@ import { ProposalCard, ProposalReview } from "./ProposalCard";
 import type { Proposal } from "./proposalModel";
 import { isClosedProposal, isRevisedProposal, isStaleProposal, proposalActions } from "./proposalsStore";
 import { requestRoomComposer, roomPromptText, takeRoomRequest, useRoomRequest } from "./roomRequests";
-import { roomBubbleColors, SENT_FOREGROUND, sentBubbleColor, type BubbleColors } from "./roomColors";
+import { roomBubbleColors, roomChatAccent, SENT_FOREGROUND, sentBubbleColor, type BubbleColors } from "./roomColors";
 import {
   BUBBLE_LINE_RATIO,
   BUBBLE_PADDING_X,
@@ -160,6 +161,7 @@ export type CompanionRoomParams = {
 const LOCALE = phoneLocale();
 const RoomMeasures = createContext<ReturnType<typeof roomLayout> & { revealWidth: number } | null>(null);
 const ChatWallpaper = createContext<ReturnType<typeof roomArtwork> | null>(null);
+const ChatAccent = createContext<ReturnType<typeof roomChatAccent>>(undefined);
 const rowTimeStyle = { fontSize: ROW_TIME_SIZE, lineHeight: 15, includeFontPadding: false };
 const timeFormat = new Intl.DateTimeFormat(LOCALE, { hour: "numeric", minute: "2-digit" });
 // Measure both day periods with tabular digits in the same font as the visible timestamps.
@@ -254,7 +256,8 @@ function RoomPortal({ portal, baseUrl, title, onRoom }: {
   const compact = portalWidth < 120;
   const iconSize = compact ? 20 : 22;
   const customBackground = content.backgroundUrl || content.backgroundColor || content.backgroundImage;
-  const tint = customBackground ? theme["--color-foreground"] : theme["--color-primary-text"];
+  const accent = useContext(ChatAccent);
+  const tint = customBackground ? theme["--color-foreground"] : accent?.tint ?? theme["--color-primary-text"];
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={content.title} onPress={onRoom}
       className="absolute active:opacity-60" style={{ top: portalTop, right: ROOM_SIDE }}>
@@ -625,7 +628,7 @@ function RoomComposerError(props: { readonly threadKey: string }) {
   );
 }
 
-/** Messages' send: a filled circle in the person's bubble color, an arrow up in white. */
+/** Messages' send: a filled circle with a contrasting arrow. */
 function SendButton(props: { readonly color: string; readonly disabled: boolean; readonly onPress: () => void }) {
   return (
     <Animated.View entering={ZoomIn.springify().damping(ROOM_SPRING.damping).stiffness(ROOM_SPRING.stiffness)} exiting={ZoomOut.duration(120)}>
@@ -639,7 +642,7 @@ function SendButton(props: { readonly color: string; readonly disabled: boolean;
         className="items-center justify-center active:opacity-70"
         style={{ width: 31, height: 31, borderRadius: 15.5, backgroundColor: props.color, opacity: props.disabled ? 0.45 : 1 }}
       >
-        <SymbolView name="arrow.up" size={15} weight="bold" tintColor={SENT_FOREGROUND} />
+        <SymbolView name="arrow.up" size={15} weight="bold" tintColor={themeColorWithContrast(SENT_FOREGROUND, props.color)} />
       </Pressable>
     </Animated.View>
   );
@@ -654,16 +657,16 @@ function RoomProgress({ tasks, environmentId, open, setOpen }: {
   const { height } = useWindowDimensions();
   const sheetHeight = height - insets.top - Math.max(10, insets.bottom) - 10;
   const theme = useUniwindTheme();
+  const accent = useContext(ChatAccent)?.tint ?? theme["--color-primary-text"];
   const current = roomTaskHeadline(tasks);
   if (!current) return null;
-  const accent = theme["--color-primary-text"];
   const clock = dateFormat({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const close = () => setOpen(false);
   return <>
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => { Keyboard.dismiss(); setOpen(true); }}
       className="min-h-11 flex-row items-center gap-2 px-1">
       <Text className="flex-1 font-medium text-foreground" numberOfLines={1}>{current.title || label("Lead thread")}</Text>
-      <Text className="max-w-[45%] shrink text-sm font-semibold text-primary-text" numberOfLines={1}>{roomTaskStatus(current, label, tasks.length)}</Text>
+      <Text className="max-w-[45%] shrink text-sm font-semibold" style={{ color: accent }} numberOfLines={1}>{roomTaskStatus(current, label, tasks.length)}</Text>
       <SymbolView name="chevron.up" size={13} weight="semibold" tintColor={accent} />
     </Pressable>
     {open ? <Modal transparent visible animationType="fade" onRequestClose={close}>
@@ -688,12 +691,12 @@ function RoomProgress({ tasks, environmentId, open, setOpen }: {
                       <Text className="text-sm text-foreground-muted tabular-nums">{label("Started at {time}").replace("{time}", clock.format(task.at))}</Text>
                       <View style={{ width: 0.5, height: 12, backgroundColor: theme["--color-border"] }} />
                     </> : null}
-                    <Text className="text-sm text-primary-text">{roomTaskStatus(task, label)}</Text>
+                    <Text className="text-sm" style={{ color: accent }}>{roomTaskStatus(task, label)}</Text>
                   </View>
                 </View>
                 <Pressable accessibilityRole="button" accessibilityLabel={`${label("Go to task")} · ${task.title || label("Lead thread")}`}
                   disabled={opening} onPress={() => void openLead(task.sessionId, close)} className="min-h-11 min-w-11 items-end justify-center">
-                  <Text className="font-semibold text-primary-text">{label("Go to task")}</Text>
+                  <Text className="font-semibold" style={{ color: accent }}>{label("Go to task")}</Text>
                 </Pressable>
               </View>
             ))}
@@ -1182,12 +1185,13 @@ function RoomBody(props: {
     return at < 0 ? EMPTY_ID_SET : new Set(items.slice(at).map((item) => item.id));
   }, [items, editedId]);
   const listExtraData = useMemo(
-    () => ({ dropped, busyProposal, spanSummaries, spanForRow, apps: props.apps, appsLoaded: props.appsLoaded, appsFailed: props.appsFailed, appsBaseUrl: props.appsBaseUrl }),
-    [dropped, busyProposal, spanSummaries, spanForRow, props.apps, props.appsLoaded, props.appsFailed, props.appsBaseUrl],
+    () => ({ activeBubble, dropped, busyProposal, spanSummaries, spanForRow, apps: props.apps, appsLoaded: props.appsLoaded, appsFailed: props.appsFailed, appsBaseUrl: props.appsBaseUrl }),
+    [activeBubble, dropped, busyProposal, spanSummaries, spanForRow, props.apps, props.appsLoaded, props.appsFailed, props.appsBaseUrl],
   );
   const theme = useUniwindTheme();
-  const accent = theme["--color-primary"];
-  const sendColor = useMemo(() => sentBubbleColor(String(accent)), [accent]);
+  const accent = useContext(ChatAccent);
+  const primary = theme["--color-primary"];
+  const sendColor = useMemo(() => accent?.sendColor ?? sentBubbleColor(String(primary)), [accent, primary]);
   const colors = useMemo(() => roomBubbleColors({
     sent: sendColor, sentText: SENT_FOREGROUND,
     received: theme["--color-grouped-card"], receivedText: theme["--color-foreground"],
@@ -1362,7 +1366,7 @@ function RoomBody(props: {
                   <Pressable accessibilityRole="button" className="min-h-11 items-center justify-center"
                     disabled={historyScroll.loading}
                     onPress={historyScroll.onPressEarlier}>
-                    <Text className="text-sm text-primary">{historyScroll.loading ? gt`Loading…` :
+                    <Text className="text-sm" style={{ color: accent?.tint ?? primary }}>{historyScroll.loading ? gt`Loading…` :
                       history.error ? gt`Try again` : gt`Load earlier messages`}</Text>
                   </Pressable>
                 )}
@@ -1666,6 +1670,8 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
   }, [roomKey]);
   const { layout } = miniApps;
   const chatTheme = layout?.chatTheme;
+  const surface = useUniwindTheme()["--color-screen"];
+  const accent = useMemo(() => roomChatAccent(chatTheme?.accent, surface), [chatTheme?.accent, surface]);
   const wallpaper = useMemo(() => {
     const art = roomArtwork(chatTheme?.wallpaper, chatTheme?.wallpaperUrl);
     return art.backgroundUrl || art.backgroundImage || art.backgroundColor ? art : null;
@@ -1759,7 +1765,7 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
       .change("undo_shell", { reset })
       .catch(() => Alert.alert(appsCopy("updateFailed")));
   return (
-    <ChatWallpaper value={wallpaper}><RoomFrame>
+    <ChatAccent value={accent}><ChatWallpaper value={wallpaper}><RoomFrame>
       <NativeStackScreenOptions options={options} optionsVersion={[options.title, inRoom, gutter]} />
       {environmentId && threadId ? (
         inRoom ? (
@@ -1820,11 +1826,7 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
         <LoadingScreen message={copy.roomLoading} />
       )}
       {inRoom ? (
-        <RoomHomeHeader gutter={gutter} onChat={() => select(false)} actions={[
-          ...(layout?.canUndo ? [{ id: "undo", title: appsCopy("undo"), run: () => undo(false) }] : []),
-          ...(layout?.shellAppId || layout?.wallpaper || layout?.customCss
-            ? [{ id: "reset", title: appsCopy("reset"), run: () => undo(true) }] : []),
-        ]} />
+        <RoomHomeHeader gutter={gutter} onChat={() => select(false)} actions={roomHomeActions(layout, appsCopy, undo)} />
       ) : (
         <>
           <RoomHeader companion={companion} title={title} onProfile={openProfile} below={topInset} />
@@ -1854,6 +1856,6 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
           }}
         />
       )}
-    </RoomFrame></ChatWallpaper>
+    </RoomFrame></ChatWallpaper></ChatAccent>
   );
 }

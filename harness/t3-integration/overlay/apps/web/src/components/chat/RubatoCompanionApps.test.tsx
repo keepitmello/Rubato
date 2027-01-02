@@ -3,7 +3,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_ROOM_BUILTIN_ITEMS,
-  scopePortalCss,
+  roomWallpaperAssetPath,
   parseRoomWallpaper,
   scopeRoomCss,
   type CompanionApp,
@@ -24,7 +24,8 @@ vi.mock("../../state/rubatoHttp", () => ({
 vi.mock("../../state/rubatoSegnoMemory", () => ({
   rubatoSegnoMemory: { memory: async () => ({ records: [] }) },
 }));
-vi.mock("../../state/session", () => ({
+vi.mock("../../state/session", async (original) => ({
+  ...(await original<typeof import("../../state/session")>()),
   readPreparedConnection: () => ({ httpBaseUrl: "http://127.0.0.1:3773" }),
 }));
 vi.mock("./RubatoCompanionFace", () => ({
@@ -36,6 +37,7 @@ import {
   focusApp,
   moveRoomItem,
   roomItems,
+  roomPreviewAssetUrl,
   RoomDesktop,
   RoomPortal,
   widgetFootprint,
@@ -357,7 +359,17 @@ it("suggests asymmetric widgets on wide boards without overwriting saved sizes",
   expect(arrange([{ ...widgets[0]!, w: 3 }], 8)[0]?.w).toBe(3);
 });
 
-it("renders custom app icon images with SVG fallback on error, and renders Room wallpaper + scoped customCss", async () => {
+it("only previews local artwork with a media token from the same companion's layout", () => {
+  const draft = "assets/new & bright.webp";
+  const signed = (file: string) => `${roomWallpaperAssetPath("segno", file)}&__rubato_media=demo`;
+  const layout = { ...starterRoom([]), portal: { iconUrl: signed("original.png") } };
+  expect(roomPreviewAssetUrl("segno", layout, draft)).toBe(signed(draft));
+  expect(roomPreviewAssetUrl("segno", starterRoom([]), draft)).toBeUndefined();
+  expect(roomPreviewAssetUrl("other", layout, draft)).toBeUndefined();
+  expect(roomPreviewAssetUrl("segno", layout, "https://example.org/photo.jpg")).toBeUndefined();
+});
+
+it("renders custom app icon images with SVG fallback on error, and renders Room wallpaper without raw styles", async () => {
   expect(parseRoomWallpaper("assets/bg.webp")).toEqual({ kind: "asset", path: "assets/bg.webp" });
   expect(parseRoomWallpaper("https://cdn.example.com/wall.png")).toEqual({
     kind: "url",
@@ -403,7 +415,7 @@ it("renders custom app icon images with SVG fallback on error, and renders Room 
   expect(host.querySelector("img.room-tile-img")).toBeNull();
   expect(host.querySelector(".room-tile svg")).toBeTruthy();
 
-  // RoomDesktop renders wallpaper image, CSS gradient wallpaper, and scoped customCss; clears on reset.
+  // Scoped rules are tested in Chromium; a client without constructed sheets must fail closed.
   const baseLayout: CompanionRoomState = {
     dock: ["garden"],
     items: [{ id: "app-garden", kind: "app", appId: "garden", x: 0, y: 0, w: 2, h: 2 }],
@@ -450,12 +462,12 @@ it("renders custom app icon images with SVG fallback on error, and renders Room 
   expect(wpImg?.src).toBe(
     "http://127.0.0.1:3773/rubato/companion-apps/segno/_asset?path=assets%2Fbg.webp&__rubato_media=tok1",
   );
-  const styleEl = host.querySelector<HTMLStyleElement>("style[data-rubato-room-custom-css]");
-  expect(styleEl?.textContent).toContain("@scope ([data-rubato-apps-canvas])");
-  expect(styleEl?.textContent).toContain(".room-dock { bottom: 32px; }");
+  expect(host.querySelector("style[data-rubato-room-custom-css]")).toBeNull();
   expect(host.querySelectorAll("img.room-tile-img").length).toBeGreaterThanOrEqual(2);
 
-  // CSS gradient wallpaper renders CSS layer; clearing customCss unmounts the <style> tag.
+  await renderDesktop({ ...baseLayout, wallpaperUrl: null });
+  expect(host.querySelector('[data-rubato-room-wallpaper="image"]')).toBeNull();
+
   await renderDesktop({
     ...baseLayout,
     wallpaper: "linear-gradient(135deg, #102030, #304050)",
@@ -465,6 +477,23 @@ it("renders custom app icon images with SVG fallback on error, and renders Room 
   expect(host.querySelector('[data-rubato-room-wallpaper="css"]')).toBeTruthy();
   expect(host.querySelector("[data-default-wallpaper], .room-prism")).toBeNull();
   expect(host.querySelector("style[data-rubato-room-custom-css]")).toBeNull();
+
+  const tile = host.querySelector<HTMLElement>("[data-item]")!;
+  tile.setPointerCapture = vi.fn(() => {
+    throw new DOMException("No active pointer", "NotFoundError");
+  });
+  vi.useFakeTimers();
+  try {
+    act(() => {
+      tile.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true, pointerId: 42 }));
+      vi.advanceTimersByTime(500);
+    });
+    expect(tile.setPointerCapture).toHaveBeenCalledWith(42);
+    expect(host.querySelector(".room-grid[data-edit]")).toBeTruthy();
+    expect(host.querySelector("[data-dragging]")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("guarantees @scope ([data-rubato-apps-canvas]) isolation against @scope bypass, </style> breakout, and unmatched braces", () => {
@@ -615,7 +644,7 @@ it("distinguishes empty boards from defaults, and swaps without reordering live 
   expect(roomItems({ ...starter, items: swap, itemsCustomized: true })).toEqual(swap);
 });
 
-it("renders portal art and scoped CSS, hiding previews independently from the custom icon", () => {
+it("renders portal art without raw styles, hiding previews independently from the custom icon", () => {
   const room = { environmentId: env, companionId: "segno" };
   const app = { id: "book", icon: "book" } as CompanionApp;
   const customCss = ".room-portal-title { font-weight: 700; }";
@@ -647,7 +676,7 @@ it("renders portal art and scoped CSS, hiding previews independently from the cu
   expect(host.querySelector<HTMLImageElement>(".room-tile-img")?.src).toBe(
     "http://127.0.0.1:3773/book.svg",
   );
-  expect(host.querySelector("[data-room-portal-css]")?.textContent).toBe(scopePortalCss(customCss));
+  expect(host.querySelector("[data-room-portal-css]")).toBeNull();
   expect(host.querySelector(".room-portal-title")?.textContent).toBe(portal.title);
   expect(host.querySelector(".room-portal-subtitle")?.textContent).toBe(portal.subtitle);
   expect(host.querySelector(".room-preview")).toBeNull();
@@ -655,6 +684,8 @@ it("renders portal art and scoped CSS, hiding previews independently from the cu
     image.dispatchEvent(new Event("error"));
   });
   expect(host.querySelector(".room-portal-image")).toBeNull();
+  renderPortal({ background: "new.png", icon: "draft.webp", showPreview: false });
+  expect(host.querySelector(".room-portal img")).toBeNull();
   renderPortal(null);
   expect(host.querySelector(".room-portal-title")?.textContent).toBe("세뇨의 방 열기");
   expect(host.querySelector(".room-preview .room-tile")).toBeTruthy();

@@ -23,9 +23,26 @@ const TOKEN_SET = new Set(RUBATO_THEME_OVERRIDE_TOKENS);
 const CUSTOM_CSS_MAX_BYTES = 32 * 1024;
 const HISTORY_LIMIT = 10;
 const CTRL_RE = /[\u0000-\u001f\u007f]/;
-const COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color|color-mix)\([^;{}]+\)|var\(--[\w-]+(?:\s*,[^;{}]+)?\)|transparent|currentcolor|[a-z]{3,24})$/i;
-const UNSAFE_CSS_RE = /[;{}]|url\s*\(|@import|<\/style/i;
+const COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color|color-mix)\([^;{}<>\\"'`]+\)|var\(--[\w-]+(?:\s*,[^;{}<>\\"'`]+)?\)|transparent|currentcolor|[a-z]{3,24})$/i;
+const UNSAFE_CSS_RE = /[;{}<>\\]|<\/\s*style|@import\b|@font-face\b|\b(?:url|image-set|cross-fade|src|element)\s*\(/i;
+const FORBIDDEN_CUSTOM_CSS_RE = /\0|<\/\s*style|\\|@import\b|@font-face\b|\b(?:url|image-set|cross-fade|src|element)\s*\(/i;
 const ICON_EXT_RE = /\.(?:png|webp|jpe?g|svg|gif|avif|ico)$/i;
+
+function hasBalancedOuterParens(value) {
+  const openIdx = value.indexOf('(');
+  if (openIdx < 0 || !value.endsWith(')')) return false;
+  let depth = 0;
+  for (let i = openIdx; i < value.length; i += 1) {
+    const ch = value[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth < 0) return false;
+      if (depth === 0 && i < value.length - 1) return false;
+    }
+  }
+  return depth === 0;
+}
 
 function fail(message) {
   return Object.assign(new Error(message), { status: 400, code: 'ERR_INVALID_THEME' });
@@ -49,7 +66,7 @@ function normalizeColor(raw, field, { lenient = false } = {}) {
   if (value.length > 128 || CTRL_RE.test(value) || UNSAFE_CSS_RE.test(value)) {
     return reject(`${field} contains unsafe or invalid CSS`);
   }
-  if (!COLOR_RE.test(value) || ICON_EXT_RE.test(value)) {
+  if (!COLOR_RE.test(value) || ICON_EXT_RE.test(value) || (value.includes('(') && !hasBalancedOuterParens(value))) {
     return reject(`${field} must be a valid CSS color`);
   }
   return value;
@@ -62,7 +79,7 @@ function normalizeCustomCss(raw, { lenient = false } = {}) {
     throw fail(msg);
   };
   if (typeof raw !== 'string') return reject('customCss must be a string or null');
-  if (raw.includes('\0') || /<\/style/i.test(raw)) return reject('customCss contains forbidden sequence');
+  if (FORBIDDEN_CUSTOM_CSS_RE.test(raw)) return reject('customCss contains forbidden sequence');
   if (!raw.trim()) return null;
   if (Buffer.byteLength(raw, 'utf8') > CUSTOM_CSS_MAX_BYTES) {
     return reject(`customCss exceeds ${CUSTOM_CSS_MAX_BYTES} byte limit`);

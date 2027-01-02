@@ -1,5 +1,5 @@
-import { useRubatoAppThemeSync } from "../../rubatoWindowMaterial";
-import { refreshTheme } from "../../hooks/useTheme";
+import { adoptRubatoCss, useRubatoAppThemeSync } from "../../rubatoWindowMaterial";
+import { refreshTheme, setAppearanceMode, setTheme } from "../../hooks/useTheme";
 import { COMPANION_ROOM_BUILTIN_WIDGETS, DEFAULT_ROOM_BUILTIN_ITEMS, RUBATO_THEME_OVERRIDE_TOKENS, type CompanionRoomState } from "@t3tools/shared/rubatoCompanionApps";
 import { starterRoom } from "./RubatoCompanionApps";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -879,7 +879,11 @@ it("keeps the starter usable without a task history or character illustration", 
 
 it("edits a zero-app Room by touch or keyboard, persists the portal, and can undo a reset", async () => {
   const root = document.documentElement;
-  const starter = starterRoom([]);
+  const starter = {
+    ...starterRoom([]),
+    customCss: ":scope { --desktop-tint: teal; }",
+    portal: { customCss: ":scope { --portal-tint: violet; }" },
+  };
   let room: CompanionRoomState = starter;
   const history: CompanionRoomState[] = [];
   tools.mockImplementation(({ action, companionId: _id, ...args }) => {
@@ -921,8 +925,14 @@ it("edits a zero-app Room by touch or keyboard, persists the portal, and can und
       await page.screenshot({ path: `${name}-${mode}-ko.png` });
     }
   };
+  await expect.poll(() => one(".room-portal")).toBeTruthy();
+  expect(getComputedStyle(one(".room-portal")!).getPropertyValue("--portal-tint").trim()).toBe("violet");
+  expect(getComputedStyle(root).getPropertyValue("--portal-tint")).toBe("");
   await click(".room-portal");
   await expect.poll(() => one("[data-room-edit]")).toBeTruthy();
+  const desktopTint = () => getComputedStyle(one(".room-canvas")!).getPropertyValue("--desktop-tint").trim();
+  expect(desktopTint()).toBe("teal");
+  expect(getComputedStyle(root).getPropertyValue("--desktop-tint")).toBe("");
   await userEvent.hover(one(".room-today")!);
   await commands.pointerDown();
   try {
@@ -953,6 +963,7 @@ it("edits a zero-app Room by touch or keyboard, persists the portal, and can und
   await click("[data-room-tool=reset]");
   await click("[data-room-defaults]");
   await expect.poll(()=>document.querySelectorAll(".room-grid [data-item]").length).toBe(DEFAULT_ROOM_BUILTIN_ITEMS.length);
+  await expect.poll(desktopTint).toBe("");
   await click("[data-room-tool=wallpaper]");
   await click("[data-finish=tide]");
   await click("[data-apply-room]");
@@ -980,11 +991,73 @@ it("edits a zero-app Room by touch or keyboard, persists the portal, and can und
   await pair("custom-portal");
 }, 40_000);
 
-it("paints the host theme outside the Room, including undo and full reset", async () => {
-  function Host() {
-    useRubatoAppThemeSync();
-    return null;
+it("adopts only non-fetching CSS and removes just that sheet when the owner leaves", () => {
+  const before = [...document.adoptedStyleSheets];
+  const remove = adoptRubatoCss(`
+    @import "https://media.invalid/import.css";
+    @font-face { font-family: probe; src: url(https://media.invalid/font); }
+    @keyframes test { to { background: url(https://media.invalid/keyframe); } }
+    :root {
+      --safe-theme-css: teal;
+      --image: u\\72l(https://media.invalid/escaped);
+      background: var(--missing, image-set("https://media.invalid/photo" 1x));
+      background-color: transparent;
+      @media (min-width: 0px) { cursor: url(https://media.invalid/cursor), auto; }
+    }
+  `);
+  try {
+    const sheet = document.adoptedStyleSheets.at(-1)!;
+    expect(Array.from(sheet.cssRules, rule => rule.cssText).join("")).not.toContain("media.invalid");
+    expect(getComputedStyle(document.documentElement).getPropertyValue("--safe-theme-css").trim()).toBe("teal");
+  } finally {
+    remove?.();
   }
+  expect([...document.adoptedStyleSheets]).toEqual(before);
+});
+
+function Host() {
+  useRubatoAppThemeSync();
+  return null;
+}
+
+it("lets Settings supersede one host revision and restores native chrome until the next save", async () => {
+  const native = vi.fn(async () => {});
+  vi.stubGlobal("desktopBridge", { setTheme: native, getLocalEnvironmentBootstraps: () => [] });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    readTheme.mockReset();
+    localStorage.clear();
+    refreshTheme();
+  });
+  setTheme("ocean");
+  setAppearanceMode("dark");
+  const root = document.documentElement;
+  const host = { themeId: "dusk", appearance: "light", updatedAt: "first" };
+  readTheme.mockReturnValue({ theme: host });
+  await using screen = await render(<Host />);
+  await expect.poll(() => root.dataset.themeId).toBe("dusk");
+  expect(native).toHaveBeenLastCalledWith("light");
+  refreshTheme();
+  await Promise.resolve();
+  expect(root.dataset.themeId).toBe("dusk");
+  setTheme("moss");
+  await Promise.resolve();
+  expect(root.dataset.themeId).toBe("moss");
+  expect(root.classList.contains("dark")).toBe(true);
+  expect(native).toHaveBeenLastCalledWith("dark");
+  await screen.rerender(null);
+  await screen.rerender(<Host />);
+  expect(root.dataset.themeId).toBe("moss");
+  readTheme.mockReturnValue({ theme: { ...host, updatedAt: "second" } });
+  await expect.poll(() => root.dataset.themeId, { timeout: 7_500 }).toBe("dusk");
+  expect(native).toHaveBeenLastCalledWith("light");
+  setAppearanceMode("light");
+  await Promise.resolve();
+  expect(root.dataset.themeId).toBe("moss");
+  expect(root.classList.contains("dark")).toBe(false);
+}, 15_000);
+
+it("paints the host theme outside the Room, including undo and full reset", async () => {
   refreshTheme();
   const root = document.documentElement;
   const base = () => [
@@ -1011,11 +1084,13 @@ it("paints the host theme outside the Room, including undo and full reset", asyn
   expect(root.classList.contains("dark")).toBe(false);
   expect(base().slice(2)).toEqual(RUBATO_THEME_OVERRIDE_TOKENS.map(() => "steelblue"));
   expect(getComputedStyle(root).getPropertyValue("--test-tint").trim()).toBe("steelblue");
+  expect(document.querySelector("style[data-rubato-app-theme]")).toBeNull();
   // An undo can restore a different palette without the previous inline overrides or style.
   readTheme.mockReturnValue({ theme: { themeId: "moss", appearance: "dark" } });
   await expect.poll(() => root.dataset.themeId, { timeout: 7_500 }).toBe("moss");
   expect(root.classList.contains("dark")).toBe(true);
   expect(base()).not.toContain("steelblue");
+  expect(getComputedStyle(root).getPropertyValue("--test-tint")).toBe("");
   expect(document.querySelector("style[data-rubato-app-theme]")).toBeNull();
   readTheme.mockReturnValue({ theme: { themeId: null, appearance: null } });
   await expect.poll(base, { timeout: 7_500 }).toEqual(before);

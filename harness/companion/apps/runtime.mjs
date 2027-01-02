@@ -31,9 +31,11 @@ const CHAT_THEME_COLOR_FIELDS = Object.freeze(['sentBubble', 'sentBubbleText', '
 const CHAT_THEME_COLOR_MAX_LEN = 128;
 const ICON_EXT_RE = /\.(?:png|webp|jpe?g|svg|gif|avif|ico)$/i;
 const DEFAULT_ICON_FILES = ['icon.png', 'icon.webp', 'icon.jpg', 'icon.svg'];
-const WALLPAPER_GRADIENT_RE = /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
-const WALLPAPER_COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color|color-mix)\([^;{}]+\)|var\(--[\w-]+(?:\s*,[^;{}]+)?\)|transparent|currentcolor|[a-z]{3,24})$/i;
-const UNSAFE_WALLPAPER_CSS_RE = /[;{}]|url\s*\(|@import|<\/style/i;
+const WALLPAPER_GRADIENT_START_RE = /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
+const WALLPAPER_GRADIENT_RE = /^(?:repeating-)?(?:linear|radial|conic)-gradient\([^;{}<>\\"'`]+\)$/i;
+const WALLPAPER_COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color|color-mix)\([^;{}<>\\"'`]+\)|var\(--[\w-]+(?:\s*,[^;{}<>\\"'`]+)?\)|transparent|currentcolor|[a-z]{3,24})$/i;
+const UNSAFE_WALLPAPER_CSS_RE = /[;{}<>\\]|<\/\s*style|@import\b|@font-face\b|\b(?:url|image-set|cross-fade|src|element)\s*\(/i;
+const FORBIDDEN_CUSTOM_CSS_RE = /\0|<\/\s*style|\\|@import\b|@font-face\b|\b(?:url|image-set|cross-fade|src|element)\s*\(/i;
 const DEFAULT_ROOM_GRID_COLS = 12;
 const DEFAULT_ROOM_ITEM_SIZE = 2;
 const CTRL_RE = /[\u0000-\u001f\u007f]/;
@@ -45,6 +47,22 @@ let exitHooked = false;
 const fail = (msg, status = 400, code) => Object.assign(new Error(msg), { status, ...(code ? { code } : {}) });
 const real = (p) => { try { return realpathSync(p); } catch { return null; } };
 const validSlug = (v) => typeof v === 'string' && SLUG_RE.test(v);
+
+function hasBalancedOuterParens(value) {
+  const openIdx = value.indexOf('(');
+  if (openIdx < 0 || !value.endsWith(')')) return false;
+  let depth = 0;
+  for (let i = openIdx; i < value.length; i += 1) {
+    const ch = value[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth < 0) return false;
+      if (depth === 0 && i < value.length - 1) return false;
+    }
+  }
+  return depth === 0;
+}
 
 export function isInsideRealDir(root, target, platform = process.platform) {
   const lib = platform === 'win32' ? path.win32 : path.posix;
@@ -431,12 +449,16 @@ function normalizeRoomWallpaper(raw, { lenient = false } = {}) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(value)) {
     return reject('wallpaper must be a relative image path, CSS gradient/color, or https:// URL');
   }
-  if (WALLPAPER_GRADIENT_RE.test(value)) {
-    if (UNSAFE_WALLPAPER_CSS_RE.test(value)) return reject('wallpaper gradient contains unsafe CSS');
+  if (WALLPAPER_GRADIENT_START_RE.test(value)) {
+    if (!WALLPAPER_GRADIENT_RE.test(value) || !hasBalancedOuterParens(value) || UNSAFE_WALLPAPER_CSS_RE.test(value)) {
+      return reject('wallpaper gradient contains unsafe or invalid CSS');
+    }
     return value;
   }
   if (WALLPAPER_COLOR_RE.test(value) && !ICON_EXT_RE.test(value)) {
-    if (UNSAFE_WALLPAPER_CSS_RE.test(value)) return reject('wallpaper color contains unsafe CSS');
+    if (UNSAFE_WALLPAPER_CSS_RE.test(value) || (value.includes('(') && !hasBalancedOuterParens(value))) {
+      return reject('wallpaper color contains unsafe or invalid CSS');
+    }
     return value;
   }
   if (value.startsWith('/') || value.startsWith('\\') || DRIVE_RE.test(value) || /(^|[\\/])\.\.([\\/]|$)/.test(value)) {
@@ -456,7 +478,7 @@ function normalizeRoomCustomCss(raw, { lenient = false } = {}) {
     throw fail(msg, 400, 'ERR_INVALID_ROOM');
   };
   if (typeof raw !== 'string') return reject('customCss must be a string or null');
-  if (raw.includes('\0') || /<\/style/i.test(raw)) return reject('customCss contains forbidden sequence');
+  if (FORBIDDEN_CUSTOM_CSS_RE.test(raw)) return reject('customCss contains forbidden sequence');
   if (!raw.trim()) return null;
   if (Buffer.byteLength(raw, 'utf8') > ROOM_CUSTOM_CSS_MAX_BYTES) {
     return reject(`customCss exceeds ${ROOM_CUSTOM_CSS_MAX_BYTES} byte limit`);
@@ -550,7 +572,7 @@ function normalizeRoomPortal(raw, { lenient = false } = {}) {
     if (typeof raw.customCss !== 'string') {
       return reject('portal.customCss must be a string or null');
     }
-    if (raw.customCss.includes('\0') || /<\/style/i.test(raw.customCss)) {
+    if (FORBIDDEN_CUSTOM_CSS_RE.test(raw.customCss)) {
       return reject('portal.customCss contains forbidden sequence');
     }
     if (raw.customCss.trim()) {
@@ -575,7 +597,7 @@ function normalizeSafeCssColor(raw, fieldName, { lenient = false } = {}) {
   if (value.length > CHAT_THEME_COLOR_MAX_LEN || CTRL_RE.test(value) || UNSAFE_WALLPAPER_CSS_RE.test(value)) {
     return reject(`${fieldName} contains unsafe or invalid CSS`);
   }
-  if (!WALLPAPER_COLOR_RE.test(value) || ICON_EXT_RE.test(value)) {
+  if (!WALLPAPER_COLOR_RE.test(value) || ICON_EXT_RE.test(value) || (value.includes('(') && !hasBalancedOuterParens(value))) {
     return reject(`${fieldName} must be a valid CSS color`);
   }
   return value;

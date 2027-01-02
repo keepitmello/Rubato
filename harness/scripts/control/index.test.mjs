@@ -235,6 +235,7 @@ test("theme domain shows live Rubato theme choices and dispatches set/undo/reset
     return { theme: { themeId: init?.body?.themeId ?? null, appearance: init?.body?.appearance ?? null, updatedAt: "2027-01-02T00:00:00Z", canUndo: true } };
   };
   const shown = await show("theme");
+  assert.match(shown.description, /\(desktop\/web\)/);
   assert.equal(shown.values.themeId, "nocturne");
   assert.deepEqual(shown.choices.appearances, ["light", "dark", "system"]);
   await change("theme", "set", { themeId: "dusk", appearance: "dark", overrides: { accent: "#f59e0b" } });
@@ -242,4 +243,21 @@ test("theme domain shows live Rubato theme choices and dispatches set/undo/reset
   await change("theme", "reset", {});
   assert.deepEqual(calls.map((c) => c.path), Array(4).fill("/rubato/companion/theme"));
   assert.deepEqual(calls.map((c) => c.body.action), ["get", "set", "undo", "reset"]);
+
+  // Companion turns must be user-opened to mutate global app theme (set/undo/reset).
+  const user = { type: "message", message: { role: "user" } };
+  for (const operation of ["set", "undo", "reset"]) {
+    const input = operation === "set" ? { themeId: "dusk" } : {};
+    const params = { action: "change", domain: "theme", operation, input };
+    for (const what of ["schedule", "heartbeat", "greeting"]) {
+      const wake = { type: "custom_message", customType: "rubato-session-message", details: { kind: "wake", what } };
+      const companionCall = (getBranch) =>
+        control(params, { ...ctx, env: { ...ctx.env, RUBATO_PI_ROLE: "companion" }, getBranch });
+      await assert.rejects(companionCall(undefined), /user-opened/);
+      await assert.rejects(companionCall(() => [user, wake]), /user-opened/);
+      await companionCall(() => [wake, user]);
+      // Lead sessions can still change theme without a companion user-origin block.
+      await control(params, { ...ctx, env: { ...ctx.env, RUBATO_PI_ROLE: "lead" }, getBranch: () => [wake] });
+    }
+  }
 });

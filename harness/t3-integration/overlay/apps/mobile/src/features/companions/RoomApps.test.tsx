@@ -2,6 +2,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   DEFAULT_ROOM_BUILTIN_ITEMS,
+  roomWallpaperAssetPath,
   type CompanionApp,
   type CompanionRoomPatch,
   type CompanionRoomState,
@@ -281,6 +282,7 @@ import {
   buildAppTheme,
   RoomAppsGrid,
   RoomAppViewer,
+  roomHomeActions,
   safeExternalUrl,
   useRoomApps,
 } from "./RoomApps";
@@ -1099,6 +1101,23 @@ it("keeps the clock, status and Dock when neither the app list nor records are a
   expect(host.querySelectorAll("button")).toHaveLength(3);
 });
 
+it("offers Reset even when the portal or chat theme is the only customization", () => {
+  const layout: CompanionRoomState = {
+    items: [], dock: [], defaultView: "room", canUndo: false, shellAppId: null,
+  };
+  const undo = vi.fn();
+  const actions = (changes: Partial<CompanionRoomState>) =>
+    roomHomeActions({ ...layout, ...changes }, (key) => key, undo);
+  expect(actions({})).toEqual([]);
+  expect(actions({ canUndo: true }).map((action) => action.id)).toEqual(["undo"]);
+  for (const change of [{ portal: { title: "밤" } }, { chatTheme: { accent: "#123456" } }]) {
+    const menu = actions(change);
+    expect(menu.map((action) => action.id)).toEqual(["reset"]);
+    menu[0]!.run();
+    expect(undo).toHaveBeenLastCalledWith(true);
+  }
+});
+
 async function editable(initial: Partial<CompanionRoomState> = {}, apps: CompanionApp[] = []) {
   let room: CompanionRoomState = {
     items: [],
@@ -1265,6 +1284,46 @@ it("saves portal text and artwork without rotating asset URLs or overwriting an 
   await hold();
   await tap("꾸미기", "기본 방으로 되돌리기", "취소");
   expect(save).toHaveBeenCalledTimes(2);
+});
+
+it("previews local wallpaper, portal background and icon with the current room's token, but saves only paths", async () => {
+  const signed = (path: string) => `${roomWallpaperAssetPath("segno", path)}&__rubato_media=tok1`;
+  const { hold, tap, type, save } = await editable({
+    chatTheme: { wallpaper: "chat.jpg", wallpaperUrl: signed("chat.jpg") },
+  });
+  await hold();
+  await tap("꾸미기");
+  const wallpaper = "assets/sky & stars.jpg";
+  const background = "art/night.png";
+  const icon = "icons/star.svg";
+  await type("배경화면", wallpaper);
+  await type("포털 배경화면", background);
+  await type("포털 아이콘", icon);
+  const previews = [...host.querySelectorAll<HTMLImageElement>('img[src*="/_asset?"]')];
+  expect(previews.map((image) => image.src)).toEqual(
+    [wallpaper, background, icon].map((path) => `http://127.0.0.1:3773${signed(path)}`),
+  );
+  await tap("닫기", "완료");
+  expect(save).toHaveBeenCalledExactlyOnceWith({
+    wallpaper,
+    portal: expect.objectContaining({ background, icon }),
+  });
+  expect(JSON.stringify(save.mock.calls)).not.toContain("__rubato_media");
+});
+
+it("defers unsigned local artwork until Save when the room has no signed assets", async () => {
+  const { hold, tap, type, save } = await editable();
+  await hold();
+  await tap("꾸미기");
+  await type("배경화면", "art.jpg");
+  await type("포털 배경화면", "night.png");
+  await type("포털 아이콘", "star.svg");
+  expect(host.querySelector('img[src*="/_asset?"]')).toBeNull();
+  await tap("닫기", "완료");
+  expect(save).toHaveBeenCalledExactlyOnceWith({
+    wallpaper: "art.jpg",
+    portal: expect.objectContaining({ background: "night.png", icon: "star.svg" }),
+  });
 });
 
 it("previews portal images, validates paths and writes only the chosen icon key", async () => {

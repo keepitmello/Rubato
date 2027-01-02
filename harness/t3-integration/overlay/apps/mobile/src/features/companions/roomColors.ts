@@ -1,4 +1,4 @@
-import { themeColorToNativeColor, themeColorWithContrast } from "@t3tools/shared/mobileTheme";
+import { themeAccentWithContrast, themeColorToNativeColor, themeColorWithContrast } from "@t3tools/shared/mobileTheme";
 import { parseRoomWallpaper, type CompanionChatTheme } from "@t3tools/shared/rubatoCompanionApps";
 
 // The room's default bubble colors, the way Messages places them (user a9b0890f, mockup B): the person's
@@ -99,10 +99,16 @@ function nativeColor(value: string | undefined) {
   return parsed?.kind === "css" ? parsed.nativeColor : undefined;
 }
 
+/** Keep the chosen fill on the send button, but make accent text readable on the chat surface. */
+export function roomChatAccent(value: string | undefined, surface: string) {
+  const sendColor = nativeColor(value);
+  return sendColor ? { sendColor, tint: themeAccentWithContrast(sendColor, [surface]) } : undefined;
+}
+
 /** Keep explicit ink; when only the fill changes, adapt the default ink for readability. */
 export function roomBubbleColors(defaults: BubbleColors, custom?: CompanionChatTheme | null): BubbleColors {
   if (!custom) return defaults;
-  const sent = nativeColor(custom.sentBubble);
+  const sent = nativeColor(custom.sentBubble) ?? nativeColor(custom.accent);
   const received = nativeColor(custom.receivedBubble);
   return {
     sent: sent ?? defaults.sent,

@@ -356,13 +356,34 @@ export type ParsedPortalIcon =
   | { readonly kind: "key"; readonly key: string };
 
 const PORTAL_ICON_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
-const WALLPAPER_GRADIENT_RE = /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
+const WALLPAPER_GRADIENT_START_RE = /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
+const WALLPAPER_GRADIENT_RE =
+  /^(?:repeating-)?(?:linear|radial|conic)-gradient\([^;{}<>\\"'`]+\)$/i;
 const WALLPAPER_COLOR_RE =
-  /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color|color-mix)\([^;{}]+\)|var\(--[\w-]+(?:\s*,[^;{}]+)?\)|transparent|currentcolor|[a-z]{3,24})$/i;
+  /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color|color-mix)\([^;{}<>\\"'`]+\)|var\(--[\w-]+(?:\s*,[^;{}<>\\"'`]+)?\)|transparent|currentcolor|[a-z]{3,24})$/i;
 const NATIVE_COLOR_RE =
   /^(?:#[0-9a-f]{3,8}|rgba?\([^;{}]+\)|hsla?\([^;{}]+\)|transparent|[a-z]{3,24})$/i;
 const WALLPAPER_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|svg|ico)$/i;
-const UNSAFE_WALLPAPER_CSS_RE = /[;{}]|url\s*\(|@import|<\/style/i;
+const UNSAFE_WALLPAPER_CSS_RE =
+  /[;{}<>\\]|<\/\s*style|@import\b|@font-face\b|\b(?:url|image-set|cross-fade|src|element)\s*\(/i;
+const FORBIDDEN_SCOPED_CSS_RE =
+  /\0|@import\b|@font-face\b|\b(?:url|image-set|cross-fade|src|element)\s*\(/i;
+
+function hasBalancedOuterParens(value: string): boolean {
+  const openIdx = value.indexOf("(");
+  if (openIdx < 0 || !value.endsWith(")")) return false;
+  let depth = 0;
+  for (let i = openIdx; i < value.length; i += 1) {
+    const ch = value[i];
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth < 0) return false;
+      if (depth === 0 && i < value.length - 1) return false;
+    }
+  }
+  return depth === 0;
+}
 
 function splitCssArgs(inner: string): string[] {
   const parts: string[] = [];
@@ -443,8 +464,14 @@ export function parseRoomWallpaper(raw: string | null | undefined): ParsedRoomWa
     return null;
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return null;
-  if (WALLPAPER_GRADIENT_RE.test(value)) {
-    if (UNSAFE_WALLPAPER_CSS_RE.test(value)) return null;
+  if (WALLPAPER_GRADIENT_START_RE.test(value)) {
+    if (
+      !WALLPAPER_GRADIENT_RE.test(value) ||
+      !hasBalancedOuterParens(value) ||
+      UNSAFE_WALLPAPER_CSS_RE.test(value)
+    ) {
+      return null;
+    }
     const nativeGradient = parseNativeGradient(value);
     return {
       kind: "css",
@@ -453,7 +480,12 @@ export function parseRoomWallpaper(raw: string | null | undefined): ParsedRoomWa
     };
   }
   if (WALLPAPER_COLOR_RE.test(value) && !WALLPAPER_IMAGE_EXT_RE.test(value)) {
-    if (UNSAFE_WALLPAPER_CSS_RE.test(value)) return null;
+    if (
+      UNSAFE_WALLPAPER_CSS_RE.test(value) ||
+      (value.includes("(") && !hasBalancedOuterParens(value))
+    ) {
+      return null;
+    }
     return {
       kind: "css",
       value,
@@ -502,6 +534,7 @@ export function roomWallpaperAssetPath(companionId: string, relativePath: string
 }
 
 function sanitizeScopedCssBody(input: string): string {
+  if (input.includes("\0")) return "";
   const out: string[] = [];
   const stack: Array<"{" | "(" | "["> = [];
   let i = 0;
@@ -569,7 +602,10 @@ function sanitizeScopedCssBody(input: string): string {
         i += 2;
         continue;
       }
-      out.push("\\", next);
+      if (/[0-9a-zA-Z@_-]/.test(next)) {
+        return "";
+      }
+      out.push(" ");
       i += 2;
       continue;
     }
@@ -596,10 +632,12 @@ function sanitizeScopedCssBody(input: string): string {
     out.push(open === "{" ? "}" : open === "(" ? ")" : "]");
   }
   // Neutralize </style AFTER delimiter balancing so dropped tokens cannot reconstruct it.
-  return out
+  const cleaned = out
     .join("")
-    .replace(/<\/(?=\s*style)/gi, "<\\/")
+    .replace(/<\/(?=\s*style)/gi, "< /")
     .trim();
+  if (!cleaned || FORBIDDEN_SCOPED_CSS_RE.test(cleaned)) return "";
+  return cleaned;
 }
 
 export function scopeRoomCss(
@@ -621,6 +659,8 @@ export function scopePortalCss(css: string | null | undefined): string {
 export function sanitizeAppThemeCss(css: string | null | undefined): string {
   if (typeof css !== "string") return "";
   const trimmed = css.trim();
-  if (!trimmed) return "";
+  if (!trimmed || trimmed.includes("\0") || trimmed.includes("\\") || /<\/\s*style/i.test(trimmed)) {
+    return "";
+  }
   return sanitizeScopedCssBody(trimmed);
 }

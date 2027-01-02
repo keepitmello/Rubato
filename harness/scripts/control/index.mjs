@@ -42,7 +42,7 @@ export async function control({ action, domain, operation, input = {} }, options
     const companion = ctx.env.RUBATO_PI_ROLE === 'companion';
     if (deciding && companion) throw new Error('A companion cannot decide its own proposals. Leave the review to the user.');
     if ((deciding && (ctx.sessionId || options.getBranch || ctx.env.RUBATO_PI_ROLE)) ||
-        (companion && (['companions', 'external-companions', 'push', 'calls', 'proposals'].includes(domain) ||
+        (companion && (['companions', 'external-companions', 'push', 'calls', 'proposals', 'theme'].includes(domain) ||
         (domain === 'memory' && ['me-edit', 'me-share', 'dream-now', 'config'].includes(operation)) ||
         (domain === 'onboarding' && ['setup', 'enable-segno'].includes(operation))))) {
       const { stepOrigin, freshOrigin, userOrigin } = await import('../../companion/origin.mjs');

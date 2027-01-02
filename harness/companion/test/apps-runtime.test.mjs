@@ -867,8 +867,40 @@ test('room wallpaper, customCss (64 KB bound, undo/reset), and custom app icon d
   await assert.rejects(() => rt.run({ action: 'set_room', wallpaper: '../secret.png' }), (err) => err.status === 400);
   await assert.rejects(() => rt.run({ action: 'set_room', wallpaper: 'javascript:alert(1)' }), (err) => err.status === 400);
   await assert.rejects(() => rt.run({ action: 'set_room', wallpaper: 'linear-gradient(red, blue); background: url(x)' }), (err) => err.status === 400);
+  for (const badWallpaper of [
+    'linear-gradient(135deg, #111, #222), image-set("https://evil.example/p.png" 1x)',
+    'linear-gradient(135deg, #111, #222), \\75rl(https://evil.example/p.png)',
+    'linear-gradient(135deg, #111, #222), cross-fade(50% red, blue)',
+    'linear-gradient(135deg, #111, #222), src("https://evil.example/p.png")',
+    'linear-gradient(135deg, #111, #222), element(#secret)',
+    'linear-gradient(135deg, #111, #222), linear-gradient(red, blue)',
+    'linear-gradient(135deg, rgb(1, 2, 3)',
+    'linear-gradient(135deg, #111, #222))',
+  ]) {
+    await assert.rejects(() => rt.run({ action: 'set_room', wallpaper: badWallpaper }), (err) => err.status === 400);
+  }
   await assert.rejects(() => rt.run({ action: 'set_room', customCss: 'a'.repeat(64 * 1024 + 1) }), (err) => err.status === 400);
   await assert.rejects(() => rt.run({ action: 'set_room', customCss: '.x {} </style><script>1</script>' }), (err) => err.status === 400);
+  for (const badCss of [
+    '@import url("https://evil.example/leak.css");',
+    '@import "https://evil.example/leak.css";',
+    '& { background: url("https://evil.example/bg.png"); }',
+    '& { background: image-set("https://evil.example/bg.png" 1x); }',
+    '& { background: -webkit-image-set("https://evil.example/bg.png" 1x); }',
+    '& { background: cross-fade(50% "https://evil.example/bg.png", red); }',
+    '& { background: src("https://evil.example/bg.png"); }',
+    '& { background: element(#secret); }',
+    '@font-face { font-family: x; src: local(a); }',
+    '& { background: \\75rl("https://evil.example/bg.png"); }',
+  ]) {
+    await assert.rejects(() => rt.run({ action: 'set_room', customCss: badCss }), (err) => err.status === 400);
+  }
+  // Valid nested gradient functions with balanced parens remain allowed.
+  const nestedGrad = 'linear-gradient(145deg, var(--card), color-mix(in oklch, var(--info) 44%, var(--card)), var(--card))';
+  const wNested = await rt.run({ action: 'set_room', wallpaper: nestedGrad });
+  assert.equal(wNested.room.wallpaper, nestedGrad);
+  await rt.run({ action: 'undo_shell', reset: true });
+  await rt.run({ action: 'undo_shell' });
 
   // Valid wallpaper forms + customCss persist and participate in undo snapshots
   const w1 = await rt.run({
@@ -948,6 +980,26 @@ test('room portal customization and built-in OS widgets (itemsCustomized, empty 
   await assert.rejects(() => rt1.run({ action: 'set_room', portal: { showPreview: 'no' } }), (e) => e.status === 400);
   await assert.rejects(() => rt1.run({ action: 'set_room', portal: { customCss: 'x'.repeat(16 * 1024 + 1) } }), (e) => e.status === 400);
   await assert.rejects(() => rt1.run({ action: 'set_room', portal: { customCss: '.p {} </style><script>1</script>' } }), (e) => e.status === 400);
+  await assert.rejects(
+    () => rt1.run({ action: 'set_room', portal: { background: 'linear-gradient(90deg, #111, #222), image-set("https://evil.example/b.png" 1x)' } }),
+    (e) => e.status === 400,
+  );
+  await assert.rejects(
+    () => rt1.run({ action: 'set_room', portal: { background: 'linear-gradient(90deg, #111, #222), \\75rl(https://evil.example/b.png)' } }),
+    (e) => e.status === 400,
+  );
+  for (const badPortalCss of [
+    '@import url("https://evil.example/leak.css");',
+    '& { background: url("https://evil.example/bg.png"); }',
+    '& { background: image-set("https://evil.example/bg.png" 1x); }',
+    '& { background: cross-fade(50% "https://evil.example/bg.png", red); }',
+    '& { background: src("https://evil.example/bg.png"); }',
+    '& { background: element(#secret); }',
+    '@font-face { font-family: x; src: local(a); }',
+    '& { background: \\75rl("https://evil.example/bg.png"); }',
+  ]) {
+    await assert.rejects(() => rt1.run({ action: 'set_room', portal: { customCss: badPortalCss } }), (e) => e.status === 400);
+  }
 
   // Mix built-in widgets (by builtin or appId) with user apps/widgets plus custom portal.
   const custom = await rt1.run({
@@ -1029,7 +1081,18 @@ test('room.chatTheme validates wallpaper and safe CSS bubble colors, persists, u
   // Validation rejects unsafe CSS or traversal paths.
   await assert.rejects(() => rt1.run({ action: 'set_room', chatTheme: 'bad' }), (e) => e.status === 400);
   await assert.rejects(() => rt1.run({ action: 'set_room', chatTheme: { wallpaper: '../secret.png' } }), (e) => e.status === 400);
+  await assert.rejects(
+    () => rt1.run({ action: 'set_room', chatTheme: { wallpaper: 'linear-gradient(0deg, #000, #111), image-set("https://evil.example/c.png" 1x)' } }),
+    (e) => e.status === 400,
+  );
+  await assert.rejects(
+    () => rt1.run({ action: 'set_room', chatTheme: { wallpaper: 'linear-gradient(0deg, #000, #111), \\75rl(https://evil.example/c.png)' } }),
+    (e) => e.status === 400,
+  );
   await assert.rejects(() => rt1.run({ action: 'set_room', chatTheme: { sentBubble: 'red; background: url(x)' } }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', chatTheme: { sentBubble: 'var(--x, \\75rl(https://evil.example/a))' } }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', chatTheme: { sentBubble: 'var(--x, image-set("https://evil.example/a.png" 1x))' } }), (e) => e.status === 400);
+  await assert.rejects(() => rt1.run({ action: 'set_room', chatTheme: { sentBubble: 'rgb(1, 2, 3), rgb(4, 5, 6)' } }), (e) => e.status === 400);
   await assert.rejects(() => rt1.run({ action: 'set_room', chatTheme: { accent: 'not a color!!' } }), (e) => e.status === 400);
 
   const saved = await rt1.run({

@@ -46,6 +46,8 @@ import {
   X,
 } from "lucide-react";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
+import { themeCssValueFetches } from "@t3tools/shared/themeCss";
+import { adoptRubatoCss } from "../../rubatoWindowMaterial";
 import { rubatoSegnoMemory, type SegnoDay } from "../../state/rubatoSegnoMemory";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -240,21 +242,41 @@ function BuiltinWidget({
   );
 }
 
+// Media tokens cover one companion home, not one file. Reuse only a signed
+// layout URL for this companion, and only on the local asset route.
+export function roomPreviewAssetUrl(
+  companionId: string,
+  layout: CompanionRoomState | undefined,
+  value: string,
+): string | undefined {
+  const parsed = parseRoomWallpaper(value);
+  if (parsed?.kind !== "asset" || !layout) return;
+  const prefix = roomWallpaperAssetPath(companionId, "");
+  for (const url of [
+    layout.wallpaperUrl,
+    layout.portal?.backgroundUrl,
+    layout.portal?.iconUrl,
+    layout.chatTheme?.wallpaperUrl,
+  ]) {
+    if (!url?.startsWith(prefix)) continue;
+    const token = new URLSearchParams(url.slice(url.indexOf("?"))).get("__rubato_media");
+    if (token) {
+      return `${roomWallpaperAssetPath(companionId, parsed.path)}&__rubato_media=${encodeURIComponent(token)}`;
+    }
+  }
+  // A first local image has no signed preview until Save returns the decorated layout.
+}
+
 export function useRoomBackground(room: Room, value?: string | null, url?: string | null) {
   const parsed = parseRoomWallpaper(value);
   const src = resolveRoomAssetUrl(
     room.environmentId,
-    url ||
-      (parsed?.kind === "asset"
-        ? roomWallpaperAssetPath(room.companionId, parsed.path)
-        : parsed?.kind === "url"
-          ? parsed.url
-          : undefined),
+    url || (parsed?.kind === "url" ? parsed.url : undefined),
   );
   const [failed, setFailed] = useState<string>();
   return {
     image: src && src !== failed ? src : undefined,
-    css: parsed?.kind === "css" ? parsed.value : undefined,
+    css: parsed?.kind === "css" && !themeCssValueFetches(parsed.value) ? parsed.value : undefined,
     fail: () => setFailed(src),
   };
 }
@@ -277,6 +299,7 @@ export function RoomPortal({ room, portal, apps, defaultTitle, height = 220, ope
   const preview =
     portal?.showPreview !== false && height >= (subtitle ? 196 : 168) && apps.length > 0;
   const scope = scopePortalCss(portal?.customCss);
+  useLayoutEffect(() => adoptRubatoCss(scope), [scope]);
   return (
     <button
       type="button"
@@ -288,7 +311,6 @@ export function RoomPortal({ room, portal, apps, defaultTitle, height = 220, ope
       onClick={open}
       disabled={!open}
     >
-      {scope && <style data-room-portal-css="">{scope}</style>}
       {image && (
         <img className="room-portal-image" alt="" src={image} draggable={false} onError={fail} />
       )}
@@ -356,7 +378,10 @@ function Appearance({
       ? editPortal
         ? portal?.backgroundUrl
         : shell.layout?.wallpaperUrl
-      : undefined;
+      : roomPreviewAssetUrl(room.companionId, shell.layout, background);
+  const iconUrl = icon === portal?.icon
+    ? portal.iconUrl
+    : roomPreviewAssetUrl(room.companionId, shell.layout, icon);
   const { css, image, fail } = useRoomBackground(room, background, url);
   const valid =
     !background.trim() ||
@@ -397,7 +422,7 @@ function Appearance({
               portal={{
                 ...draft,
                 ...(url ? { backgroundUrl: url } : {}),
-                ...(icon === portal?.icon && portal.iconUrl ? { iconUrl: portal.iconUrl } : {}),
+                ...(iconUrl ? { iconUrl } : {}),
               }}
             />
           </div>
@@ -740,6 +765,7 @@ export function RoomDesktop({
   const showWallpaperImg = !custom && wallpaperImageUrl;
   const showWallpaperCss = !custom && wallpaperCss;
   const scopedCustomCss = scopeRoomCss(layout?.customCss);
+  useLayoutEffect(() => adoptRubatoCss(scopedCustomCss), [scopedCustomCss]);
   const running = (app: CompanionApp) =>
     windows.some((w) => w.id === app.id) || app.status === "running" || app.status === "starting";
   const pinned = layout?.dock ?? [];
@@ -936,7 +962,12 @@ export function RoomDesktop({
     if (e.button !== 0 || !e.isPrimary) return;
     const el = capture ?? (e.currentTarget as HTMLElement),
       canvas = root.current!;
-    el.setPointerCapture(e.pointerId);
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      // The pointer can disappear while a long press waits to enter edit mode.
+      return;
+    }
     canvas.dataset.dragging = "";
     el.onpointermove = (ev) => {
       if (ev.pointerId === e.pointerId) update(ev.clientX - e.clientX, ev.clientY - e.clientY);
@@ -1084,7 +1115,6 @@ export function RoomDesktop({
       aria-label={t("room")}
       className="room-canvas flex flex-col overflow-hidden text-foreground [-webkit-app-region:no-drag]"
     >
-      {scopedCustomCss ? <style data-rubato-room-custom-css="">{scopedCustomCss}</style> : null}
       {showWallpaperImg ? (
         <img
           data-rubato-room-wallpaper="image"

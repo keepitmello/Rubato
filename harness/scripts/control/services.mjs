@@ -208,7 +208,7 @@ const context = {
 };
 
 const theme = {
-  description: "Global Rubato app theme (9 built-in themes x light/dark/system) and custom semantic color token overrides.",
+  description: "Global Rubato app theme (desktop/web) with 9 built-in themes x light/dark/system and custom semantic color token overrides.",
   operations: {
     set: "Set {themeId?, appearance?, overrides?, customCss?}. Pass null for a field (or a token in overrides) to clear it.",
     undo: "Restore the previous theme snapshot, or pass {reset:true} to clear all theme overrides.",

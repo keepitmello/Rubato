@@ -29,9 +29,9 @@ function makeMockApp(version: string) {
       listeners.set(event, set);
     },
     once(event, listener) {
-      const wrapped = (...args: any[]) => {
+      const wrapped = () => {
         listeners.get(event)?.delete(wrapped);
-        listener(...args);
+        listener();
       };
       app.on(event as "child-process-gone", wrapped);
     },
